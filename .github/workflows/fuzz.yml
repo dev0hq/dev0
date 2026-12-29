@@ -60,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -71,7 +71,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run Go fuzz shard ${{ matrix.shard }} (18 targets, 30s each)
+      - name: Run Go fuzz shard ${{ matrix.shard }} (14 targets, 30s each)
         env:
           SHARD: ${{ matrix.shard }}
         run: |
@@ -91,12 +91,8 @@ jobs:
                 "./internal/daemon:FuzzDaemonIPCFrame"
                 "./internal/proxy:FuzzProxyRouter"
                 "./internal/proxy:FuzzFastCGIRecord"
-                "./internal/httpclient:FuzzGRPCProtoWire"
-                "./internal/db:FuzzDecryptBackupStreamV2"
-                "./internal/redisx:FuzzRedisSnapshotDiff"
-                "./internal/mailpit:FuzzSMTPFallback"
-                "./internal/config:FuzzConfigSchemaV8"
-                "./internal/db:FuzzParquetReader"
+                "./internal/db:FuzzParquetRoundTripV2"
+                "./cmd/dev0d:FuzzRESP2Parser"
               )
               ;;
             1)
@@ -113,12 +109,8 @@ jobs:
                 "./internal/db:FuzzDecryptBackupBytes"
                 "./internal/httpclient:FuzzParseOpenAPIOrPostman"
                 "./internal/httpclient:FuzzEvaluateExtractors"
-                "./internal/daemon:FuzzDaemonIPCv8"
-                "./internal/plugins:FuzzPluginDBStreamV6"
-                "./internal/config:FuzzWorkspaceManifestV7"
-                "./internal/db:FuzzFileAnalytics"
-                "./internal/config:FuzzWorkspaceManifestV8"
-                "./internal/db:FuzzCDCEventParser"
+                "./internal/db:FuzzGuardDialect"
+                "./internal/daemon:FuzzIPCv9CreditFlow"
               )
               ;;
             2)
@@ -135,12 +127,8 @@ jobs:
                 "./internal/app:FuzzMCPPolicyEval"
                 "./internal/daemon:FuzzDaemonIPCv6"
                 "./internal/config:FuzzConfigSchemaV6"
-                "./internal/httpclient:FuzzParseSetCookieHeaders"
-                "./internal/httpclient:FuzzParseGraphQLWSFrame"
-                "./internal/downloader:FuzzRuntimeFeedAndZipPath"
-                "./internal/db:FuzzPlanDrift"
-                "./internal/plugins:FuzzPluginProtocolV7"
-                "./internal/app:FuzzMCPv4Streamable"
+                "./internal/db:FuzzCDCPayload"
+                "./internal/ssh:FuzzSFTPPathValidate"
               )
               ;;
             3)
@@ -157,12 +145,44 @@ jobs:
                 "./internal/plugins:FuzzPluginLogParse"
                 "./internal/daemon:FuzzPTYMuxFrame"
                 "./internal/config:FuzzConfigSchemaV7"
+                "./internal/vhosts:FuzzNginxVhostRender"
+                "./internal/httpclient:FuzzGRPCWireCodec"
+              )
+              ;;
+            4)
+              targets=(
+                "./internal/httpclient:FuzzGRPCProtoWire"
+                "./internal/db:FuzzDecryptBackupStreamV2"
+                "./internal/redisx:FuzzRedisSnapshotDiff"
+                "./internal/mailpit:FuzzSMTPFallback"
+                "./internal/config:FuzzConfigSchemaV8"
+                "./internal/db:FuzzParquetReader"
+                "./internal/daemon:FuzzDaemonIPCv8"
+                "./internal/plugins:FuzzPluginDBStreamV6"
+                "./internal/config:FuzzWorkspaceManifestV7"
+                "./internal/db:FuzzFileAnalytics"
+                "./internal/config:FuzzWorkspaceManifestV8"
+                "./internal/db:FuzzCDCEventParser"
+                "./internal/config:FuzzConfigSchemaV9"
+                "./internal/plugins:FuzzPluginProtocolV8"
+              )
+              ;;
+            5)
+              targets=(
+                "./internal/httpclient:FuzzParseSetCookieHeaders"
+                "./internal/httpclient:FuzzParseGraphQLWSFrame"
+                "./internal/downloader:FuzzRuntimeFeedAndZipPath"
+                "./internal/db:FuzzPlanDrift"
+                "./internal/plugins:FuzzPluginProtocolV7"
+                "./internal/app:FuzzMCPv4Streamable"
                 "./internal/db:FuzzDiffExplainPlans"
                 "./internal/logs:FuzzLogExportSanitize"
                 "./internal/db:FuzzSQLLexerDialect"
                 "./internal/httpclient:FuzzGRPCProtoSchema"
                 "./internal/db:FuzzSQLReadOnlyAllowlist"
                 "./internal/app:FuzzCoUpdateManifest"
+                "./internal/config:FuzzWorkspaceManifestV9"
+                "./internal/app:FuzzOTLPTraceExport"
               )
               ;;
             *)

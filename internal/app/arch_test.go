@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/plugins"
 )
 
@@ -998,6 +999,61 @@ func TestArchJSONSchemaParity(t *testing.T) {
 			sort.Strings(got)
 			if strings.Join(got, ",") != strings.Join(want, ",") {
 				t.Errorf("plugin.v8.schema.json capabilities enum = %v, want %v", got, want)
+			}
+
+			var proto struct {
+				Enum []int `json:"enum"`
+			}
+			rawProto, ok := doc.Properties["protocolVersion"]
+			if !ok {
+				t.Fatalf("plugin.v8.schema.json is missing properties.protocolVersion")
+			}
+			if err := json.Unmarshal(rawProto, &proto); err != nil {
+				t.Fatalf("parse plugin.v8.schema.json protocolVersion: %v", err)
+			}
+			wantProto := []int{plugins.ProtocolVersionV6, plugins.ProtocolVersionV7, plugins.ProtocolVersionV8}
+			if len(proto.Enum) != len(wantProto) {
+				t.Errorf("plugin.v8.schema.json protocolVersion.enum = %v, want %v", proto.Enum, wantProto)
+			} else {
+				for i := range wantProto {
+					if proto.Enum[i] != wantProto[i] {
+						t.Errorf("plugin.v8.schema.json protocolVersion.enum = %v, want %v", proto.Enum, wantProto)
+						break
+					}
+				}
+				if proto.Enum[0] != plugins.MinPluginProtocolVersion {
+					t.Errorf("plugin.v8.schema.json protocolVersion.enum[0] = %d, want MinPluginProtocolVersion=%d", proto.Enum[0], plugins.MinPluginProtocolVersion)
+				}
+			}
+		}
+
+		if spec.relPath == "docs/public/schemas/config.v9.schema.json" {
+			var daemonSec struct {
+				Properties map[string]struct {
+					Default *bool `json:"default"`
+				} `json:"properties"`
+			}
+			rawDaemon, ok := doc.Properties["daemon"]
+			if !ok {
+				t.Fatalf("config.v9.schema.json is missing properties.daemon")
+			}
+			if err := json.Unmarshal(rawDaemon, &daemonSec); err != nil {
+				t.Fatalf("parse config.v9.schema.json daemon: %v", err)
+			}
+			defs := config.Defaults(config.Paths{})
+			wantDefaults := map[string]bool{
+				"ownMCP":       defs.Daemon.OwnMCP,
+				"ownDataPlane": defs.Daemon.OwnDataPlane,
+			}
+			for key, want := range wantDefaults {
+				prop, exists := daemonSec.Properties[key]
+				if !exists {
+					t.Errorf("config.v9.schema.json daemon.properties.%s missing", key)
+					continue
+				}
+				if prop.Default == nil || *prop.Default != want {
+					t.Errorf("config.v9.schema.json daemon.properties.%s.default = %v, want %v", key, prop.Default, want)
+				}
 			}
 		}
 	}

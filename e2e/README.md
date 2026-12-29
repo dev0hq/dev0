@@ -54,6 +54,7 @@ Optional environment variables:
 | --- | --- | --- |
 | `E2E_BASE_URL` | `http://127.0.0.1:18080` | Target URL of the running `dev0-server` instance |
 | `E2E_SCREENSHOT_DIR` | `e2e/screenshots` | Directory where smoke screenshots are written |
+| `E2E_WORKERS` | `2` on CI, auto locally | Parallel Playwright worker count (supports `--shard=X/Y`) |
 
 Example with overrides:
 
@@ -63,7 +64,7 @@ $env:E2E_SCREENSHOT_DIR = 'build/bin/e2e-screenshots'
 npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 ```
 
-## Spec Files (24 files / 95 tests)
+## Spec Files (30 files / 125 tests)
 
 | Spec file | Tests | Coverage |
 | --- | --- | --- |
@@ -91,3 +92,9 @@ npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 | `grpc-streaming.spec.mjs` | 5 | Live gRPC streaming mode rendering, Reflect button presence, HTTP mode cycling (`gRPC`/`Traffic`/`Client`), and narrow viewport guards. |
 | `daemon-dataplane.spec.mjs` | 5 | `daemon.ownDataPlane` toggle, IPC protocol status copy (currently asserts `/IPC v8/` pending UI text bump), enable gating, AI & MCP Hub round-trip, and narrow viewport layout. |
 | `v10-readiness.spec.mjs` | 5 | Integrated `v10.0.0` readiness matrix sweep across studios, light/dark theme switching, landmarks at `1024x680`, and Settings upgrade prep. |
+| `workspaces-vault.spec.mjs` | 5 | Workspaces sidebar/listbox discovery, filter search, narrow `1024x680` layout guard, and shell landmarks across Workspaces/Sites switching. |
+| `remotes-matrix.spec.mjs` | 5 | Remotes empty/populated devbox matrix, single `main` landmark check, sidebar filtering, `Sync`/`New devbox` toolbar actions, and narrow `1024x680` guard. |
+| `plugins-registry.spec.mjs` | 5 | Plugins/Packs/Registry tablist sweep, mocked approved plugin card rendering, narrow `1024x680` layout guard, and shell landmark preservation. |
+| `terminal-workspace.spec.mjs` | 5 | Terminal toolbar/command input, split pane controls, text entry safety, narrow `1024x680` layout guard, and navigation return check. |
+| `ssh-hosts.spec.mjs` | 5 | Saved SSH sessions sidebar, mock host listing, filter & clear cycle, empty host list state, and narrow `1024x680` layout guard. |
+| `sites-discovery.spec.mjs` | 5 | Discovered local sites rendering, filter & empty state, narrow `1024x680` guard, and light/dark theme overflow checks. |

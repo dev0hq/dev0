@@ -1,10 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import TitleBar from './components/TitleBar.svelte';
   import AppOverlays from './components/shell/AppOverlays.svelte';
-  import ShellRail from './components/shell/ShellRail.svelte';
-  import ShellSkeleton from './components/shell/ShellSkeleton.svelte';
-  import ShellStatusBar from './components/shell/ShellStatusBar.svelte';
+  import ShellMainFrame from './components/shell/ShellMainFrame.svelte';
   import { createShellActions } from './components/shell/shellActions';
   import {
     applyShellAppearance,
@@ -43,7 +40,7 @@
     type LoadedViewComp,
   } from './lib/shellHelpers';
   import { loadPref, savePref } from './lib/ui';
-  import { isPopoutModule, parseWindowLocation } from './lib/window';
+  import { parseWindowLocation } from './lib/window';
   import type { BootstrapPayload, Config, Site } from './lib/types';
   import './components/shell/appShell.css';
 
@@ -302,76 +299,32 @@
   {/await}
 {:else}
   <TooltipProvider delayDuration={350} skipDelayDuration={200}>
-    <div class="window">
-      <TitleBar
-        ready={Boolean(payload)}
-        minimizeToTray={cfg?.minimizeToTray ?? true}
-        windowName={currentWindowName}
-        paletteShortcut={cfg?.keybindings?.palette || 'Ctrl+K'}
-        ctx={shellCtx}
-        onOpenPalette={() => (paletteOpen = true)}
-        onPopOut={coreApi.isDesktop() && isPopoutModule(activeView)
-          ? () => void coreApi.openModuleWindow(activeView)
-          : undefined}
-      />
-      {#if loadError}
-        <div class="fatal" role="alert">
-          <h1>Startup failed</h1>
-          <p>{loadError}</p>
-          <div class="actions">
-            <button class="btn btn-primary" type="button" onclick={() => window.location.reload()}>Retry</button>
-          </div>
-        </div>
-      {:else if !payload || !cfg || !shellCtx}
-        <ShellSkeleton {railExpanded} />
-      {:else}
-        <div
-          class={['shell', { 'log-collapsed': Boolean(!drawerVisible), 'rail-expanded': Boolean(railExpanded) }]}
-          style:grid-template-rows={drawerVisible ? `1fr ${logDrawerHeight}px` : undefined}
-        >
-          <ShellRail
-            groups={rail.groups}
-            bottom={rail.bottom}
-            ctx={shellCtx}
-            {activeView}
-            expanded={railExpanded}
-            paletteShortcut={cfg?.keybindings?.palette || 'Ctrl+K'}
-            onSelectView={(id) => void selectView(id)}
-            onToggleExpanded={toggleRail}
-          />
-          <main class="main">
-            {#if activeSpec && !activeSpec.keepAlive}
-              {const ActiveView = $derived(loadedViews[activeSpec.id])}
-              {#if ActiveView}<ActiveView ctx={shellCtx} />{/if}
-            {/if}
-            {#each keepAliveVisible as mod (mod.id)}
-              {const KeptView = $derived(loadedViews[mod.id])}
-              <div class={['view-keep', { hidden: Boolean(activeView !== mod.id) }]}><KeptView ctx={shellCtx} /></div>
-            {/each}
-          </main>
-          {#if overlays.logDrawer}
-            {const LogDrawerComp = $derived(overlays.logDrawer)}
-            <LogDrawerComp
-              collapsed={!drawerVisible}
-              shortcut={cfg?.keybindings?.logs || 'Ctrl+`'}
-              onOpenLogs={() => selectView('logs')}
-              onToggle={toggleLogs}
-              onClear={clearAllShellLogs}
-              onResizeHeight={setLogDrawerHeight}
-            />
-          {/if}
-        </div>
-        <ShellStatusBar
-          left={partitionedStatus.left}
-          right={partitionedStatus.right}
-          ctx={shellCtx}
-          {logCollapsed}
-          logShortcut={cfg?.keybindings?.logs || 'Ctrl+`'}
-          showLogToggle={activeView !== 'logs'}
-          onToggleLogs={toggleLogs}
-        />
-      {/if}
-    </div>
+    <ShellMainFrame
+      {payload}
+      {cfg}
+      {shellCtx}
+      {loadError}
+      {currentWindowName}
+      {activeView}
+      {railExpanded}
+      {drawerVisible}
+      {logCollapsed}
+      {logDrawerHeight}
+      railGroups={rail.groups}
+      railBottom={rail.bottom}
+      {activeSpec}
+      {keepAliveVisible}
+      {loadedViews}
+      {overlays}
+      statusLeft={partitionedStatus.left}
+      statusRight={partitionedStatus.right}
+      onOpenPalette={() => (paletteOpen = true)}
+      onSelectView={selectView}
+      onToggleRail={toggleRail}
+      onToggleLogs={toggleLogs}
+      onClearLogs={clearAllShellLogs}
+      onResizeLogDrawer={setLogDrawerHeight}
+    />
     <AppOverlays
       {overlays}
       {paletteOpen}
