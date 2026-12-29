@@ -1,8 +1,12 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +35,8 @@ type TraceTimelineSpan struct {
 	DurationMs int64  `json:"durationMs"`
 	Meta       string `json:"meta"`
 	IsError    bool   `json:"isError,omitempty"`
+	ConnID     string `json:"connId,omitempty"`
+	TargetRef  string `json:"targetRef,omitempty"`
 }
 
 // RequestTraceTimeline is the single correlated payload for the pure-SVG/CSS trace timeline UI.
@@ -38,6 +44,43 @@ type RequestTraceTimeline struct {
 	Summary RequestTraceSummary `json:"summary"`
 	TotalMs int64               `json:"totalMs"`
 	Spans   []TraceTimelineSpan `json:"spans"`
+}
+
+func redactTraceRedisCommand(raw string) string {
+	redacted := store.Redact(raw)
+	fields := strings.Fields(redacted)
+	if len(fields) == 0 {
+		return redacted
+	}
+	verb := strings.ToUpper(fields[0])
+	switch verb {
+	case "AUTH":
+		if len(fields) == 2 {
+			return fields[0] + " [REDACTED]"
+		}
+		if len(fields) >= 3 {
+			return fields[0] + " " + fields[1] + " [REDACTED]"
+		}
+	case "CONFIG":
+		if len(fields) >= 4 && strings.EqualFold(fields[1], "SET") {
+			param := strings.ToLower(fields[2])
+			if param == "requirepass" || param == "masterauth" {
+				return strings.Join(fields[:3], " ") + " [REDACTED]"
+			}
+		}
+	case "ACL":
+		if len(fields) >= 4 && strings.EqualFold(fields[1], "SETUSER") {
+			out := make([]string, len(fields))
+			copy(out, fields)
+			for i := 3; i < len(out); i++ {
+				if strings.HasPrefix(out[i], ">") {
+					out[i] = ">[REDACTED]"
+				}
+			}
+			return strings.Join(out, " ")
+		}
+	}
+	return redacted
 }
 
 // RecordRedisActivity appends a redacted Redis command entry to the trace correlation ring when enabled.
@@ -58,7 +101,7 @@ func (m *HTTPModule) RecordRedisActivity(entry TraceRedisActivity) {
 	if entry.TimestampMs <= 0 {
 		entry.TimestampMs = time.Now().UnixMilli()
 	}
-	cmd := store.Redact(entry.Command)
+	cmd := redactTraceRedisCommand(entry.Command)
 	if len(cmd) > maxTraceQueryStringBytes {
 		cmd = cmd[:maxTraceQueryStringBytes] + "…"
 	}
@@ -114,6 +157,7 @@ func buildTraceTimeline(detail RequestTraceDetail) RequestTraceTimeline {
 		DurationMs: reqDur,
 		Meta:       fmt.Sprintf("%d · %d ms", detail.Summary.StatusCode, reqDur),
 		IsError:    detail.Summary.StatusCode >= 400 || detail.Summary.StatusCode == 0,
+		TargetRef:  detail.Summary.URL,
 	})
 
 	truncLabel := func(s string, maxLen int) string {
@@ -143,6 +187,8 @@ func buildTraceTimeline(detail RequestTraceDetail) RequestTraceTimeline {
 			DurationMs: dur,
 			Meta:       fmt.Sprintf("%d ms", q.DurationMs),
 			IsError:    q.Error != "",
+			ConnID:     q.ConnectionID,
+			TargetRef:  q.Query,
 		})
 	}
 
@@ -166,6 +212,8 @@ func buildTraceTimeline(detail RequestTraceDetail) RequestTraceTimeline {
 			DurationMs: dur,
 			Meta:       fmt.Sprintf("%d ms", r.DurationMs),
 			IsError:    r.Error != "",
+			ConnID:     r.ConnectionID,
+			TargetRef:  r.Command,
 		})
 	}
 
@@ -208,6 +256,7 @@ func buildTraceTimeline(detail RequestTraceDetail) RequestTraceTimeline {
 			OffsetMs:   off,
 			DurationMs: 1,
 			Meta:       fmt.Sprintf("+%d ms", off),
+			TargetRef:  mail.ID,
 		})
 	}
 
@@ -237,6 +286,212 @@ func (api *HTTPAPI) GetRequestTraceTimeline(traceID string) (RequestTraceTimelin
 		return RequestTraceTimeline{}, err
 	}
 	return buildTraceTimeline(detail), nil
+}
+
+// --- Timeline v2 Exports (OTLP/JSON & Chrome Trace Event JSON) ---
+
+func hexHashID(seed string, bytesLen int) string {
+	sum := sha256.Sum256([]byte(seed))
+	return hex.EncodeToString(sum[:bytesLen])
+}
+
+type otlpAnyValue struct {
+	StringValue string `json:"stringValue,omitempty"`
+	IntValue    string `json:"intValue,omitempty"`
+}
+
+type otlpKV struct {
+	Key   string       `json:"key"`
+	Value otlpAnyValue `json:"value"`
+}
+
+type otlpSpan struct {
+	TraceID           string   `json:"traceId"`
+	SpanID            string   `json:"spanId"`
+	ParentSpanID      string   `json:"parentSpanId,omitempty"`
+	Name              string   `json:"name"`
+	Kind              int      `json:"kind"` // 2=SERVER, 3=CLIENT, 1=INTERNAL
+	StartTimeUnixNano string   `json:"startTimeUnixNano"`
+	EndTimeUnixNano   string   `json:"endTimeUnixNano"`
+	Attributes        []otlpKV `json:"attributes,omitempty"`
+	Status            struct {
+		Code int `json:"code"` // 1=OK, 2=ERROR
+	} `json:"status"`
+}
+
+// FormatTraceOTLPJSON converts a redacted RequestTraceDetail into OpenTelemetry OTLP/JSON format.
+func FormatTraceOTLPJSON(detail RequestTraceDetail) ([]byte, error) {
+	detail = redactTraceDetail(detail)
+	for i := range detail.RedisCommands {
+		detail.RedisCommands[i].Command = redactTraceRedisCommand(detail.RedisCommands[i].Command)
+	}
+	tl := buildTraceTimeline(detail)
+	traceHex := hexHashID("trace:"+detail.Summary.ID+":"+detail.Summary.RequestID, 16)
+	rootSpanID := hexHashID("span:http-"+detail.Summary.ID, 8)
+	baseNs := detail.Summary.StartedAtMs * 1_000_000
+	if baseNs <= 0 {
+		baseNs = time.Now().UnixNano()
+	}
+	spans := make([]otlpSpan, 0, len(tl.Spans))
+	for _, sp := range tl.Spans {
+		sID := hexHashID("span:"+sp.ID, 8)
+		parentID := rootSpanID
+		kind := 3 // CLIENT
+		if sp.Kind == "http" {
+			sID = rootSpanID
+			parentID = ""
+			kind = 2 // SERVER
+		} else if sp.Kind == "log" {
+			kind = 1 // INTERNAL
+		}
+		startNs := baseNs + sp.OffsetMs*1_000_000
+		durNs := max(sp.DurationMs, int64(1)) * 1_000_000
+		os := otlpSpan{
+			TraceID:           traceHex,
+			SpanID:            sID,
+			ParentSpanID:      parentID,
+			Name:              sp.Label,
+			Kind:              kind,
+			StartTimeUnixNano: strconv.FormatInt(startNs, 10),
+			EndTimeUnixNano:   strconv.FormatInt(startNs+durNs, 10),
+			Attributes: []otlpKV{
+				{Key: "dev0.span.kind", Value: otlpAnyValue{StringValue: sp.Kind}},
+				{Key: "dev0.span.meta", Value: otlpAnyValue{StringValue: store.Redact(sp.Meta)}},
+			},
+		}
+		if sp.ConnID != "" {
+			os.Attributes = append(os.Attributes, otlpKV{Key: "dev0.connection.id", Value: otlpAnyValue{StringValue: sp.ConnID}})
+		}
+		if sp.Kind == "http" {
+			os.Attributes = append(os.Attributes,
+				otlpKV{Key: "http.method", Value: otlpAnyValue{StringValue: detail.Summary.Method}},
+				otlpKV{Key: "http.status_code", Value: otlpAnyValue{IntValue: strconv.Itoa(detail.Summary.StatusCode)}},
+				otlpKV{Key: "http.url", Value: otlpAnyValue{StringValue: detail.Summary.URL}},
+			)
+		}
+		if sp.IsError {
+			os.Status.Code = 2
+		} else {
+			os.Status.Code = 1
+		}
+		spans = append(spans, os)
+	}
+	payload := map[string]any{
+		"resourceSpans": []any{
+			map[string]any{
+				"resource": map[string]any{
+					"attributes": []otlpKV{
+						{Key: "service.name", Value: otlpAnyValue{StringValue: "dev0"}},
+						{Key: "dev0.trace.id", Value: otlpAnyValue{StringValue: detail.Summary.ID}},
+					},
+				},
+				"scopeSpans": []any{
+					map[string]any{
+						"scope": map[string]any{"name": "dev0.request-trace", "version": "2"},
+						"spans": spans,
+					},
+				},
+			},
+		},
+	}
+	return json.MarshalIndent(payload, "", "  ")
+}
+
+// FormatTraceChromeJSON converts a redacted RequestTraceDetail into Chrome Trace Event Format JSON.
+func FormatTraceChromeJSON(detail RequestTraceDetail) ([]byte, error) {
+	detail = redactTraceDetail(detail)
+	for i := range detail.RedisCommands {
+		detail.RedisCommands[i].Command = redactTraceRedisCommand(detail.RedisCommands[i].Command)
+	}
+	tl := buildTraceTimeline(detail)
+	tidMap := map[string]int{"http": 1, "sql": 2, "redis": 3, "log": 4, "mail": 5}
+	events := make([]map[string]any, 0, len(tl.Spans)+5)
+	for name, tid := range tidMap {
+		events = append(events, map[string]any{
+			"name": "thread_name",
+			"ph":   "M",
+			"pid":  1,
+			"tid":  tid,
+			"args": map[string]any{"name": name},
+		})
+	}
+	for _, sp := range tl.Spans {
+		tid := tidMap[sp.Kind]
+		if tid == 0 {
+			tid = 6
+		}
+		args := map[string]any{
+			"id":      sp.ID,
+			"meta":    store.Redact(sp.Meta),
+			"isError": sp.IsError,
+		}
+		if sp.ConnID != "" {
+			args["connId"] = sp.ConnID
+		}
+		if sp.TargetRef != "" {
+			args["target"] = store.Redact(sp.TargetRef)
+		}
+		events = append(events, map[string]any{
+			"name": sp.Label,
+			"cat":  sp.Kind,
+			"ph":   "X",
+			"ts":   sp.OffsetMs * 1000,
+			"dur":  max(sp.DurationMs, int64(1)) * 1000,
+			"pid":  1,
+			"tid":  tid,
+			"args": args,
+		})
+	}
+	payload := map[string]any{
+		"displayTimeUnit": "ms",
+		"traceEvents":     events,
+		"metadata": map[string]any{
+			"format":     "chrome-trace-event/dev0-v2",
+			"traceId":    detail.Summary.ID,
+			"exportedAt": time.Now().UTC().Format(time.RFC3339),
+		},
+	}
+	return json.MarshalIndent(payload, "", "  ")
+}
+
+// ExportRequestTraceOTLP serializes a redacted, size-bounded OpenTelemetry OTLP/JSON document for traceID.
+func (api *HTTPAPI) ExportRequestTraceOTLP(traceID string) (string, error) {
+	detail, err := api.GetRequestTraceDetail(traceID)
+	if err != nil {
+		return "", err
+	}
+	detail = redactTraceDetail(detail)
+	_, raw, err := trimTraceDetailToCap(detail, maxTraceBundleBytes, func(d RequestTraceDetail) any {
+		b, merr := FormatTraceOTLPJSON(d)
+		if merr != nil {
+			return map[string]any{}
+		}
+		return json.RawMessage(b)
+	})
+	if err != nil {
+		return "", fmt.Errorf("otlp trace export: %w", err)
+	}
+	return string(raw), nil
+}
+
+// ExportRequestTraceChrome serializes a redacted, size-bounded Chrome Trace Event JSON document for traceID.
+func (api *HTTPAPI) ExportRequestTraceChrome(traceID string) (string, error) {
+	detail, err := api.GetRequestTraceDetail(traceID)
+	if err != nil {
+		return "", err
+	}
+	detail = redactTraceDetail(detail)
+	_, raw, err := trimTraceDetailToCap(detail, maxTraceBundleBytes, func(d RequestTraceDetail) any {
+		b, merr := FormatTraceChromeJSON(d)
+		if merr != nil {
+			return map[string]any{}
+		}
+		return json.RawMessage(b)
+	})
+	if err != nil {
+		return "", fmt.Errorf("chrome trace export: %w", err)
+	}
+	return string(raw), nil
 }
 
 func recordRedisTraceActivity(deps Deps, connID, commandLine string, durMs int64, execErr error) {

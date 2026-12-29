@@ -182,8 +182,18 @@ func (api *DBAPI) GetDBPlanDriftBaseline(connID string) (*db.PlanDriftSnapshot, 
 	return &snap, nil
 }
 
-// CaptureDBPlanDriftSnapshot captures a SQLite schema fingerprint and EXPLAIN QUERY PLAN snapshot
-// for connID, storing it as the active baseline if none exists or replaceBaseline is true.
+func isSupportedPlanDriftEngine(engine string) bool {
+	switch strings.ToLower(strings.TrimSpace(engine)) {
+	case "sqlite", "postgres", "mysql", "mariadb", "mssql":
+		return true
+	default:
+		return false
+	}
+}
+
+// CaptureDBPlanDriftSnapshot captures a schema fingerprint and EXPLAIN plan snapshot for connID
+// across SQLite, PostgreSQL, MySQL/MariaDB, and MSSQL, storing it as the active baseline if none
+// exists or replaceBaseline is true.
 func (api *DBAPI) CaptureDBPlanDriftSnapshot(connID, label string, trackedQueries []db.PlanDriftQueryEntry, replaceBaseline bool) (db.PlanDriftSnapshot, error) {
 	_, deps, err := api.m.state()
 	if err != nil {
@@ -194,8 +204,8 @@ func (api *DBAPI) CaptureDBPlanDriftSnapshot(connID, label string, trackedQuerie
 	if err != nil {
 		return db.PlanDriftSnapshot{}, err
 	}
-	if !strings.EqualFold(strings.TrimSpace(c.Engine), "sqlite") {
-		return db.PlanDriftSnapshot{}, fmt.Errorf("plan drift snapshots currently support SQLite connections (got %q)", c.Engine)
+	if !isSupportedPlanDriftEngine(c.Engine) {
+		return db.PlanDriftSnapshot{}, fmt.Errorf("plan drift snapshots do not support engine %q", c.Engine)
 	}
 	parentCtx := deps.StopCtx
 	if parentCtx == nil {
@@ -203,7 +213,7 @@ func (api *DBAPI) CaptureDBPlanDriftSnapshot(connID, label string, trackedQuerie
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
 	defer cancel()
-	snap, err := api.m.sqlMgr.CaptureSQLitePlanDriftSnapshot(ctx, c, pw, "", label, trackedQueries)
+	snap, err := api.m.sqlMgr.CapturePlanDriftSnapshot(ctx, c, pw, "", label, trackedQueries)
 	if err != nil {
 		return db.PlanDriftSnapshot{}, err
 	}
@@ -221,8 +231,9 @@ func (api *DBAPI) CaptureDBPlanDriftSnapshot(connID, label string, trackedQuerie
 	return snap, nil
 }
 
-// RunDBPlanDriftCheck compares the current SQLite schema and tracked EXPLAIN plans against the
-// recorded baseline for connID, recording any drift or regression report into the local alert ring.
+// RunDBPlanDriftCheck compares the current schema and tracked EXPLAIN plans against the
+// recorded baseline for connID across SQLite, PostgreSQL, MySQL/MariaDB, and MSSQL,
+// recording any drift or regression report into the local alert ring.
 func (api *DBAPI) RunDBPlanDriftCheck(connID string, trackedQueries []db.PlanDriftQueryEntry) (db.PlanDriftReport, error) {
 	_, deps, err := api.m.state()
 	if err != nil {
@@ -233,8 +244,8 @@ func (api *DBAPI) RunDBPlanDriftCheck(connID string, trackedQueries []db.PlanDri
 	if err != nil {
 		return db.PlanDriftReport{}, err
 	}
-	if !strings.EqualFold(strings.TrimSpace(c.Engine), "sqlite") {
-		return db.PlanDriftReport{}, fmt.Errorf("plan drift checks currently support SQLite connections (got %q)", c.Engine)
+	if !isSupportedPlanDriftEngine(c.Engine) {
+		return db.PlanDriftReport{}, fmt.Errorf("plan drift checks do not support engine %q", c.Engine)
 	}
 	ds := api.m.driftStore(deps)
 	ds.mu.Lock()
@@ -255,7 +266,7 @@ func (api *DBAPI) RunDBPlanDriftCheck(connID string, trackedQueries []db.PlanDri
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
 	defer cancel()
-	cand, err := api.m.sqlMgr.CaptureSQLitePlanDriftSnapshot(ctx, c, pw, "", "check", trackedQueries)
+	cand, err := api.m.sqlMgr.CapturePlanDriftSnapshot(ctx, c, pw, "", "check", trackedQueries)
 	if err != nil {
 		return db.PlanDriftReport{}, err
 	}

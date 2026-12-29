@@ -61,3 +61,62 @@ func TestPlanDriftSnapshotAndRegressionAlert(t *testing.T) {
 		t.Fatalf("schema hash mismatch: %s vs %s", loaded.SchemaHash, cand.SchemaHash)
 	}
 }
+
+func TestPlanDriftMultiEngineNormalizationAndSeverity(t *testing.T) {
+	// 1. PostgreSQL: Index Scan -> Seq Scan (high cost jump -> critical)
+	pgBaseRaw := `[{"Plan":{"Node Type":"Index Scan","Relation Name":"orders","Index Name":"idx_orders_user","Total Cost":12.5,"Plan Rows":10}}]`
+	pgCandRaw := `[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":5200.0,"Plan Rows":100000}}]`
+	pgBase, err := NormalizeExplainPlanForDrift("postgres", "SELECT * FROM orders WHERE user_id=1", pgBaseRaw)
+	if err != nil {
+		t.Fatalf("pg base normalize: %v", err)
+	}
+	pgCand, err := NormalizeExplainPlanForDrift("postgres", "SELECT * FROM orders WHERE user_id=1", pgCandRaw)
+	if err != nil {
+		t.Fatalf("pg cand normalize: %v", err)
+	}
+	pgRep := ComparePlanDriftSnapshots(
+		PlanDriftSnapshot{ID: "pg-1", Engine: "postgres", Queries: []PlanDriftQueryEntry{{Name: "q1", Plan: pgBase}}},
+		PlanDriftSnapshot{ID: "pg-2", Engine: "postgres", Queries: []PlanDriftQueryEntry{{Name: "q1", Plan: pgCand}}},
+	)
+	if pgRep.Verdict != "regression" || pgRep.Severity != "critical" || pgRep.Engine != "postgres" {
+		t.Fatalf("expected critical pg regression, got %+v", pgRep)
+	}
+
+	// 2. MySQL / MariaDB: ref -> ALL
+	myBaseRaw := `{"query_block":{"cost_info":{"query_cost":"4.0"},"table":{"table_name":"users","access_type":"ref","key":"idx_email","rows_examined_per_scan":1}}}`
+	myCandRaw := `{"query_block":{"cost_info":{"query_cost":"90.0"},"table":{"table_name":"users","access_type":"ALL","rows_examined_per_scan":5000}}}`
+	myBase, err := NormalizeExplainPlanForDrift("mysql", "SELECT * FROM users WHERE email='x'", myBaseRaw)
+	if err != nil {
+		t.Fatalf("mysql base normalize: %v", err)
+	}
+	myCand, err := NormalizeExplainPlanForDrift("mariadb", "SELECT * FROM users WHERE email='x'", myCandRaw)
+	if err != nil {
+		t.Fatalf("mariadb cand normalize: %v", err)
+	}
+	myRep := ComparePlanDriftSnapshots(
+		PlanDriftSnapshot{ID: "my-1", Engine: "mysql", Queries: []PlanDriftQueryEntry{{Name: "q1", Plan: myBase}}},
+		PlanDriftSnapshot{ID: "my-2", Engine: "mysql", Queries: []PlanDriftQueryEntry{{Name: "q1", Plan: myCand}}},
+	)
+	if myRep.Verdict != "regression" || myRep.Severity != "critical" {
+		t.Fatalf("expected critical mysql regression, got %+v", myRep)
+	}
+
+	// 3. MSSQL ShowPlanXML: Index Seek -> Table Scan
+	msBaseRaw := `<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Index Seek" LogicalOp="Index Seek" EstimateRows="2" EstimatedTotalSubtreeCost="0.01"><IndexScan><Object Table="[dbo].[Orders]" Index="[IX_Orders_User]"/></IndexScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>`
+	msCandRaw := `<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="50000" EstimatedTotalSubtreeCost="4.5"><TableScan><Object Table="[dbo].[Orders]"/></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>`
+	msBase, err := NormalizeExplainPlanForDrift("mssql", "SELECT * FROM dbo.Orders", msBaseRaw)
+	if err != nil {
+		t.Fatalf("mssql base normalize: %v", err)
+	}
+	msCand, err := NormalizeExplainPlanForDrift("mssql", "SELECT * FROM dbo.Orders", msCandRaw)
+	if err != nil {
+		t.Fatalf("mssql cand normalize: %v", err)
+	}
+	msRep := ComparePlanDriftSnapshots(
+		PlanDriftSnapshot{ID: "ms-1", Engine: "mssql", Queries: []PlanDriftQueryEntry{{Name: "q1", Plan: msBase}}},
+		PlanDriftSnapshot{ID: "ms-2", Engine: "mssql", Queries: []PlanDriftQueryEntry{{Name: "q1", Plan: msCand}}},
+	)
+	if msRep.Verdict != "regression" || msRep.Severity != "critical" {
+		t.Fatalf("expected critical mssql regression, got %+v", msRep)
+	}
+}

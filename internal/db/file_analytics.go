@@ -3,7 +3,6 @@ package db
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -12,11 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
-
-	"github.com/dev0hq/dev0/internal/store"
 
 	_ "modernc.org/sqlite" // Pure-Go SQLite driver (CGO_ENABLED=0).
 )
@@ -35,11 +31,16 @@ const (
 
 var validAnalyticsTableRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
-// AnalyticsSourceSpec describes a local CSV, JSONL, or Redis keyspace JSONL snapshot mounted as a temp SQLite table.
+func timeDurationSec(sec int) time.Duration {
+	return time.Duration(sec) * time.Second
+}
+
+// AnalyticsSourceSpec describes a local CSV, JSONL, Redis keyspace JSONL snapshot, or uncompressed Parquet file
+// mounted as a temp SQLite table.
 type AnalyticsSourceSpec struct {
 	Table  string `json:"table"`
 	Path   string `json:"path"`
-	Format string `json:"format,omitempty"` // auto | csv | jsonl | redis_jsonl
+	Format string `json:"format,omitempty"` // auto | csv | jsonl | redis_jsonl | parquet
 }
 
 // AnalyticsSourceSummary reports metadata and inferred schema for a loaded or inspected analytics file.
@@ -55,6 +56,7 @@ type AnalyticsSourceSummary struct {
 
 // FileAnalyticsRequest runs a read-only SQL query over one or more local files inside an in-memory SQLite instance.
 type FileAnalyticsRequest struct {
+	QueryID    string                `json:"queryId,omitempty"`
 	Sources    []AnalyticsSourceSpec `json:"sources"`
 	SQL        string                `json:"sql"`
 	MaxRows    int                   `json:"maxRows,omitempty"`
@@ -175,7 +177,7 @@ func dedupeAnalyticsColumns(raw []string) []string {
 func detectAnalyticsFormat(path, requested string) (string, error) {
 	req := strings.ToLower(strings.TrimSpace(requested))
 	switch req {
-	case "csv", "jsonl", "redis_jsonl":
+	case "csv", "jsonl", "redis_jsonl", "parquet":
 		return req, nil
 	case "", "auto":
 		ext := strings.ToLower(filepath.Ext(path))
@@ -184,11 +186,13 @@ func detectAnalyticsFormat(path, requested string) (string, error) {
 			return "csv", nil
 		case ".jsonl", ".ndjson":
 			return "jsonl", nil
+		case ".parquet":
+			return "parquet", nil
 		default:
-			return "", fmt.Errorf("unable to infer format for %q (specify csv, jsonl, or redis_jsonl)", filepath.Base(path))
+			return "", fmt.Errorf("unable to infer format for %q (specify csv, jsonl, redis_jsonl, or parquet)", filepath.Base(path))
 		}
 	default:
-		return "", fmt.Errorf("unsupported analytics format %q (use auto, csv, jsonl, or redis_jsonl)", requested)
+		return "", fmt.Errorf("unsupported analytics format %q (use auto, csv, jsonl, redis_jsonl, or parquet)", requested)
 	}
 }
 
@@ -222,10 +226,10 @@ func jsonCellValue(v any) any {
 	}
 }
 
-func parseCSVSource(path string, maxRows int) ([]string, [][]any, bool, error) {
+func inspectCSVStream(ctx context.Context, path string, maxRows int) ([]string, int, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, 0, false, err
 	}
 	defer func() { _ = f.Close() }()
 
@@ -234,118 +238,39 @@ func parseCSVSource(path string, maxRows int) ([]string, [][]any, bool, error) {
 	r.LazyQuotes = true
 	header, err := r.Read()
 	if errors.Is(err, io.EOF) {
-		return nil, nil, false, fmt.Errorf("CSV file is empty")
+		return nil, 0, false, fmt.Errorf("CSV file is empty")
 	}
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("read CSV header: %w", err)
+		return nil, 0, false, fmt.Errorf("read CSV header: %w", err)
 	}
 	if len(header) > maxAnalyticsColumns {
 		header = header[:maxAnalyticsColumns]
 	}
 	cols := dedupeAnalyticsColumns(header)
-	var rows [][]any
+	count := 0
 	truncated := false
 	for {
-		rec, rerr := r.Read()
-		if rerr == io.EOF {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, count, truncated, ctx.Err()
+		}
+		_, rerr := r.Read()
+		if errors.Is(rerr, io.EOF) {
 			break
 		}
 		if rerr != nil {
-			return nil, nil, false, fmt.Errorf("read CSV row %d: %w", len(rows)+2, rerr)
+			return nil, count, truncated, fmt.Errorf("read CSV row %d: %w", count+2, rerr)
 		}
-		if len(rows) >= maxRows {
+		if count >= maxRows {
 			truncated = true
 			break
 		}
-		row := make([]any, len(cols))
-		for i := range cols {
-			if i < len(rec) {
-				row[i] = rec[i]
-			}
-		}
-		rows = append(rows, row)
+		count++
 	}
-	return cols, rows, truncated, nil
+	return cols, count, truncated, nil
 }
 
-func parseJSONLSource(path, mode string, maxRows int) (string, []string, [][]any, bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", nil, nil, false, err
-	}
-	defer func() { _ = f.Close() }()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64<<10), maxAnalyticsLineBytes)
-
-	var objects []map[string]any
-	truncated := false
-	detected := mode
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var obj map[string]any
-		if err := json.Unmarshal([]byte(line), &obj); err != nil {
-			return "", nil, nil, false, fmt.Errorf("invalid JSONL record on line %d: %w", len(objects)+1, err)
-		}
-		if len(objects) == 0 && mode == "jsonl" && isRedisSnapshotHeader(obj) {
-			detected = "redis_jsonl"
-		}
-		if len(objects) >= maxRows {
-			truncated = true
-			break
-		}
-		objects = append(objects, obj)
-	}
-	if err := scanner.Err(); err != nil {
-		return "", nil, nil, false, fmt.Errorf("read JSONL file: %w", err)
-	}
-	if detected == "redis_jsonl" {
-		cols := []string{"key", "type", "ttl_ms", "size_bytes", "value_preview", "value_hash", "redacted", "shard"}
-		rows := make([][]any, 0, len(objects))
-		for _, obj := range objects {
-			rows = append(rows, []any{
-				jsonCellValue(obj["key"]),
-				jsonCellValue(obj["type"]),
-				jsonCellValue(obj["ttlMs"]),
-				jsonCellValue(obj["sizeBytes"]),
-				jsonCellValue(obj["valuePreview"]),
-				jsonCellValue(obj["valueHash"]),
-				jsonCellValue(obj["redacted"]),
-				jsonCellValue(obj["shard"]),
-			})
-		}
-		return detected, cols, rows, truncated, nil
-	}
-	keySet := make(map[string]bool)
-	for _, obj := range objects {
-		for k := range obj {
-			keySet[k] = true
-		}
-	}
-	rawCols := make([]string, 0, len(keySet))
-	for k := range keySet {
-		rawCols = append(rawCols, k)
-	}
-	sort.Strings(rawCols)
-	if len(rawCols) > maxAnalyticsColumns {
-		rawCols = rawCols[:maxAnalyticsColumns]
-	}
-	cols := dedupeAnalyticsColumns(rawCols)
-	rows := make([][]any, 0, len(objects))
-	for _, obj := range objects {
-		row := make([]any, len(cols))
-		for i, rk := range rawCols {
-			row[i] = jsonCellValue(obj[rk])
-		}
-		rows = append(rows, row)
-	}
-	return detected, cols, rows, truncated, nil
-}
-
-// InspectAnalyticsFile validates a local CSV/JSONL/Redis-snapshot file and reports its inferred schema.
+// InspectAnalyticsFile validates a local CSV/JSONL/Redis-snapshot/Parquet file and reports its inferred schema
+// without loading rows into heap memory.
 func InspectAnalyticsFile(path, format string) (AnalyticsSourceSummary, error) {
 	abs, info, err := validateAnalyticsFilePath(path)
 	if err != nil {
@@ -358,13 +283,23 @@ func InspectAnalyticsFile(path, format string) (AnalyticsSourceSummary, error) {
 	table := sanitizeAnalyticsIdent(strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs)), "data")
 	var (
 		cols      []string
-		rows      [][]any
+		rowCount  int
 		truncated bool
 	)
-	if fmtName == "csv" {
-		cols, rows, truncated, err = parseCSVSource(abs, maxAnalyticsRows)
-	} else {
-		fmtName, cols, rows, truncated, err = parseJSONLSource(abs, fmtName, maxAnalyticsRows)
+	switch fmtName {
+	case "csv":
+		cols, rowCount, truncated, err = inspectCSVStream(context.Background(), abs, maxAnalyticsRows)
+	case "parquet":
+		var n64 int64
+		cols, n64, err = InspectParquetFile(abs)
+		if n64 > int64(maxAnalyticsRows) {
+			rowCount = maxAnalyticsRows
+			truncated = true
+		} else {
+			rowCount = int(n64)
+		}
+	default:
+		fmtName, _, cols, rowCount, truncated, err = inspectJSONLSchema(context.Background(), abs, fmtName, maxAnalyticsRows)
 	}
 	if err != nil {
 		return AnalyticsSourceSummary{}, err
@@ -374,184 +309,40 @@ func InspectAnalyticsFile(path, format string) (AnalyticsSourceSummary, error) {
 		Path:      abs,
 		Format:    fmtName,
 		SizeBytes: info.Size(),
-		RowCount:  len(rows),
+		RowCount:  rowCount,
 		Columns:   cols,
 		Truncated: truncated,
 	}, nil
 }
 
-func loadTableIntoSQLite(ctx context.Context, conn *sql.DB, table string, cols []string, rows [][]any) error {
-	if !validAnalyticsTableRe.MatchString(table) {
-		return fmt.Errorf("invalid table identifier %q (use letters, digits, underscores)", table)
-	}
-	if len(cols) == 0 {
-		return fmt.Errorf("source %q has no columns", table)
-	}
-	colDefs := make([]string, len(cols))
-	placeholders := make([]string, len(cols))
-	colNames := make([]string, len(cols))
-	for i, c := range cols {
-		colNames[i] = `"` + strings.ReplaceAll(c, `"`, `""`) + `"`
-		colDefs[i] = colNames[i] + " TEXT"
-		placeholders[i] = "?"
-	}
-	createSQL := fmt.Sprintf(`CREATE TABLE "%s" (%s)`, table, strings.Join(colDefs, ", "))
-	if _, err := conn.ExecContext(ctx, createSQL); err != nil {
-		return fmt.Errorf("create temp table %q: %w", table, err)
-	}
-	if len(rows) == 0 {
-		return nil
-	}
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	insertSQL := fmt.Sprintf(`INSERT INTO "%s" (%s) VALUES (%s)`, table, strings.Join(colNames, ", "), strings.Join(placeholders, ", "))
-	stmt, err := tx.PrepareContext(ctx, insertSQL)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stmt.Close() }()
-	for _, r := range rows {
-		if _, err := stmt.ExecContext(ctx, r...); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// RunFileAnalyticsQuery mounts validated local CSV/JSONL/Redis-snapshot files into an isolated
-// pure-Go in-memory SQLite instance and executes a read-only SQL query (zero CGO, zero Docker).
+// RunFileAnalyticsQuery mounts validated local CSV/JSONL/Redis-snapshot/Parquet files via bounded
+// streaming batches into an isolated pure-Go in-memory SQLite instance and executes a read-only SQL query
+// (zero CGO, zero Docker). Cancellation triggers modernc.org/sqlite's native sqlite3_interrupt handler
+// plus explicit batch-boundary context checks.
 func RunFileAnalyticsQuery(parentCtx context.Context, req FileAnalyticsRequest) (FileAnalyticsResult, error) {
-	if len(req.Sources) == 0 {
-		return FileAnalyticsResult{}, fmt.Errorf("at least one analytics source file is required")
-	}
-	if len(req.Sources) > maxAnalyticsSources {
-		return FileAnalyticsResult{}, fmt.Errorf("at most %d analytics sources are allowed per query", maxAnalyticsSources)
-	}
-	sqlText := strings.TrimSpace(req.SQL)
-	if sqlText == "" {
-		return FileAnalyticsResult{}, fmt.Errorf("SQL query is required")
-	}
-	if err := ValidateQuery(sqlText, true, true); err != nil {
-		return FileAnalyticsResult{}, err
-	}
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
-	sec := req.TimeoutSec
-	if sec <= 0 {
-		sec = defaultAnalyticsSec
-	}
-	if sec > maxAnalyticsSec {
-		sec = maxAnalyticsSec
-	}
-	ctx, cancel := context.WithTimeout(parentCtx, time.Duration(sec)*time.Second)
-	defer cancel()
-
 	maxRows := req.MaxRows
 	if maxRows <= 0 || maxRows > maxAnalyticsResult {
 		maxRows = maxAnalyticsResult
 	}
 	start := time.Now()
-
-	mem, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		return FileAnalyticsResult{}, fmt.Errorf("open in-memory analytics engine: %w", err)
-	}
-	defer func() { _ = mem.Close() }()
-	mem.SetMaxOpenConns(1)
-
-	seenTables := make(map[string]bool, len(req.Sources))
-	summaries := make([]AnalyticsSourceSummary, 0, len(req.Sources))
-	for i, src := range req.Sources {
-		abs, info, err := validateAnalyticsFilePath(src.Path)
-		if err != nil {
-			return FileAnalyticsResult{}, err
+	var (
+		outCols    []string
+		resultRows = make([][]any, 0)
+		truncated  bool
+	)
+	summaries, _, err := runAnalyticsQueryRows(parentCtx, req, func(cols []string, row []any) error {
+		if len(outCols) == 0 {
+			outCols = append([]string(nil), cols...)
 		}
-		fmtName, err := detectAnalyticsFormat(abs, src.Format)
-		if err != nil {
-			return FileAnalyticsResult{}, err
-		}
-		table := strings.TrimSpace(src.Table)
-		if table == "" {
-			table = sanitizeAnalyticsIdent(strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs)), fmt.Sprintf("t%d", i+1))
-		}
-		if !validAnalyticsTableRe.MatchString(table) {
-			return FileAnalyticsResult{}, fmt.Errorf("invalid table alias %q", table)
-		}
-		lowTable := strings.ToLower(table)
-		if seenTables[lowTable] {
-			return FileAnalyticsResult{}, fmt.Errorf("duplicate table alias %q", table)
-		}
-		seenTables[lowTable] = true
-
-		var (
-			cols      []string
-			rows      [][]any
-			truncated bool
-		)
-		if fmtName == "csv" {
-			cols, rows, truncated, err = parseCSVSource(abs, maxAnalyticsRows)
-		} else {
-			fmtName, cols, rows, truncated, err = parseJSONLSource(abs, fmtName, maxAnalyticsRows)
-		}
-		if err != nil {
-			return FileAnalyticsResult{}, err
-		}
-		if err := loadTableIntoSQLite(ctx, mem, table, cols, rows); err != nil {
-			return FileAnalyticsResult{}, err
-		}
-		summaries = append(summaries, AnalyticsSourceSummary{
-			Table:     table,
-			Path:      abs,
-			Format:    fmtName,
-			SizeBytes: info.Size(),
-			RowCount:  len(rows),
-			Columns:   cols,
-			Truncated: truncated,
-		})
-	}
-
-	// Enforce read-only execution after staging temp tables.
-	if _, err := mem.ExecContext(ctx, `PRAGMA query_only = ON`); err != nil {
-		return FileAnalyticsResult{}, err
-	}
-	qRows, err := mem.QueryContext(ctx, sqlText)
-	if err != nil {
-		return FileAnalyticsResult{}, fmt.Errorf("analytics query failed: %s", store.Redact(err.Error()))
-	}
-	defer func() { _ = qRows.Close() }()
-
-	outCols, err := qRows.Columns()
-	if err != nil {
-		return FileAnalyticsResult{}, err
-	}
-	resultRows := make([][]any, 0)
-	truncated := false
-	for qRows.Next() {
 		if len(resultRows) >= maxRows {
 			truncated = true
-			break
+			return errAnalyticsStop
 		}
-		vals := make([]any, len(outCols))
-		ptrs := make([]any, len(outCols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
-		if err := qRows.Scan(ptrs...); err != nil {
-			return FileAnalyticsResult{}, err
-		}
-		for i, v := range vals {
-			if b, ok := v.([]byte); ok {
-				vals[i] = string(b)
-			}
-		}
-		resultRows = append(resultRows, vals)
-	}
-	if err := qRows.Err(); err != nil {
-		return FileAnalyticsResult{}, fmt.Errorf("analytics scan failed: %s", store.Redact(err.Error()))
+		resultRows = append(resultRows, row)
+		return nil
+	})
+	if err != nil {
+		return FileAnalyticsResult{}, err
 	}
 	return FileAnalyticsResult{
 		Columns:    outCols,

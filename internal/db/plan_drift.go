@@ -52,9 +52,20 @@ type PlanDriftQueryEntry struct {
 	Plan ExplainPlanResult `json:"plan"`
 }
 
-// PlanDriftSnapshot captures a SQLite schema fingerprint and optional tracked EXPLAIN plans.
+// PlanDriftQueryAlert summarizes a regression or change detected for one tracked SQL query.
+type PlanDriftQueryAlert struct {
+	Name     string          `json:"name"`
+	SQL      string          `json:"sql"`
+	Verdict  string          `json:"verdict"`            // regression | improved | neutral
+	Severity string          `json:"severity,omitempty"` // none | warn | critical
+	Summary  string          `json:"summary"`
+	Diff     ExplainPlanDiff `json:"diff"`
+}
+
+// PlanDriftSnapshot captures a database schema fingerprint and optional tracked EXPLAIN plans.
 type PlanDriftSnapshot struct {
 	ID         string                    `json:"id"`
+	Engine     string                    `json:"engine,omitempty"` // sqlite | postgres | mysql | mariadb | mssql
 	Label      string                    `json:"label,omitempty"`
 	CapturedAt string                    `json:"capturedAt"`
 	SchemaHash string                    `json:"schemaHash"`
@@ -62,19 +73,11 @@ type PlanDriftSnapshot struct {
 	Queries    []PlanDriftQueryEntry     `json:"queries,omitempty"`
 }
 
-// PlanDriftQueryAlert summarizes a regression or change detected for one tracked SQL query.
-type PlanDriftQueryAlert struct {
-	Name    string          `json:"name"`
-	SQL     string          `json:"sql"`
-	Verdict string          `json:"verdict"` // regression | improved | neutral
-	Summary string          `json:"summary"`
-	Diff    ExplainPlanDiff `json:"diff"`
-}
-
 // PlanDriftReport compares two PlanDriftSnapshots for schema drift and EXPLAIN plan regressions.
 type PlanDriftReport struct {
 	BaselineID       string                    `json:"baselineId"`
 	CandidateID      string                    `json:"candidateId"`
+	Engine           string                    `json:"engine,omitempty"`
 	ComparedAt       string                    `json:"comparedAt"`
 	SchemaChanged    bool                      `json:"schemaChanged"`
 	AddedObjects     []SchemaObjectFingerprint `json:"addedObjects,omitempty"`
@@ -82,7 +85,8 @@ type PlanDriftReport struct {
 	ModifiedObjects  []SchemaObjectFingerprint `json:"modifiedObjects,omitempty"`
 	QueryAlerts      []PlanDriftQueryAlert     `json:"queryAlerts,omitempty"`
 	RegressionAlerts []string                  `json:"regressionAlerts,omitempty"`
-	Verdict          string                    `json:"verdict"` // regression | drift | clean
+	Verdict          string                    `json:"verdict"`            // regression | drift | clean
+	Severity         string                    `json:"severity,omitempty"` // none | info | warn | critical
 	Summary          string                    `json:"summary"`
 }
 
@@ -93,8 +97,14 @@ func hashTextSHA256(s string) string {
 
 // CaptureSQLitePlanDriftSnapshot inspects sqlite_master and runs EXPLAIN QUERY PLAN for tracked queries.
 func CaptureSQLitePlanDriftSnapshot(ctx context.Context, handle *sql.DB, id, label string, trackedQueries []PlanDriftQueryEntry) (PlanDriftSnapshot, error) {
+	return CapturePlanDriftSnapshot(ctx, handle, "sqlite", id, label, trackedQueries)
+}
+
+// CapturePlanDriftSnapshot inspects engine schema catalogs and runs EXPLAIN plans for tracked queries
+// across sqlite, postgres, mysql, mariadb, and mssql.
+func CapturePlanDriftSnapshot(ctx context.Context, handle *sql.DB, engine, id, label string, trackedQueries []PlanDriftQueryEntry) (PlanDriftSnapshot, error) {
 	if handle == nil {
-		return PlanDriftSnapshot{}, fmt.Errorf("sqlite handle is required")
+		return PlanDriftSnapshot{}, fmt.Errorf("database handle is required")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -102,8 +112,13 @@ func CaptureSQLitePlanDriftSnapshot(ctx context.Context, handle *sql.DB, id, lab
 	if len(trackedQueries) > maxPlanDriftQueries {
 		return PlanDriftSnapshot{}, fmt.Errorf("tracked query count exceeds cap (%d)", maxPlanDriftQueries)
 	}
+	eng := strings.ToLower(strings.TrimSpace(engine))
+	if eng == "" {
+		eng = "sqlite"
+	}
 	snap := PlanDriftSnapshot{
 		ID:         strings.TrimSpace(id),
+		Engine:     eng,
 		Label:      strings.TrimSpace(label),
 		CapturedAt: time.Now().UTC().Format(time.RFC3339),
 		Objects:    make([]SchemaObjectFingerprint, 0),
@@ -112,32 +127,30 @@ func CaptureSQLitePlanDriftSnapshot(ctx context.Context, handle *sql.DB, id, lab
 		snap.ID = fmt.Sprintf("drift-%d", time.Now().UnixMilli())
 	}
 
-	rows, err := handle.QueryContext(ctx, `
-		SELECT type, name, tbl_name, COALESCE(sql, '')
-		FROM sqlite_master
-		WHERE name NOT LIKE 'sqlite_%' AND type IN ('table','index','view','trigger')
-		ORDER BY type, name
-		LIMIT ?`, maxPlanDriftObjects)
-	if err != nil {
-		return PlanDriftSnapshot{}, fmt.Errorf("read sqlite schema: %w", err)
+	var (
+		objs []SchemaObjectFingerprint
+		err  error
+	)
+	switch {
+	case eng == "sqlite":
+		objs, err = readSQLiteSchemaObjects(ctx, handle)
+	case eng == "postgres":
+		objs, err = readPostgresSchemaObjects(ctx, handle)
+	case isMySQLFamily(eng):
+		objs, err = readMySQLSchemaObjects(ctx, handle)
+	case isMSSQL(eng):
+		objs, err = readMSSQLSchemaObjects(ctx, handle)
+	default:
+		return PlanDriftSnapshot{}, fmt.Errorf("plan drift snapshots do not support engine %q", engine)
 	}
-	defer func() { _ = rows.Close() }()
-
+	if err != nil {
+		return PlanDriftSnapshot{}, err
+	}
+	snap.Objects = objs
 	var hashInput strings.Builder
-	for rows.Next() {
-		var obj SchemaObjectFingerprint
-		if err := rows.Scan(&obj.Type, &obj.Name, &obj.Table, &obj.SQL); err != nil {
-			return PlanDriftSnapshot{}, err
-		}
-		normSQL := strings.Join(strings.Fields(obj.SQL), " ")
-		obj.SQL = normSQL
-		obj.Hash = hashTextSHA256(obj.Type + "|" + obj.Name + "|" + obj.Table + "|" + normSQL)
+	for _, obj := range objs {
 		hashInput.WriteString(obj.Hash)
 		hashInput.WriteByte('\n')
-		snap.Objects = append(snap.Objects, obj)
-	}
-	if err := rows.Err(); err != nil {
-		return PlanDriftSnapshot{}, err
 	}
 	snap.SchemaHash = hashTextSHA256(hashInput.String())
 
@@ -146,7 +159,7 @@ func CaptureSQLitePlanDriftSnapshot(ctx context.Context, handle *sql.DB, id, lab
 		if sqlText == "" {
 			continue
 		}
-		plan, perr := ExplainQueryPlan(ctx, handle, "sqlite", sqlText, false)
+		plan, perr := ExplainQueryPlan(ctx, handle, eng, sqlText, false)
 		if perr != nil {
 			return PlanDriftSnapshot{}, fmt.Errorf("explain tracked query %q: %w", q.Name, perr)
 		}
@@ -165,11 +178,20 @@ func CaptureSQLitePlanDriftSnapshot(ctx context.Context, handle *sql.DB, id, lab
 
 // ComparePlanDriftSnapshots compares baseline and candidate snapshots for schema drift and query regressions.
 func ComparePlanDriftSnapshots(baseline, candidate PlanDriftSnapshot) PlanDriftReport {
+	eng := candidate.Engine
+	if eng == "" {
+		eng = baseline.Engine
+	}
+	if eng == "" {
+		eng = "sqlite"
+	}
 	report := PlanDriftReport{
 		BaselineID:  baseline.ID,
 		CandidateID: candidate.ID,
+		Engine:      eng,
 		ComparedAt:  time.Now().UTC().Format(time.RFC3339),
 		Verdict:     "clean",
+		Severity:    "none",
 	}
 
 	objKey := func(o SchemaObjectFingerprint) string { return o.Type + ":" + strings.ToLower(o.Name) }
@@ -208,8 +230,10 @@ func ComparePlanDriftSnapshots(baseline, candidate PlanDriftSnapshot) PlanDriftR
 		}
 	}
 	report.SchemaChanged = len(report.AddedObjects) > 0 || len(report.RemovedObjects) > 0 || len(report.ModifiedObjects) > 0
+	removedIndex := false
 	for _, obj := range report.RemovedObjects {
 		if obj.Type == "index" {
+			removedIndex = true
 			report.RegressionAlerts = append(report.RegressionAlerts, fmt.Sprintf("removed index %s on %s", obj.Name, obj.Table))
 		}
 	}
@@ -218,34 +242,57 @@ func ComparePlanDriftSnapshots(baseline, candidate PlanDriftSnapshot) PlanDriftR
 	for _, q := range baseline.Queries {
 		baseQ[q.Name] = q
 	}
+	maxSev := "none"
+	bumpSev := func(next string) {
+		rank := map[string]int{"none": 0, "info": 1, "warn": 2, "critical": 3}
+		if rank[next] > rank[maxSev] {
+			maxSev = next
+		}
+	}
+	if removedIndex {
+		bumpSev("critical")
+	}
 	for _, cq := range candidate.Queries {
 		bq, ok := baseQ[cq.Name]
 		if !ok {
 			continue
 		}
 		diff := DiffExplainPlans(bq.Plan, cq.Plan)
+		sev := classifyPlanDiffSeverity(diff)
 		alert := PlanDriftQueryAlert{
-			Name:    cq.Name,
-			SQL:     cq.SQL,
-			Verdict: diff.Verdict,
-			Summary: diff.Summary,
-			Diff:    diff,
+			Name:     cq.Name,
+			SQL:      cq.SQL,
+			Verdict:  diff.Verdict,
+			Severity: sev,
+			Summary:  diff.Summary,
+			Diff:     diff,
 		}
 		report.QueryAlerts = append(report.QueryAlerts, alert)
 		if diff.Verdict == "regression" {
-			report.RegressionAlerts = append(report.RegressionAlerts, fmt.Sprintf("query %s: %s", cq.Name, diff.Summary))
+			bumpSev(sev)
+			report.RegressionAlerts = append(report.RegressionAlerts, fmt.Sprintf("query %s [%s]: %s", cq.Name, sev, diff.Summary))
 		}
 	}
 
 	switch {
 	case len(report.RegressionAlerts) > 0:
 		report.Verdict = "regression"
-		report.Summary = fmt.Sprintf("%d drift/plan regression alert(s) detected", len(report.RegressionAlerts))
+		if maxSev == "none" {
+			maxSev = "warn"
+		}
+		report.Severity = maxSev
+		report.Summary = fmt.Sprintf("%d drift/plan regression alert(s) detected (%s)", len(report.RegressionAlerts), report.Severity)
 	case report.SchemaChanged:
 		report.Verdict = "drift"
+		if len(report.ModifiedObjects) > 0 || len(report.RemovedObjects) > 0 {
+			report.Severity = "warn"
+		} else {
+			report.Severity = "info"
+		}
 		report.Summary = fmt.Sprintf("Schema changed (+%d / -%d / ~%d objects), no plan regressions", len(report.AddedObjects), len(report.RemovedObjects), len(report.ModifiedObjects))
 	default:
 		report.Verdict = "clean"
+		report.Severity = "none"
 		report.Summary = "No schema drift or EXPLAIN plan regressions"
 	}
 	return report
