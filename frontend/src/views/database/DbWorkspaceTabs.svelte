@@ -40,6 +40,7 @@
 
   let cdcOpen = $state(false);
   let cdcPaneComp = $state.raw<typeof import('./DbLiveChangesPane.svelte').default | null>(null);
+  const LiveChangesPane = $derived(cdcPaneComp);
 
   function toggleCdc() {
     cdcOpen = !cdcOpen;
@@ -90,13 +91,7 @@
         </div>
       {/if}
 
-      <UiButton
-        variant={cdcOpen ? 'default' : 'ghost'}
-        size="sm"
-        icon="zap"
-        ariaPressed={cdcOpen}
-        onclick={toggleCdc}
-      >
+      <UiButton variant={cdcOpen ? 'default' : 'ghost'} size="sm" icon="zap" ariaPressed={cdcOpen} onclick={toggleCdc}>
         Live Changes
       </UiButton>
 
@@ -116,8 +111,7 @@
 
   {#if cdcOpen}
     <div class="ws-cdc-drawer">
-      {#if cdcPaneComp}
-        {@const LiveChangesPane = cdcPaneComp}
+      {#if LiveChangesPane}
         <LiveChangesPane connId={activeConnId} table={activeTable} {onLog} />
       {:else}
         <div class="ws-cdc-loading mono muted">Loading live CDC watcher…</div>

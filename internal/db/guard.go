@@ -465,10 +465,8 @@ func validateStatement(tokens []sqlToken, readOnly, safeMode bool) error {
 	return nil
 }
 
-// stripLeadingSQLComments removes leading whitespace and SQL comments (--, #, /* ... */).
-// Nested block comments are only honored for PostgreSQL/MSSQL via stripLeadingSQLCommentsWithNesting.
-func stripLeadingSQLComments(s string) string { return stripLeadingSQLCommentsWithNesting(s, false) }
-
+// stripLeadingSQLCommentsWithNesting removes leading whitespace and SQL comments (--, #, /* ... */).
+// Nested block comments are only honored when nestedComments is true (PostgreSQL/MSSQL).
 func stripLeadingSQLCommentsWithNesting(s string, nestedComments bool) string {
 	i := 0
 	for i < len(s) {

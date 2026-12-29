@@ -423,7 +423,7 @@ func (f *CDCFeed) pollSQLFallback(ctx context.Context, now int64) ([]CDCEvent, e
 	cursorVal := f.lastCursorVal
 	f.mu.Unlock()
 	hasCursor := cursorVal != nil || cursor != ""
-	var boundCursor any = cursorVal
+	boundCursor := cursorVal
 	if boundCursor == nil && cursor != "" {
 		boundCursor = cursor
 	}

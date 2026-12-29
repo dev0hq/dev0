@@ -33,9 +33,7 @@
         <UiButton size="sm" variant="ghost" onclick={() => onExportClient('csv')}>Export CSV</UiButton>
         <UiButton size="sm" variant="ghost" onclick={() => onExportClient('json')}>Export JSON</UiButton>
         <UiButton size="sm" variant="ghost" disabled={busy} onclick={() => onExportStream('ndjson')}>NDJSON</UiButton>
-        <UiButton size="sm" variant="ghost" disabled={busy} onclick={() => onExportStream('parquet')}>
-          Parquet
-        </UiButton>
+        <UiButton size="sm" variant="ghost" disabled={busy} onclick={() => onExportStream('parquet')}>Parquet</UiButton>
       </div>
     </div>
     <div class="fa-table-wrap">

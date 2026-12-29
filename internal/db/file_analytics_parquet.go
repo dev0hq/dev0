@@ -65,16 +65,21 @@ func decodeDefLevelsRLE1(data []byte, count int) ([]bool, error) {
 			}
 			b := data[pos] != 0
 			pos++
-			rem := uint64(count - len(out))
-			if runLen > rem {
-				runLen = rem
+			rem := count - len(out)
+			if rem < 0 {
+				rem = 0
+			}
+			remU64 := uint64(rem) //nolint:gosec // rem >= 0 guarded above
+			if runLen > remU64 {
+				runLen = remU64
 			}
 			for range runLen {
 				out = append(out, b)
 			}
 		} else {
 			numBytesU64 := hdr >> 1 // bitWidth=1 => 8 values per byte => hdr>>1 bytes
-			if numBytesU64 > uint64(len(data)-pos) {
+			avail := len(data) - pos
+			if avail < 0 || numBytesU64 > uint64(avail) { //nolint:gosec // avail >= 0 guarded above
 				return nil, fmt.Errorf("truncated parquet bit-packed run")
 			}
 			numBytes := int(numBytesU64) //nolint:gosec // bounded by len(data)-pos
@@ -419,7 +424,8 @@ func readPlainColumnValues(valBytes []byte, physType int32, present []bool) ([]a
 			}
 			lnU64 := uint64(binary.LittleEndian.Uint32(valBytes[pos : pos+4]))
 			pos += 4
-			if lnU64 > uint64(len(valBytes)-pos) {
+			avail := len(valBytes) - pos
+			if avail < 0 || lnU64 > uint64(avail) { //nolint:gosec // avail >= 0 guarded above
 				return nil, io.ErrUnexpectedEOF
 			}
 			ln := int(lnU64) //nolint:gosec // bounded by len(valBytes)-pos
@@ -486,7 +492,8 @@ func readColumnChunkValues(f *os.File, fileSz int64, cc pqColChunk, schemaElem p
 					return nil, fmt.Errorf("truncated parquet definition level length")
 				}
 				defLenU64 := uint64(binary.LittleEndian.Uint32(pageData[:4]))
-				if defLenU64 > uint64(len(pageData)-4) {
+				avail := len(pageData) - 4
+				if avail < 0 || defLenU64 > uint64(avail) { //nolint:gosec // avail >= 0 guarded above
 					return nil, fmt.Errorf("invalid parquet definition level length")
 				}
 				defLen := int(defLenU64) //nolint:gosec // bounded by len(pageData)-4
