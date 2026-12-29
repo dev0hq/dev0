@@ -12,7 +12,15 @@ import {
 
 test('ptySessionId prefers daemonSessionId when attached', () => {
   assert.equal(
-    ptySessionId({ id: 't1', title: 'S', workDir: '.', shell: 'pwsh', status: 'connected', seq: 3, daemonSessionId: 'd-99' }),
+    ptySessionId({
+      id: 't1',
+      title: 'S',
+      workDir: '.',
+      shell: 'pwsh',
+      status: 'connected',
+      seq: 3,
+      daemonSessionId: 'd-99',
+    }),
     'd-99',
   );
   assert.equal(

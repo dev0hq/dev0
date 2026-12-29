@@ -54,8 +54,14 @@ test('buildHttpClientMenuItems omits REST-only actions on grpc protocol', () => 
     onOpenVars: noop,
     onApplySiteOrigin: noop,
   });
-  assert.equal(items.some((i) => i.id === 'copy-curl'), false);
-  assert.equal(items.some((i) => i.id.startsWith('site-')), false);
+  assert.equal(
+    items.some((i) => i.id === 'copy-curl'),
+    false,
+  );
+  assert.equal(
+    items.some((i) => i.id.startsWith('site-')),
+    false,
+  );
   assert.equal(items.find((i) => i.id === 'session-vars')?.label, 'Session variables…');
   assert.ok(items.some((i) => i.id === 'import-spec'));
 });

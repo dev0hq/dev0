@@ -26,27 +26,57 @@ test('buildDbToolbarMenuItems disables mutations without an active connection', 
   assert.equal(items.find((i) => i.id === 'new-db')?.disabled, true);
   assert.equal(items.find((i) => i.id === 'new-table')?.disabled, true);
   assert.equal(items.find((i) => i.id === 'export-sql')?.disabled, true);
-  assert.equal(items.some((i) => i.id === 'plugin-db'), false);
+  assert.equal(
+    items.some((i) => i.id === 'plugin-db'),
+    false,
+  );
 });
 
 test('buildDbToolbarMenuItems disables new-db for sqlite and readOnly connections', () => {
   const sqlite = buildDbToolbarMenuItems({
     ...baseOpts,
-    active: { id: 'c1', label: 'Local SQLite', engine: 'sqlite', env: 'local', host: '', port: 0, database: 'a.db', readOnly: false },
+    active: {
+      id: 'c1',
+      label: 'Local SQLite',
+      engine: 'sqlite',
+      env: 'local',
+      host: '',
+      port: 0,
+      database: 'a.db',
+      readOnly: false,
+    },
   });
   assert.equal(sqlite.find((i) => i.id === 'new-db')?.disabled, true);
   assert.equal(sqlite.find((i) => i.id === 'new-table')?.disabled, false);
 
   const ro = buildDbToolbarMenuItems({
     ...baseOpts,
-    active: { id: 'c2', label: 'RO PG', engine: 'postgres', env: 'local', host: '127.0.0.1', port: 5432, database: 'app', readOnly: true },
+    active: {
+      id: 'c2',
+      label: 'RO PG',
+      engine: 'postgres',
+      env: 'local',
+      host: '127.0.0.1',
+      port: 5432,
+      database: 'app',
+      readOnly: true,
+    },
   });
   assert.equal(ro.find((i) => i.id === 'new-db')?.disabled, true);
   assert.equal(ro.find((i) => i.id === 'import-sql')?.disabled, true);
 });
 
 test('buildDbToolbarMenuItems switches DDL item label based on activeTable', () => {
-  const active = { id: 'c2', label: 'PG', engine: 'postgres', env: 'local', host: '127.0.0.1', port: 5432, database: 'app', readOnly: false };
+  const active = {
+    id: 'c2',
+    label: 'PG',
+    engine: 'postgres',
+    env: 'local',
+    host: '127.0.0.1',
+    port: 5432,
+    database: 'app',
+    readOnly: false,
+  };
   const noTbl = buildDbToolbarMenuItems({ ...baseOpts, active, activeTable: '' });
   assert.equal(noTbl.find((i) => i.id === 'table-ddl')?.label, 'DDL SQL designer…');
   const withTbl = buildDbToolbarMenuItems({ ...baseOpts, active, activeTable: 'users' });
@@ -61,7 +91,16 @@ test('buildDbToolbarMenuItems renders plugin drawer toggle when plugins exist', 
 });
 
 test('buildDbToolbarMenuItems reflects busy importing and dumping states', () => {
-  const active = { id: 'c2', label: 'PG', engine: 'postgres', env: 'local', host: '127.0.0.1', port: 5432, database: 'app', readOnly: false };
+  const active = {
+    id: 'c2',
+    label: 'PG',
+    engine: 'postgres',
+    env: 'local',
+    host: '127.0.0.1',
+    port: 5432,
+    database: 'app',
+    readOnly: false,
+  };
   const items = buildDbToolbarMenuItems({ ...baseOpts, active, importingSQL: true, dumping: true });
   assert.equal(items.find((i) => i.id === 'import-sql')?.label, 'Importing…');
   assert.equal(items.find((i) => i.id === 'import-sql')?.disabled, true);

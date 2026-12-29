@@ -49,10 +49,7 @@ test('formatAnalyticsJSON maps positional rows to keyed objects with null fill',
 });
 
 test('formatAnalyticsJSON handles empty result sets', () => {
-  assert.equal(
-    formatAnalyticsJSON({ columns: ['id'], rows: [], rowCount: 0, durationMs: 0, sources: [] }),
-    '[]',
-  );
+  assert.equal(formatAnalyticsJSON({ columns: ['id'], rows: [], rowCount: 0, durationMs: 0, sources: [] }), '[]');
 });
 
 test('formatAnalyticsCSV neutralizes leading tab and CR characters', () => {

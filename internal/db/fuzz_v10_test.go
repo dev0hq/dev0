@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"os"
@@ -37,12 +38,13 @@ func FuzzFileAnalytics(f *testing.F) {
 		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if ext == ".csv" {
-			_, _, _, _ = parseCSVSource(p, 50)
-		} else {
-			_, _, _, _, _ = parseJSONLSource(p, "auto", 50)
+		if _, err := InspectAnalyticsFile(p, format); err == nil {
+			_, _ = RunFileAnalyticsQuery(context.Background(), FileAnalyticsRequest{
+				Sources: []AnalyticsSourceSpec{{Table: "fuzz_src", Path: p, Format: format}},
+				SQL:     "SELECT * FROM fuzz_src LIMIT 5",
+				MaxRows: 5,
+			})
 		}
-		_, _ = InspectAnalyticsFile(p, format)
 	})
 }
 

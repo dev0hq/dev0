@@ -16,9 +16,18 @@ test('envGuardItems exposes confirm-prod default option', () => {
 
 test('fileIconKind classifies directories and dot/settings files', () => {
   assert.equal(fileIconKind({ name: 'src', path: '/src', isDir: true, size: 0, modTime: '' }), 'folder');
-  assert.equal(fileIconKind({ name: '.env.production', path: '/.env.production', isDir: false, size: 10, modTime: '' }), 'settings');
-  assert.equal(fileIconKind({ name: '.htaccess', path: '/.htaccess', isDir: false, size: 10, modTime: '' }), 'settings');
-  assert.equal(fileIconKind({ name: 'config.yaml', path: '/config.yaml', isDir: false, size: 10, modTime: '' }), 'settings');
+  assert.equal(
+    fileIconKind({ name: '.env.production', path: '/.env.production', isDir: false, size: 10, modTime: '' }),
+    'settings',
+  );
+  assert.equal(
+    fileIconKind({ name: '.htaccess', path: '/.htaccess', isDir: false, size: 10, modTime: '' }),
+    'settings',
+  );
+  assert.equal(
+    fileIconKind({ name: 'config.yaml', path: '/config.yaml', isDir: false, size: 10, modTime: '' }),
+    'settings',
+  );
 });
 
 test('fileIconKind classifies code, db, image, archive, doc, and generic files', () => {
@@ -40,5 +49,8 @@ test('formatSftpSize formats B, KB, and MB accurately', () => {
 
 test('fileIconKind is case-insensitive on extensions', () => {
   assert.equal(fileIconKind({ name: 'PHOTO.PNG', path: '/PHOTO.PNG', isDir: false, size: 1, modTime: '' }), 'image');
-  assert.equal(fileIconKind({ name: 'DUMP.SQLITE3', path: '/DUMP.SQLITE3', isDir: false, size: 1, modTime: '' }), 'database');
+  assert.equal(
+    fileIconKind({ name: 'DUMP.SQLITE3', path: '/DUMP.SQLITE3', isDir: false, size: 1, modTime: '' }),
+    'database',
+  );
 });

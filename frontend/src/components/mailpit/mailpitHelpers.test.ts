@@ -107,7 +107,10 @@ test('buildMessageMenuItems copies active view body and omits HTML toggle when a
     onToggleRaw: () => {},
     onDelete: () => {},
   });
-  assert.equal(items.some((i) => i.id === 'toggle-html'), false);
+  assert.equal(
+    items.some((i) => i.id === 'toggle-html'),
+    false,
+  );
   const copyBody = items.find((i) => i.id === 'copy-body');
   assert.ok(copyBody && 'onSelect' in copyBody && copyBody.onSelect);
   copyBody.onSelect();

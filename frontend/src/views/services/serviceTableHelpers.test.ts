@@ -26,14 +26,34 @@ test('sparklinePoints generates bounded SVG polyline coordinates', () => {
 test('buildRowMenuItems shows install and mailpit actions when applicable', () => {
   const noop = () => {};
   const items = buildRowMenuItems(
-    { id: 'mailpit', name: 'Mailpit', category: 'mail', status: 'missing', port: 0, pid: 0, binaryPath: '', installed: false },
+    {
+      id: 'mailpit',
+      name: 'Mailpit',
+      category: 'mail',
+      status: 'missing',
+      port: 0,
+      pid: 0,
+      binaryPath: '',
+      installed: false,
+    },
     undefined,
     0,
-    { busy: '', onOpenInstall: noop, onOpenMailpit: noop, onOpenPortEdit: noop, onCopyAddress: noop, onAssignFreePort: noop, onRequestKill: noop },
+    {
+      busy: '',
+      onOpenInstall: noop,
+      onOpenMailpit: noop,
+      onOpenPortEdit: noop,
+      onCopyAddress: noop,
+      onAssignFreePort: noop,
+      onRequestKill: noop,
+    },
   );
   assert.ok(items.some((i) => i.id === 'install'));
   assert.ok(items.some((i) => i.id === 'mailpit'));
-  assert.equal(items.some((i) => i.id === 'copy-addr'), false);
+  assert.equal(
+    items.some((i) => i.id === 'copy-addr'),
+    false,
+  );
 });
 
 test('buildRowMenuItems adds conflict actions and guards isSelf PID kill', () => {
@@ -48,16 +68,37 @@ test('buildRowMenuItems adds conflict actions and guards isSelf PID kill', () =>
     onRequestKill: noop,
   };
   const selfConflict = buildRowMenuItems(
-    { id: 'nginx', name: 'Nginx', category: 'web', status: 'conflict', port: 80, pid: 0, binaryPath: '', installed: true },
+    {
+      id: 'nginx',
+      name: 'Nginx',
+      category: 'web',
+      status: 'conflict',
+      port: 80,
+      pid: 0,
+      binaryPath: '',
+      installed: true,
+    },
     { pid: 100, name: 'dev0', isSelf: true },
     80,
     deps,
   );
   assert.ok(selfConflict.some((i) => i.id === 'free-port'));
-  assert.equal(selfConflict.some((i) => i.id === 'kill-pid'), false);
+  assert.equal(
+    selfConflict.some((i) => i.id === 'kill-pid'),
+    false,
+  );
 
   const otherConflict = buildRowMenuItems(
-    { id: 'nginx', name: 'Nginx', category: 'web', status: 'conflict', port: 80, pid: 0, binaryPath: '', installed: true },
+    {
+      id: 'nginx',
+      name: 'Nginx',
+      category: 'web',
+      status: 'conflict',
+      port: 80,
+      pid: 0,
+      binaryPath: '',
+      installed: true,
+    },
     { pid: 222, name: 'httpd', isSelf: false },
     80,
     deps,
@@ -68,10 +109,27 @@ test('buildRowMenuItems adds conflict actions and guards isSelf PID kill', () =>
 test('buildRowMenuItems disables actions while busy', () => {
   const noop = () => {};
   const items = buildRowMenuItems(
-    { id: 'redis', name: 'Redis', category: 'cache', status: 'missing', port: 6379, pid: 0, binaryPath: '', installed: false },
+    {
+      id: 'redis',
+      name: 'Redis',
+      category: 'cache',
+      status: 'missing',
+      port: 6379,
+      pid: 0,
+      binaryPath: '',
+      installed: false,
+    },
     undefined,
     6379,
-    { busy: 'redis', onOpenInstall: noop, onOpenMailpit: noop, onOpenPortEdit: noop, onCopyAddress: noop, onAssignFreePort: noop, onRequestKill: noop },
+    {
+      busy: 'redis',
+      onOpenInstall: noop,
+      onOpenMailpit: noop,
+      onOpenPortEdit: noop,
+      onCopyAddress: noop,
+      onAssignFreePort: noop,
+      onRequestKill: noop,
+    },
   );
   assert.equal(items.find((i) => i.id === 'install')?.disabled, true);
   assert.equal(items.find((i) => i.id === 'edit-port')?.disabled, true);
