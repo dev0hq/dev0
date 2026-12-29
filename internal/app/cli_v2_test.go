@@ -223,6 +223,7 @@ func TestCLIConfigValidate(t *testing.T) {
 		{2, `{"schemaVersion":2,"ui":{"theme":"dark"}}`},
 		{3, `{"schemaVersion":3,"ui":{"theme":"dark"}}`},
 		{4, `{"schemaVersion":4,"ui":{"theme":"dark"}}`},
+		{5, `{"schemaVersion":5,"ui":{"theme":"dark"}}`},
 	} {
 		t.Run("legacy rejected without mutation", func(t *testing.T) {
 			a := newCLITestApp(t)
@@ -237,7 +238,7 @@ func TestCLIConfigValidate(t *testing.T) {
 				t.Fatalf("v%d expected error, got ok=%v err=%v", tc.ver, ok, err)
 			}
 			report := res.(CLIConfigValidationReport)
-			if report.Valid || report.SchemaVersion != tc.ver || !strings.Contains(report.Error, "upgrade via v8.x") {
+			if report.Valid || report.SchemaVersion != tc.ver || !strings.Contains(report.Error, "upgrade via v9.x") {
 				t.Fatalf("v%d unexpected report: %+v", tc.ver, report)
 			}
 		})
@@ -249,10 +250,10 @@ func TestCLIConfigValidate(t *testing.T) {
 		wantVer     int
 		wantMigrate bool
 	}{
-		{"valid v5 needs migrate", `{"schemaVersion":5,"ui":{"theme":"dark"}}`, 5, true},
 		{"valid v6 needs migrate", `{"schemaVersion":6,"ui":{"theme":"dark"}}`, 6, true},
 		{"valid v7 needs migrate", `{"schemaVersion":7,"ui":{"theme":"dark"}}`, 7, true},
-		{"valid v8 current", `{"schemaVersion":8,"ui":{"theme":"dark"}}`, 8, false},
+		{"valid v8 needs migrate", `{"schemaVersion":8,"ui":{"theme":"dark"}}`, 8, true},
+		{"valid v9 current", `{"schemaVersion":9,"ui":{"theme":"dark"}}`, 9, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newCLITestApp(t)

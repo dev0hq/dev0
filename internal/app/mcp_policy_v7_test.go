@@ -85,6 +85,9 @@ func TestMCPPolicySessionRulesNonProdAndFailClosedGuards(t *testing.T) {
 
 func TestMCPSessionRuleTTLExpiryAndPendingExpiresAt(t *testing.T) {
 	a, _ := newTestApp(t)
+	cfg := a.getConfig()
+	cfg.Daemon.OwnMCP = false
+	a.setConfig(cfg)
 	shell := &ShellAPI{a: a}
 	a.SetMCPApproverConnected(true)
 

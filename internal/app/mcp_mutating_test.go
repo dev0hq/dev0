@@ -41,6 +41,7 @@ func TestMCPMutatingToolsBlockedInDefaultReadOnlyMode(t *testing.T) {
 	a, _ := newTestApp(t)
 	cfg := a.getConfig()
 	cfg.MCP.Enabled = true
+	cfg.Daemon.OwnMCP = false
 	a.setConfig(cfg)
 
 	status, token, err := a.StartMCPLoopbackServer(MCPModeReadOnly)
@@ -81,6 +82,7 @@ func TestMCPInteractiveWriteApproveRejectTimeoutAndGuards(t *testing.T) {
 	a, _ := newTestApp(t)
 	cfg := a.getConfig()
 	cfg.MCP.Enabled = true
+	cfg.Daemon.OwnMCP = false
 	a.setConfig(cfg)
 
 	// Prepare real SQLite target DB for db_write_query tests.
@@ -251,6 +253,7 @@ func TestStartMCPLoopbackServerPinnedPort(t *testing.T) {
 	a, _ := newTestApp(t)
 	cfg := a.getConfig()
 	cfg.MCP.Enabled = true
+	cfg.Daemon.OwnMCP = false
 	a.setConfig(cfg)
 
 	if _, _, err := a.StartMCPLoopbackServerOnPort(MCPModeReadOnly, -1); err == nil {
