@@ -1,46 +1,19 @@
 <script lang="ts">
-  import { Call } from '@wailsio/runtime';
+  import {
+    ListDBCDCEvents,
+    PollDBCDCSession,
+    StartDBCDCSession,
+    StopDBCDCSession,
+  } from '../../../bindings/github.com/dev0hq/dev0/internal/app/dbapi';
+  import type { DBCDCPollResult } from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
+  import type { CDCEvent, CDCStatus } from '../../../bindings/github.com/dev0hq/dev0/internal/db/models';
   import { UiButton, UiEmptyState } from '../../components/ui';
-  import { isDesktop } from '../../lib/invoke';
+  import { invoke } from '../../lib/invoke';
 
   interface Props {
     connId?: string;
     table?: string;
     onLog?: (source: string, level: string, message: string) => void;
-  }
-
-  interface CDCEvent {
-    id: string;
-    seq: number;
-    engine: string;
-    table: string;
-    op: string;
-    pk?: string;
-    row?: Record<string, unknown>;
-    before?: Record<string, unknown>;
-    capturedAtMs: number;
-    source: string;
-  }
-
-  interface CDCStatus {
-    sessionId: string;
-    running: boolean;
-    engine: string;
-    table: string;
-    source: string;
-    lastVersion: number;
-    lastCursor?: string;
-    eventCount: number;
-    buffered: number;
-    droppedCount: number;
-    truncated?: boolean;
-    lastPollAtMs?: number;
-    lastError?: string;
-  }
-
-  interface CDCPollResult {
-    events: CDCEvent[];
-    status: CDCStatus;
   }
 
   let { connId = '', table = '', onLog }: Props = $props();
@@ -77,17 +50,10 @@
     };
   });
 
-  async function callCDC<T>(method: string, ...args: unknown[]): Promise<T> {
-    if (!isDesktop('DBAPI')) {
-      throw new Error(`DBAPI.${method} requires desktop runtime`);
-    }
-    return Call.ByName(`github.com/dev0hq/dev0/internal/app.DBAPI.${method}`, ...args) as Promise<T>;
-  }
-
   async function refreshEvents(sid: string) {
     if (!sid) return;
     try {
-      const next = await callCDC<CDCEvent[]>('ListDBCDCEvents', sid, lastSeq, 200);
+      const next = await invoke<CDCEvent[]>('DBAPI', 'ListDBCDCEvents', () => ListDBCDCEvents(sid, lastSeq, 200));
       if (next && next.length > 0) {
         lastSeq = next[next.length - 1].seq;
         events = [...next.slice().reverse(), ...events].slice(0, 300);
@@ -102,14 +68,16 @@
     busy = true;
     errMsg = '';
     try {
-      const st = await callCDC<CDCStatus>('StartDBCDCSession', {
-        connId,
-        table: targetTable.trim(),
-        pkColumn: pkColumn.trim(),
-        cursorColumn: cursorColumn.trim(),
-        pollIntervalMs: Math.max(250, Math.min(60000, Math.round(Number(pollIntervalMs) || 1500))),
-        redactSecrets,
-      });
+      const st = await invoke<CDCStatus>('DBAPI', 'StartDBCDCSession', () =>
+        StartDBCDCSession({
+          connId,
+          table: targetTable.trim(),
+          pkColumn: pkColumn.trim(),
+          cursorColumn: cursorColumn.trim(),
+          pollIntervalMs: Math.max(250, Math.min(60000, Math.round(Number(pollIntervalMs) || 1500))),
+          redactSecrets,
+        }),
+      );
       sessionId = st.sessionId;
       status = st;
       lastSeq = 0;
@@ -129,7 +97,7 @@
     busy = true;
     errMsg = '';
     try {
-      const res = await callCDC<CDCPollResult>('PollDBCDCSession', sessionId);
+      const res = await invoke<DBCDCPollResult>('DBAPI', 'PollDBCDCSession', () => PollDBCDCSession(sessionId));
       status = res.status;
       if (res.events && res.events.length > 0) {
         lastSeq = res.events[res.events.length - 1].seq;
@@ -149,7 +117,7 @@
     busy = true;
     errMsg = '';
     try {
-      await callCDC<void>('StopDBCDCSession', sid);
+      await invoke<void>('DBAPI', 'StopDBCDCSession', () => StopDBCDCSession(sid));
       onLog?.('db', 'info', `Stopped live CDC session ${sid}`);
     } catch (err) {
       errMsg = String(err);
