@@ -426,6 +426,65 @@ func ListDaemonDataPlaneStreams(ctx context.Context, endpoint, kindFilter string
 	return out, err
 }
 
+func daemonCall[T any](ctx context.Context, endpoint, method string, params any) (T, error) {
+	var out T
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return out, err
+	}
+	err = client.Call(ctx, method, params, &out)
+	return out, err
+}
+
+func daemonCreditStream(ctx context.Context, endpoint, method string, params any, initialCredits int) (*daemon.MuxConn, *daemon.MuxStream, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return nil, nil, err
+	}
+	return client.OpenCreditStream(ctx, method, params, initialCredits)
+}
+
+// ExecDaemonSQLQuery executes a SQL query through dev0d's live DBPoolBroker v3 data plane.
+func ExecDaemonSQLQuery(ctx context.Context, endpoint string, req daemon.DataPlaneSQLQueryRequest) (daemon.DataPlaneSQLQueryResult, error) {
+	return daemonCall[daemon.DataPlaneSQLQueryResult](ctx, endpoint, "dataplane.sql.query", req)
+}
+
+// StreamDaemonSQLQuery opens a credit-bounded IPC v8 `dataplane.sql.stream`.
+func StreamDaemonSQLQuery(ctx context.Context, endpoint string, req daemon.DataPlaneSQLQueryRequest, initialCredits int) (*daemon.MuxConn, *daemon.MuxStream, error) {
+	return daemonCreditStream(ctx, endpoint, "dataplane.sql.stream", req, initialCredits)
+}
+
+// ExecDaemonRedisCommand executes a Safe-Mode-validated Redis command inside dev0d.
+func ExecDaemonRedisCommand(ctx context.Context, endpoint string, req daemon.DataPlaneRedisExecRequest) (daemon.DataPlaneRedisExecResult, error) {
+	return daemonCall[daemon.DataPlaneRedisExecResult](ctx, endpoint, "dataplane.redis.exec", req)
+}
+
+// StreamDaemonRedisMonitor opens a credit-bounded IPC v8 `dataplane.redis.monitor` stream.
+func StreamDaemonRedisMonitor(ctx context.Context, endpoint string, req daemon.DataPlaneRedisMonitorRequest, initialCredits int) (*daemon.MuxConn, *daemon.MuxStream, error) {
+	return daemonCreditStream(ctx, endpoint, "dataplane.redis.monitor", req, initialCredits)
+}
+
+// StreamDaemonRedisPubSub opens a credit-bounded IPC v8 `dataplane.redis.pubsub` stream.
+func StreamDaemonRedisPubSub(ctx context.Context, endpoint string, req daemon.DataPlaneRedisPubSubRequest, initialCredits int) (*daemon.MuxConn, *daemon.MuxStream, error) {
+	return daemonCreditStream(ctx, endpoint, "dataplane.redis.pubsub", req, initialCredits)
+}
+
+// CancelDaemonDataPlaneStream cancels an active DB/Redis stream inside dev0d.
+func CancelDaemonDataPlaneStream(ctx context.Context, endpoint, streamID string) (bool, error) {
+	ack, err := daemonCall[struct {
+		Removed bool `json:"removed"`
+	}](ctx, endpoint, "dataplane.stream.cancel", map[string]string{"streamId": strings.TrimSpace(streamID)})
+	return ack.Removed, err
+}
+
+// EvictDaemonDataPlanePool evicts a live DB/Redis pool hosted by dev0d's DataPlaneBroker.
+func EvictDaemonDataPlanePool(ctx context.Context, endpoint, poolID string, force bool) (bool, error) {
+	ack, err := daemonCall[struct {
+		Evicted bool `json:"evicted"`
+	}](ctx, endpoint, "dataplane.pool.evict", map[string]any{"poolId": strings.TrimSpace(poolID), "force": force})
+	return ack.Evicted, err
+}
+
 type daemonPTYAttach struct {
 	client   *daemon.Client
 	clientID string
@@ -541,6 +600,8 @@ func attachDaemonPTY(m *TerminalModule, client *daemon.Client, deps Deps, sessio
 	}
 	go func() {
 		defer batch.Close()
+		const refillBatch = daemon.DefaultStreamInitialCredits / 2
+		pendingCredits := 0
 		for fr := range muxStream.Chunks() {
 			if len(fr.Params) > 0 {
 				var ev daemon.PTYDataEvent
@@ -550,8 +611,20 @@ func attachDaemonPTY(m *TerminalModule, client *daemon.Client, deps Deps, sessio
 					}
 				}
 			}
-			if fr.EOF && deps.EventsEmit != nil {
-				deps.EventsEmit("pty:exit:"+sessionID, map[string]any{"code": 0, "err": ""})
+			if fr.EOF {
+				if deps.EventsEmit != nil {
+					deps.EventsEmit("pty:exit:"+sessionID, map[string]any{"code": 0, "err": ""})
+				}
+				continue
+			}
+			pendingCredits++
+			if pendingCredits >= refillBatch {
+				gCtx, gCancel := context.WithTimeout(sCtx, daemon.DefaultDialTimeout)
+				_, gErr := muxStream.GrantCredits(gCtx, pendingCredits)
+				gCancel()
+				if gErr == nil {
+					pendingCredits = 0
+				}
 			}
 		}
 	}()

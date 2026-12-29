@@ -547,6 +547,25 @@ func (m *MuxConn) OpenStreamWithCredits(ctx context.Context, method string, para
 	}, nil
 }
 
+// OpenCreditStream dials a multiplexed IPC v8 connection and opens a stream with
+// credit-based flow control. Defaults to DefaultStreamInitialCredits when initialCredits <= 0.
+// Callers must close both the returned MuxStream and MuxConn.
+func (c *Client) OpenCreditStream(ctx context.Context, method string, params any, initialCredits int) (*MuxConn, *MuxStream, error) {
+	if initialCredits <= 0 {
+		initialCredits = DefaultStreamInitialCredits
+	}
+	muxConn, err := c.DialMux(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := muxConn.OpenStreamWithCredits(ctx, method, params, initialCredits)
+	if err != nil {
+		_ = muxConn.Close()
+		return nil, nil, err
+	}
+	return muxConn, st, nil
+}
+
 // GrantStreamCredits sends an IPC v8 `stream.credit` replenishment RPC for streamID.
 func (m *MuxConn) GrantStreamCredits(ctx context.Context, streamID string, credits int) (int, error) {
 	var ack struct {

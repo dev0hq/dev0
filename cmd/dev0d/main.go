@@ -352,6 +352,11 @@ func main() {
 		}
 	}
 	dataPlane := daemon.NewDataPlaneBroker(broker, ownDataPlane)
+	dpExec := wireDev0DataPlane(srv, broker, dataPlane, host)
+	defer func() {
+		dataPlane.CloseAllStreams()
+		dpExec.Close()
+	}()
 	var (
 		tunnelHook daemon.TunnelOwnerHook
 		jobTrigger daemon.JobTriggerFunc
