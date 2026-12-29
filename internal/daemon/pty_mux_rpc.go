@@ -126,7 +126,8 @@ func RegisterPTYHandlers(srv *Server, mux *PTYMux) error {
 				return nil
 			case chunk, ok := <-ch:
 				if !ok {
-					return send(nil, true)
+					ev, _ := mux.ExitEvent(id)
+					return send(ev, true)
 				}
 				if err := send(PTYDataEvent{ID: id, DataBase64: base64.StdEncoding.EncodeToString(chunk)}, false); err != nil {
 					return err

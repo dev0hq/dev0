@@ -218,7 +218,7 @@ func (api *RemotesAPI) ListActiveTunneledEndpoints() ([]remote.TunneledEndpoint,
 	endpoints := make([]remote.TunneledEndpoint, 0)
 	for _, box := range boxes {
 		for _, spec := range box.Tunnels {
-			tid := remoteTunnelID(box.ID, spec.LocalPort)
+			tid := remoteTunnelIDForSpec(box.ID, spec)
 			if !activeIDs[tid] {
 				continue
 			}

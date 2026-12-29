@@ -603,6 +603,13 @@ func attachDaemonPTY(m *TerminalModule, client *daemon.Client, deps Deps, sessio
 		const refillBatch = daemon.DefaultStreamInitialCredits / 2
 		pendingCredits := 0
 		for fr := range muxStream.Chunks() {
+			if fr.EOF {
+				if deps.EventsEmit != nil {
+					ev := daemon.DecodePTYExitEvent(fr.Params, sessionID)
+					deps.EventsEmit("pty:exit:"+sessionID, map[string]any{"code": ev.ExitCode, "err": ev.Error})
+				}
+				continue
+			}
 			if len(fr.Params) > 0 {
 				var ev daemon.PTYDataEvent
 				if json.Unmarshal(fr.Params, &ev) == nil && ev.DataBase64 != "" {
@@ -610,12 +617,6 @@ func attachDaemonPTY(m *TerminalModule, client *daemon.Client, deps Deps, sessio
 						batch.PushBytes(raw)
 					}
 				}
-			}
-			if fr.EOF {
-				if deps.EventsEmit != nil {
-					deps.EventsEmit("pty:exit:"+sessionID, map[string]any{"code": 0, "err": ""})
-				}
-				continue
 			}
 			pendingCredits++
 			if pendingCredits >= refillBatch {

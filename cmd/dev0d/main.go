@@ -517,7 +517,7 @@ func main() {
 	}
 	ptyMux := daemon.NewPTYMux(nil, srv)
 	ptyMux.StartReaper(time.Minute)
-	_ = ownPTY
+	ptyMux.SetEnabled(ownPTY)
 	defer ptyMux.CloseAll()
 	if err := daemon.RegisterPTYHandlers(srv, ptyMux); err != nil {
 		log.Fatalf("dev0d: register pty handlers: %v", err)

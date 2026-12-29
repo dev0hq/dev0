@@ -190,8 +190,8 @@
     {#if daemonOwned}
       <div class="inline-banner" role="status">
         <span>
-          Hosted by <code>dev0d</code> (<code>daemon.ownMCP</code> enabled). Start, stop, status, and approvals route
-          through the background daemon IPC hub.
+          Hosted by <code>dev0d</code> (<code>daemon.ownMCP</code> enabled). Start, stop, status, and approvals route through
+          the background daemon IPC hub.
         </span>
       </div>
     {/if}
