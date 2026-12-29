@@ -1,6 +1,7 @@
 package app
 
 import (
+	"container/list"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -16,11 +17,14 @@ import (
 )
 
 const (
-	maxLogAlertRules      = 50
-	maxLogAlertNameLen    = 80
-	maxLogAlertPatternLen = 256
-	defaultAlertCooldown  = 60
-	logAlertRulesDDL      = `CREATE TABLE IF NOT EXISTS log_alert_rules (
+	maxLogAlertRules       = 50
+	maxLogAlertNameLen     = 80
+	maxLogAlertPatternLen  = 256
+	defaultAlertCooldown   = 60
+	maxAlertRegexCacheSize = 128
+	logAlertQueueCap       = 128
+	logAlertIdleTimeout    = 5 * time.Second
+	logAlertRulesDDL       = `CREATE TABLE IF NOT EXISTS log_alert_rules (
 		id TEXT PRIMARY KEY,
 		name TEXT NOT NULL,
 		source TEXT NOT NULL DEFAULT 'all',
@@ -54,47 +58,217 @@ type LogAlertMatch struct {
 	TS       string `json:"ts"`
 }
 
+type alertRegexLRUEntry struct {
+	pattern string
+	re      *regexp.Regexp
+}
+
+type alertRegexLRU struct {
+	mu      sync.Mutex
+	maxSize int
+	entries map[string]*list.Element
+	order   *list.List // front = most recently used
+}
+
+func newAlertRegexLRU(maxSize int) *alertRegexLRU {
+	if maxSize <= 0 {
+		maxSize = maxAlertRegexCacheSize
+	}
+	return &alertRegexLRU{
+		maxSize: maxSize,
+		entries: make(map[string]*list.Element, min(maxSize, 32)),
+		order:   list.New(),
+	}
+}
+
+func (c *alertRegexLRU) get(pattern string) (*regexp.Regexp, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.entries[pattern]
+	if !ok {
+		return nil, false
+	}
+	c.order.MoveToFront(el)
+	return el.Value.(*alertRegexLRUEntry).re, true
+}
+
+func (c *alertRegexLRU) put(pattern string, re *regexp.Regexp) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[pattern]; ok {
+		el.Value.(*alertRegexLRUEntry).re = re
+		c.order.MoveToFront(el)
+		return
+	}
+	el := c.order.PushFront(&alertRegexLRUEntry{pattern: pattern, re: re})
+	c.entries[pattern] = el
+	for c.order.Len() > c.maxSize {
+		tail := c.order.Back()
+		if tail == nil {
+			break
+		}
+		c.order.Remove(tail)
+		delete(c.entries, tail.Value.(*alertRegexLRUEntry).pattern)
+	}
+}
+
+func (c *alertRegexLRU) replaceAll(items []alertRegexLRUEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = make(map[string]*list.Element, min(len(items), c.maxSize))
+	c.order.Init()
+	for i := range items {
+		if c.order.Len() >= c.maxSize {
+			break
+		}
+		entry := items[i]
+		if _, dup := c.entries[entry.pattern]; dup {
+			continue
+		}
+		el := c.order.PushBack(&entry)
+		c.entries[entry.pattern] = el
+	}
+}
+
+func (c *alertRegexLRU) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.entries)
+}
+
+type logAlertJob struct {
+	entry logs.Entry
+	rules []LogAlertRule
+	deps  Deps
+}
+
+type logAlertWorker struct {
+	mu      sync.Mutex
+	ch      chan logAlertJob
+	running bool
+	dropped atomic.Uint64
+}
+
+func (w *logAlertWorker) enqueue(m *LogsModule, job logAlertJob) bool {
+	w.mu.Lock()
+	if w.ch == nil {
+		w.ch = make(chan logAlertJob, logAlertQueueCap)
+	}
+	if !w.running {
+		w.running = true
+		ch := w.ch
+		go w.run(m, ch)
+	}
+	ch := w.ch
+	w.mu.Unlock()
+
+	select {
+	case ch <- job:
+		return true
+	default:
+		w.dropped.Add(1)
+		return false
+	}
+}
+
+func (w *logAlertWorker) run(m *LogsModule, ch chan logAlertJob) {
+	timer := time.NewTimer(logAlertIdleTimeout)
+	defer timer.Stop()
+	for {
+		select {
+		case job := <-ch:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(logAlertIdleTimeout)
+			processLiveAlertJob(job)
+		case <-timer.C:
+			w.mu.Lock()
+			if len(ch) == 0 {
+				w.running = false
+				w.mu.Unlock()
+				return
+			}
+			w.mu.Unlock()
+			timer.Reset(logAlertIdleTimeout)
+		}
+		m.mu.RLock()
+		active := m.active
+		m.mu.RUnlock()
+		if !active {
+			w.mu.Lock()
+			if len(ch) == 0 {
+				w.running = false
+				w.mu.Unlock()
+				return
+			}
+			w.mu.Unlock()
+		}
+	}
+}
+
+func processLiveAlertJob(job logAlertJob) {
+	matches := matchLogAlertRules(job.rules, []logs.Entry{job.entry}, time.Now())
+	for _, match := range matches {
+		if job.deps.Notify != nil {
+			job.deps.Notify("dev0-alert", "Log alert: "+match.RuleName, fmt.Sprintf("[%s] %s", match.Source, store.Redact(match.Message)))
+		}
+		Publish(job.deps.Bus, "logs:alert-triggered", match)
+		if job.deps.EventsEmit != nil {
+			job.deps.EventsEmit("logs:alert-triggered", match)
+		}
+	}
+}
+
 var (
 	logAlertCooldownMu sync.Mutex
 	logAlertLastFired  = make(map[string]time.Time)
 
-	logAlertRegexMu    sync.RWMutex
 	logAlertRegexGen   atomic.Uint64
-	logAlertRegexCache = make(map[string]*regexp.Regexp)
+	logAlertRegexCache = newAlertRegexLRU(maxAlertRegexCacheSize)
+	logAlertWorkers    sync.Map // map[*LogsModule]*logAlertWorker
 )
 
+func getLogAlertWorker(m *LogsModule) *logAlertWorker {
+	if v, ok := logAlertWorkers.Load(m); ok {
+		return v.(*logAlertWorker)
+	}
+	w := &logAlertWorker{}
+	actual, _ := logAlertWorkers.LoadOrStore(m, w)
+	return actual.(*logAlertWorker)
+}
+
 func compiledAlertRegex(pattern string) (*regexp.Regexp, error) {
-	logAlertRegexMu.RLock()
-	re, ok := logAlertRegexCache[pattern]
-	logAlertRegexMu.RUnlock()
-	if ok {
+	if re, ok := logAlertRegexCache.get(pattern); ok {
 		return re, nil
 	}
 	re, err := regexp.Compile("(?i)" + pattern)
 	if err != nil {
 		return nil, err
 	}
-	logAlertRegexMu.Lock()
-	logAlertRegexCache[pattern] = re
-	logAlertRegexMu.Unlock()
+	logAlertRegexCache.put(pattern, re)
 	return re, nil
 }
 
 func precompileAlertRules(gen uint64, rules []LogAlertRule) {
-	next := make(map[string]*regexp.Regexp, len(rules))
+	next := make([]alertRegexLRUEntry, 0, min(len(rules), maxAlertRegexCacheSize))
 	for _, r := range rules {
+		if len(next) >= maxAlertRegexCacheSize {
+			break
+		}
 		if !r.Enabled || r.Pattern == "" {
 			continue
 		}
 		if re, err := regexp.Compile("(?i)" + r.Pattern); err == nil {
-			next[r.Pattern] = re
+			next = append(next, alertRegexLRUEntry{pattern: r.Pattern, re: re})
 		}
 	}
-	logAlertRegexMu.Lock()
 	if gen >= logAlertRegexGen.Load() {
-		logAlertRegexCache = next
+		logAlertRegexCache.replaceAll(next)
 	}
-	logAlertRegexMu.Unlock()
 }
 
 func ensureLogAlertRulesTable(db *store.DB) error {
@@ -302,16 +476,11 @@ func (m *LogsModule) evalLiveAlert(entry logs.Entry) {
 	if !active || len(rules) == 0 {
 		return
 	}
-	matches := matchLogAlertRules(rules, []logs.Entry{entry}, time.Now())
-	for _, match := range matches {
-		if deps.Notify != nil {
-			deps.Notify("dev0-alert", "Log alert: "+match.RuleName, fmt.Sprintf("[%s] %s", match.Source, store.Redact(match.Message)))
-		}
-		Publish(deps.Bus, "logs:alert-triggered", match)
-		if deps.EventsEmit != nil {
-			deps.EventsEmit("logs:alert-triggered", match)
-		}
-	}
+	getLogAlertWorker(m).enqueue(m, logAlertJob{
+		entry: entry,
+		rules: rules,
+		deps:  deps,
+	})
 }
 
 // EvaluateLogAlerts checks entries against enabled saved regex rules, emitting shell

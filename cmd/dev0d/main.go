@@ -574,6 +574,11 @@ func main() {
 	if err := daemon.RegisterPTYHandlers(srv, ptyMux); err != nil {
 		log.Fatalf("dev0d: register pty handlers: %v", err)
 	}
+	mailWiring := newDaemonMailWiring(host, logFn)
+	if err := mailWiring.Register(srv); err != nil {
+		log.Fatalf("dev0d: register mail fallback handlers: %v", err)
+	}
+	defer func() { _ = mailWiring.Close() }()
 
 	fmt.Fprintf(os.Stderr, "dev0d %s listening on %s (ipc v%d)\n", version, endpoint, daemon.ProtocolVersion)
 	if err := srv.Serve(ctx, ln); err != nil {

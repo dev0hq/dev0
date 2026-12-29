@@ -3,8 +3,10 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/logs"
@@ -151,4 +153,80 @@ func TestLogsAlertsExportAndWatchSetConfinement(t *testing.T) {
 			t.Fatalf("sanitizeMailpitAttachmentName(%q)=%q want %q", tc[0], got, tc[1])
 		}
 	}
+}
+
+func TestLogsAlertRegexLRUBoundedAndAsyncEval(t *testing.T) {
+	lru := newAlertRegexLRU(2)
+	r1, err := compileAlertTestRe("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, _ := compileAlertTestRe("beta")
+	r3, _ := compileAlertTestRe("gamma")
+	lru.put("alpha", r1)
+	lru.put("beta", r2)
+	// Touch alpha so beta becomes least recently used.
+	if _, ok := lru.get("alpha"); !ok {
+		t.Fatal("expected alpha in LRU")
+	}
+	lru.put("gamma", r3)
+	if lru.len() != 2 {
+		t.Fatalf("expected LRU bounded to 2, got %d", lru.len())
+	}
+	if _, ok := lru.get("beta"); ok {
+		t.Fatal("expected least-recently-used beta evicted")
+	}
+	if _, ok := lru.get("alpha"); !ok {
+		t.Fatal("expected alpha retained after touch")
+	}
+
+	// Verify evalLiveAlert does NOT block the RingBuffer.AppendEntry caller when Notify blocks.
+	a, _ := newTestApp(t)
+	logsMod := testMod[*LogsModule](t, a, "logs")
+	notifyStarted := make(chan struct{}, 1)
+	releaseNotify := make(chan struct{})
+	defer close(releaseNotify)
+
+	rule := LogAlertRule{
+		ID:          "async-rule-1",
+		Name:        "Async Test",
+		Source:      "app",
+		MinLevel:    "warn",
+		Pattern:     "boom-async",
+		Enabled:     true,
+		CooldownSec: 60,
+	}
+	logsMod.mu.Lock()
+	logsMod.alertRules = []LogAlertRule{rule}
+	logsMod.deps.Notify = func(_, _, _ string) {
+		select {
+		case notifyStarted <- struct{}{}:
+		default:
+		}
+		<-releaseNotify
+	}
+	logsMod.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		a.logBuf.Append("app", "err", "boom-async happened")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(250 * time.Millisecond):
+		t.Fatal("RingBuffer.Append blocked on evalLiveAlert Notify callback")
+	}
+	select {
+	case <-notifyStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected async worker to invoke Notify callback")
+	}
+	logAlertCooldownMu.Lock()
+	delete(logAlertLastFired, rule.ID)
+	logAlertCooldownMu.Unlock()
+}
+
+func compileAlertTestRe(pattern string) (*regexp.Regexp, error) {
+	return regexp.Compile("(?i)" + pattern)
 }

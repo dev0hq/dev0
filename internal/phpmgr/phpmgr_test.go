@@ -215,3 +215,26 @@ func TestScanVersionsCacheIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestHomebrewOptRootsAndVersionLabel(t *testing.T) {
+	roots := homebrewOptRoots()
+	want := []string{"/opt/homebrew/opt", "/usr/local/opt", "/home/linuxbrew/.linuxbrew/opt"}
+	for _, w := range want {
+		found := false
+		for _, r := range roots {
+			if r == w {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected %q in homebrewOptRoots() = %v", w, roots)
+		}
+	}
+	if got := detectVersionLabel(filepath.Join("/usr/local/opt", "php@8.3", "bin")); got != "8.3" {
+		t.Fatalf("detectVersionLabel(php@8.3/bin) = %q, want 8.3", got)
+	}
+	if got := detectVersionLabel(filepath.Join("/home/linuxbrew/.linuxbrew/opt", "php@8.4", "sbin")); got != "8.4" {
+		t.Fatalf("detectVersionLabel(php@8.4/sbin) = %q, want 8.4", got)
+	}
+}

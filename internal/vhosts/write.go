@@ -312,6 +312,10 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 		}
 		var rendered string
 		if customTpl != nil {
+			serverNames, serr := nginxServerNames(s)
+			if serr != nil {
+				return VhostSyncResult{}, serr
+			}
 			certFile := filepath.ToSlash(filepath.Join(certsDir, s.Domain+".crt"))
 			keyFile := filepath.ToSlash(filepath.Join(certsDir, s.Domain+".key"))
 			docRoot := filepath.ToSlash(s.DocRoot)
@@ -326,15 +330,16 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 			}
 			var buf bytes.Buffer
 			if err := customTpl.Execute(&buf, map[string]any{
-				"BindAddr":   formatListenAddr(validatedBind),
-				"Domain":     s.Domain,
-				"TLSEnabled": s.TLSEnabled,
-				"CertFile":   certFile,
-				"KeyFile":    keyFile,
-				"DocRoot":    docRoot,
-				"Runtime":    s.Runtime,
-				"ProxyPort":  s.ProxyPort,
-				"PHPPort":    phpPort,
+				"BindAddr":    formatListenAddr(validatedBind),
+				"Domain":      s.Domain,
+				"ServerNames": serverNames,
+				"TLSEnabled":  s.TLSEnabled,
+				"CertFile":    certFile,
+				"KeyFile":     keyFile,
+				"DocRoot":     docRoot,
+				"Runtime":     s.Runtime,
+				"ProxyPort":   s.ProxyPort,
+				"PHPPort":     phpPort,
 			}); err != nil {
 				return VhostSyncResult{}, fmt.Errorf("render custom nginx template for %s: %w", s.Domain, err)
 			}
@@ -365,9 +370,9 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 		}
 	}
 
-	// Also generate Apache vhosts file for .htaccess legacy mode.
+	// Generate companion Apache legacy vhosts into a separate file so full httpd-vhosts.conf is never overwritten.
 	apacheDir := filepath.Join(baseDir, "conf", "apache")
-	apacheFile := filepath.Join(apacheDir, "httpd-vhosts.conf")
+	apacheFile := filepath.Join(apacheDir, "httpd-vhosts-legacy.conf")
 	apacheErr := ""
 	if err := os.MkdirAll(apacheDir, 0o755); err != nil {
 		apacheErr = fmt.Sprintf("create apache conf dir: %v", err)
@@ -386,11 +391,11 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 			if validAliases, aerr := ValidateAliases(s.Aliases); aerr == nil && len(validAliases) > 0 {
 				aliasLine = "    ServerAlias " + strings.Join(validAliases, " ") + "\n"
 			}
-			fmt.Fprintf(&ab, "<VirtualHost %s:8080>\n    ServerName %s\n%s    DocumentRoot \"%s\"\n    <Directory \"%s\">\n        AllowOverride All\n        Require all granted\n    </Directory>\n</VirtualHost>\n\n",
+			fmt.Fprintf(&ab, "<VirtualHost %s:8080>\n    ServerName %s\n%s    DocumentRoot \"%s\"\n    <Directory \"%s\">\n        AllowOverride All\n        Require all granted\n    </Directory>\n    <IfModule mod_rewrite.c>\n        RewriteEngine On\n        RewriteCond %%{REQUEST_URI} !^/\\.well-known/ [NC]\n        RewriteRule (^|/)\\.(?:env|git(?:/|$)|ht) - [F,L,NC]\n    </IfModule>\n    <FilesMatch \"^\\.(?:env|git|ht)\">\n        Require all denied\n    </FilesMatch>\n</VirtualHost>\n\n",
 				apacheHost, s.Domain, aliasLine, docRoot, docRoot)
 		}
-		if err := fsutil.WriteAtomicTemp(apacheDir, "httpd-vhosts.conf.tmp-*", apacheFile, []byte(ab.String()), 0o644); err != nil {
-			apacheErr = fmt.Sprintf("write apache vhosts: %v", err)
+		if err := fsutil.WriteAtomicTemp(apacheDir, "httpd-vhosts-legacy.conf.tmp-*", apacheFile, []byte(ab.String()), 0o644); err != nil {
+			apacheErr = fmt.Sprintf("write apache legacy vhosts: %v", err)
 		}
 	}
 
