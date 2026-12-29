@@ -1,4 +1,3 @@
-import { Call as wailsCall } from '@wailsio/runtime';
 import * as wailsDB from '../../../bindings/github.com/dev0hq/dev0/internal/app/dbapi';
 import type * as wdb from '../../../bindings/github.com/dev0hq/dev0/internal/db/models';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
@@ -770,16 +769,16 @@ export const databaseApi = {
     invoke<wdb.PlanDriftSnapshot | null>(
       'DBAPI',
       'GetDBPlanDriftBaseline',
-      () => wailsCall.ByName('github.com/dev0hq/dev0/internal/app.DBAPI.GetDBPlanDriftBaseline', connId),
+      () => wailsDB.GetDBPlanDriftBaseline(connId),
       () => null,
     ),
   saveDBPlanDriftSnapshotFile: (connId: string, filePath: string) =>
     invoke<string>('DBAPI', 'SaveDBPlanDriftSnapshotFile', () =>
-      wailsCall.ByName('github.com/dev0hq/dev0/internal/app.DBAPI.SaveDBPlanDriftSnapshotFile', connId, filePath),
+      wailsDB.SaveDBPlanDriftSnapshotFile(connId, filePath),
     ),
   loadDBPlanDriftSnapshotFile: (connId: string, filePath: string) =>
     invoke<wdb.PlanDriftSnapshot>('DBAPI', 'LoadDBPlanDriftSnapshotFile', () =>
-      wailsCall.ByName('github.com/dev0hq/dev0/internal/app.DBAPI.LoadDBPlanDriftSnapshotFile', connId, filePath),
+      wailsDB.LoadDBPlanDriftSnapshotFile(connId, filePath),
     ),
 };
 

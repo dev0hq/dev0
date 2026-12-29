@@ -352,7 +352,7 @@ export function MailpitSearchMessagesByTag(query: string, tag: string, start: nu
 
 /**
  * MailpitStartLiveRefresh subscribes to Mailpit WebSocket/SSE updates (with 4s polling fallback)
- * and emits "mailpit:live-event" notifications on the EventBus and Wails runtime.
+ * or local SMTP fallback mutation events and emits "mailpit:live-event" notifications.
  */
 export function MailpitStartLiveRefresh(): $CancellablePromise<void> {
     return $Call.ByID(3663326545);

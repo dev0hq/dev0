@@ -804,6 +804,9 @@ export class GRPCUnaryRequest {
      */
     "payloadFmt"?: string;
     "payload"?: string;
+    "protoSchema"?: string;
+    "inputType"?: string;
+    "outputType"?: string;
 
     /** Creates a new GRPCUnaryRequest instance. */
     constructor($$source: Partial<GRPCUnaryRequest> = {}) {
@@ -848,6 +851,7 @@ export class GRPCUnaryResponse {
     "payloadBase64"?: string;
     "payloadBytes": number;
     "decodedFields"?: GRPCWireField[];
+    "decodedJson"?: { [_ in string]?: any };
     "durationMs": number;
     "truncated"?: boolean;
     "warnings"?: string[];
@@ -892,7 +896,8 @@ export class GRPCUnaryResponse {
         const $$createField6_0 = $$createType0;
         const $$createField7_0 = $$createType0;
         const $$createField10_0 = $$createType13;
-        const $$createField13_0 = $$createType9;
+        const $$createField11_0 = $$createType14;
+        const $$createField14_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField6_0($$parsedSource["headers"]);
@@ -903,8 +908,11 @@ export class GRPCUnaryResponse {
         if ("decodedFields" in $$parsedSource) {
             $$parsedSource["decodedFields"] = $$createField10_0($$parsedSource["decodedFields"]);
         }
+        if ("decodedJson" in $$parsedSource) {
+            $$parsedSource["decodedJson"] = $$createField11_0($$parsedSource["decodedJson"]);
+        }
         if ("warnings" in $$parsedSource) {
-            $$parsedSource["warnings"] = $$createField13_0($$parsedSource["warnings"]);
+            $$parsedSource["warnings"] = $$createField14_0($$parsedSource["warnings"]);
         }
         return new GRPCUnaryResponse($$parsedSource as Partial<GRPCUnaryResponse>);
     }
