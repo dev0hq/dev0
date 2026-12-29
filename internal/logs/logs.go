@@ -208,7 +208,7 @@ func redactJSONValue(v any, depth int) any {
 		for k, val := range x {
 			rk := store.Redact(k)
 			if sensitiveJSONKeyRe.MatchString(k) {
-				if _, isStr := val.(string); isStr {
+				if val != nil {
 					out[rk] = "[REDACTED]"
 					continue
 				}

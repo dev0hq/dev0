@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -114,17 +115,18 @@ func (api *HTTPAPI) ImportHTTPCollection(collectionName, raw, format string) (in
 	}
 	colID := randomHexID()
 	now := time.Now().UTC().Format(time.RFC3339)
-	tx, err := deps.DB.SQL().Begin()
+	tx, err := deps.DB.SQL().BeginTx(context.Background(), nil)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`INSERT INTO http_collections (id, name, parent_id, created_at) VALUES (?, ?, '', ?)`, colID, colName, now); err != nil {
+	if _, err := tx.ExecContext(context.Background(), `INSERT INTO http_collections (id, name, parent_id, created_at) VALUES (?, ?, '', ?)`, colID, colName, now); err != nil {
 		_ = tx.Rollback()
 		return 0, err
 	}
 	count := 0
 	for _, it := range items {
 		redacted := redactHTTPRequest(it.Request)
+		// #nosec G117 -- Explicitly redacted via redactHTTPRequest above.
 		reqJSON, merr := json.Marshal(redacted)
 		if merr != nil {
 			continue
@@ -136,7 +138,7 @@ func (api *HTTPAPI) ImportHTTPCollection(collectionName, raw, format string) (in
 		if name == "" {
 			name = redacted.Method + " " + redacted.URL
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(context.Background(),
 			`INSERT INTO http_requests (id, collection_id, name, request_json, updated_at) VALUES (?, ?, ?, ?, ?)`,
 			randomHexID(), colID, name, string(reqJSON), now,
 		); err != nil {
@@ -164,7 +166,7 @@ func (api *HTTPAPI) ListHTTPExtractors(requestID string) ([]httpclient.Extractor
 		q = `SELECT id, request_id, target_var, source, expression, is_secret FROM http_extractors WHERE request_id = ? ORDER BY target_var ASC`
 		args = []any{strings.TrimSpace(requestID)}
 	}
-	rows, err := deps.DB.SQL().Query(q, args...)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +219,7 @@ func (api *HTTPAPI) SaveHTTPExtractor(r httpclient.ExtractorRule) (httpclient.Ex
 		sec = 1
 		r.IsSecret = true
 	}
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO http_extractors (id, request_id, target_var, source, expression, is_secret)
 		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET request_id=excluded.request_id, target_var=excluded.target_var, source=excluded.source, expression=excluded.expression, is_secret=excluded.is_secret`,
@@ -232,7 +234,7 @@ func (api *HTTPAPI) DeleteHTTPExtractor(id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM http_extractors WHERE id = ?`, strings.TrimSpace(id))
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM http_extractors WHERE id = ?`, strings.TrimSpace(id))
 	return err
 }
 
@@ -248,7 +250,7 @@ func (api *HTTPAPI) ListHTTPAssertions(requestID string) ([]httpclient.Assertion
 		q = `SELECT id, request_id, kind, target, operator, expected FROM http_assertions WHERE request_id = ? ORDER BY kind ASC`
 		args = []any{strings.TrimSpace(requestID)}
 	}
-	rows, err := deps.DB.SQL().Query(q, args...)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +281,7 @@ func (api *HTTPAPI) SaveHTTPAssertion(r httpclient.AssertionRule) (httpclient.As
 	if strings.TrimSpace(r.Operator) == "" {
 		r.Operator = "eq"
 	}
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO http_assertions (id, request_id, kind, target, operator, expected)
 		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET request_id=excluded.request_id, kind=excluded.kind, target=excluded.target, operator=excluded.operator, expected=excluded.expected`,
@@ -294,7 +296,7 @@ func (api *HTTPAPI) DeleteHTTPAssertion(id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM http_assertions WHERE id = ?`, strings.TrimSpace(id))
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM http_assertions WHERE id = ?`, strings.TrimSpace(id))
 	return err
 }
 
@@ -345,7 +347,7 @@ func (api *HTTPAPI) ListWebhookForwardRules() ([]httpclient.WebhookForwardRule, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT id, name, path_prefix, header_name, header_value, target_url, enabled FROM webhook_forward_rules ORDER BY name ASC`)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, name, path_prefix, header_name, header_value, target_url, enabled FROM webhook_forward_rules ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +386,7 @@ func (api *HTTPAPI) SaveWebhookForwardRule(r httpclient.WebhookForwardRule) (htt
 	if r.Enabled {
 		en = 1
 	}
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO webhook_forward_rules (id, name, path_prefix, header_name, header_value, target_url, enabled)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET name=excluded.name, path_prefix=excluded.path_prefix, header_name=excluded.header_name, header_value=excluded.header_value, target_url=excluded.target_url, enabled=excluded.enabled`,
@@ -399,6 +401,6 @@ func (api *HTTPAPI) DeleteWebhookForwardRule(id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM webhook_forward_rules WHERE id = ?`, strings.TrimSpace(id))
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM webhook_forward_rules WHERE id = ?`, strings.TrimSpace(id))
 	return err
 }

@@ -143,7 +143,7 @@ func (api *RemotesAPI) MigrateLegacyDevboxes() (int, error) {
 			continue
 		}
 		upgraded.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-		if _, err := sqlDB.Exec(
+		if _, err := sqlDB.ExecContext(context.Background(),
 			`UPDATE remote_devboxes SET ssh_host_id = ?, schema_version = ?, ssh_host_fingerprint = ?, updated_at = ? WHERE id = ?`,
 			upgraded.SSHHostID, upgraded.SchemaVersion, upgraded.SSHHostFingerprint, upgraded.UpdatedAt, upgraded.ID,
 		); err != nil {
@@ -218,7 +218,7 @@ func (api *RemotesAPI) ListActiveTunneledEndpoints() ([]remote.TunneledEndpoint,
 	endpoints := make([]remote.TunneledEndpoint, 0)
 	for _, box := range boxes {
 		for _, spec := range box.Tunnels {
-			tid := remoteTunnelID(box.ID, spec.LocalPort)
+			tid := remoteTunnelIDForSpec(box.ID, spec)
 			if !activeIDs[tid] {
 				continue
 			}

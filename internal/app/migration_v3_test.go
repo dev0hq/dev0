@@ -24,12 +24,13 @@ func TestMigrationV8RejectsLegacyBelowV5ConfigAndWorkspace(t *testing.T) {
 		`{"schemaVersion":2,"ui":{"theme":"dark"}}`,
 		`{"schemaVersion":3,"ui":{"theme":"dark"}}`,
 		`{"schemaVersion":4,"ui":{"theme":"dark"}}`,
+		`{"schemaVersion":5,"ui":{"theme":"dark"}}`,
 	} {
 		if err := fsutil.WriteAtomicTemp(paths.BaseDir, "legacy-*.tmp", paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v8.x") {
-			t.Fatalf("expected upgrade via v8.x error for %s, got %v", raw, err)
+		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+			t.Fatalf("expected upgrade via v9.x error for %s, got %v", raw, err)
 		}
 	}
 
@@ -41,12 +42,13 @@ func TestMigrationV8RejectsLegacyBelowV5ConfigAndWorkspace(t *testing.T) {
 		`{"schemaVersion":2,"name":"old-app"}`,
 		`{"schemaVersion":3,"name":"old-app"}`,
 		`{"schemaVersion":4,"name":"old-app"}`,
+		`{"schemaVersion":5,"name":"old-app"}`,
 	} {
 		if err := fsutil.WriteAtomicTemp(wsDir, "ws-legacy-*.tmp", wsPath, []byte(raw), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := config.LoadWorkspaceManifest(wsDir); err == nil || !strings.Contains(err.Error(), "upgrade via v8.x") {
-			t.Fatalf("expected upgrade via v8.x workspace error for %s, got %v", raw, err)
+		if _, _, err := config.LoadWorkspaceManifest(wsDir); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+			t.Fatalf("expected upgrade via v9.x workspace error for %s, got %v", raw, err)
 		}
 	}
 }
@@ -63,8 +65,8 @@ func TestMigrationV8NativeProxyDefaultAndValidation(t *testing.T) {
 	if !cfg.Daemon.Enabled || !cfg.Daemon.AutoStart {
 		t.Fatalf("expected fresh install default daemon enabled+autoStart, got %+v", cfg.Daemon)
 	}
-	if cfg.Daemon.OwnDataPlane {
-		t.Fatal("expected daemon.ownDataPlane to default false")
+	if !cfg.Daemon.OwnDataPlane || !cfg.Daemon.OwnMCP {
+		t.Fatalf("expected daemon.ownDataPlane and daemon.ownMCP to default true on fresh install, got %+v", cfg.Daemon)
 	}
 	cfg.Proxy.Engine = "caddy"
 	if err := config.Validate(cfg); err != nil {

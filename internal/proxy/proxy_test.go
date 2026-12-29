@@ -74,6 +74,17 @@ func TestNormalizeHostAndRouteTableHotSwapRace(t *testing.T) {
 		}
 	}
 
+	for _, blocked := range []string{"/.env", "/.env.local", "/.git/config", "/sub/.htaccess", "/.htpasswd"} {
+		if !isBlockedDotPath(blocked) {
+			t.Errorf("expected isBlockedDotPath(%q) = true", blocked)
+		}
+	}
+	for _, allowed := range []string{"/index.php", "/assets/app.js", "/.well-known/acme-challenge/tok"} {
+		if isBlockedDotPath(allowed) {
+			t.Errorf("expected isBlockedDotPath(%q) = false", allowed)
+		}
+	}
+
 	rt, err := NewRouteTable(Route{Domain: "a.test", ProxyPort: 3000})
 	if err != nil {
 		t.Fatalf("NewRouteTable: %v", err)

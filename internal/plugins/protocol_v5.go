@@ -7,10 +7,8 @@ import (
 )
 
 const (
-	// ProtocolVersionV5 is the v7.0.0 Plugin Protocol v5 supporting log parsing and streaming DB queries.
+	// ProtocolVersionV5 is the retired v7.0.0 Plugin Protocol v5 (rejected in v10.0.0; minimum is v6).
 	ProtocolVersionV5 = 5
-	// MinPluginProtocolVersion is the lowest supported plugin protocol version in v9.0.0 (v4 retired).
-	MinPluginProtocolVersion = ProtocolVersionV5
 
 	// Tier B Plugin Protocol v5 capability identifiers.
 	CapLogParser      = "log:parser"

@@ -91,6 +91,7 @@ func GenerateEd25519Key(sshDir, name, passphrase, comment string) (GeneratedKeyI
 		return GeneratedKeyInfo{}, err
 	}
 
+	// #nosec G302 -- SSH public key (.pub) is intentionally world-readable.
 	pubFile, err := os.OpenFile(pubPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		_ = os.Remove(privPath)

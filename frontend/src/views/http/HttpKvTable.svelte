@@ -38,7 +38,7 @@
 <div class="kv-wrap" role="region" aria-label={ariaLabel}>
   <div class="kv-list">
     {#each rows as row (row.id)}
-      <div class="kv-row-item" class:kv-disabled={!row.enabled}>
+      <div class={['kv-row-item', { 'kv-disabled': Boolean(!row.enabled) }]}>
         <input
           type="checkbox"
           class="kv-check"

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"strings"
 	"time"
@@ -37,10 +38,11 @@ func buildMSSQLPlanResult(stmt, rawXML string, started time.Time, analyze bool) 
 
 const mssqlCleanupTimeout = 5 * time.Second
 
-func cleanupMSSQLOption(execFn func(context.Context, string) (sql.Result, error), stmt string) {
+func cleanupMSSQLOption(execFn func(context.Context, string) (sql.Result, error), stmt string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), mssqlCleanupTimeout)
 	defer cancel()
-	_, _ = execFn(ctx, stmt)
+	_, err := execFn(ctx, stmt)
+	return err
 }
 
 func explainMSSQLPlan(ctx context.Context, handle *sql.DB, stmt string, analyze bool) (ExplainPlanResult, error) {
@@ -49,15 +51,26 @@ func explainMSSQLPlan(ctx context.Context, handle *sql.DB, stmt string, analyze 
 	if err != nil {
 		return ExplainPlanResult{}, fmt.Errorf("acquire mssql session for showplan: %w", err)
 	}
-	defer func() { _ = sqlConn.Close() }()
+	// Mark the session tainted once SHOWPLAN_XML / STATISTICS XML is enabled so it is
+	// never returned to the connection pool and reused by subsequent queries.
+	discardConn := false
+	defer func() {
+		if discardConn {
+			_ = sqlConn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+		_ = sqlConn.Close()
+	}()
 
 	if !analyze {
+		discardConn = true
 		if _, err := sqlConn.ExecContext(ctx, "SET SHOWPLAN_XML ON"); err != nil {
 			return ExplainPlanResult{}, fmt.Errorf("enable SHOWPLAN_XML: %w", err)
 		}
-		defer cleanupMSSQLOption(func(c context.Context, q string) (sql.Result, error) {
-			return sqlConn.ExecContext(c, q)
-		}, "SET SHOWPLAN_XML OFF")
+		defer func() {
+			_ = cleanupMSSQLOption(func(c context.Context, q string) (sql.Result, error) {
+				return sqlConn.ExecContext(c, q)
+			}, "SET SHOWPLAN_XML OFF")
+		}()
 
 		rows, err := sqlConn.QueryContext(ctx, stmt)
 		if err != nil {
@@ -77,14 +90,19 @@ func explainMSSQLPlan(ctx context.Context, handle *sql.DB, stmt string, analyze 
 			return ExplainPlanResult{}, fmt.Errorf("begin rollback tx for STATISTICS XML: %w", err)
 		}
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer func() {
+		_ = tx.Rollback()
+		if discardConn {
+			_ = cleanupMSSQLOption(func(c context.Context, q string) (sql.Result, error) {
+				return sqlConn.ExecContext(c, q)
+			}, "SET STATISTICS XML OFF")
+		}
+	}()
 
+	discardConn = true
 	if _, err := tx.ExecContext(ctx, "SET STATISTICS XML ON"); err != nil {
 		return ExplainPlanResult{}, fmt.Errorf("enable STATISTICS XML: %w", err)
 	}
-	defer cleanupMSSQLOption(func(c context.Context, q string) (sql.Result, error) {
-		return tx.ExecContext(c, q)
-	}, "SET STATISTICS XML OFF")
 
 	rows, err := tx.QueryContext(ctx, stmt)
 	if err != nil {

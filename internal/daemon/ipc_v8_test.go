@@ -16,23 +16,23 @@ import (
 )
 
 func TestIPCv8NegotiationAndConnVersionLock(t *testing.T) {
-	if ProtocolVersion != 8 || MinProtocolVersion != 7 {
-		t.Fatalf("unexpected IPC v8 constants: ProtocolVersion=%d MinProtocolVersion=%d", ProtocolVersion, MinProtocolVersion)
+	if ProtocolVersion != 9 || MinProtocolVersion != 8 {
+		t.Fatalf("unexpected IPC v9 constants: ProtocolVersion=%d MinProtocolVersion=%d", ProtocolVersion, MinProtocolVersion)
 	}
-	for _, old := range []int{6, 5, 4} {
+	for _, old := range []int{7, 6, 5, 4} {
 		_, err := NegotiateProtocolVersion(old)
-		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v8.x") {
-			t.Fatalf("expected upgrade-via-v8.x error for v%d, got %v", old, err)
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v9.x") {
+			t.Fatalf("expected upgrade-via-v9.x error for v%d, got %v", old, err)
 		}
 	}
-	if _, err := NegotiateConnVersion(8, 7); err == nil {
-		t.Fatal("expected mid-connection version downgrade v8->v7 rejected")
+	if _, err := NegotiateConnVersion(9, 8); err == nil {
+		t.Fatal("expected mid-connection version downgrade v9->v8 rejected")
 	}
-	if _, err := NegotiateConnVersion(7, 8); err == nil {
-		t.Fatal("expected mid-connection version mismatch v7->v8 rejected")
+	if _, err := NegotiateConnVersion(8, 9); err == nil {
+		t.Fatal("expected mid-connection version mismatch v8->v9 rejected")
 	}
-	if v, err := NegotiateConnVersion(0, 7); err != nil || v != 7 {
-		t.Fatalf("expected initial negotiate 0->7, got v=%d err=%v", v, err)
+	if v, err := NegotiateConnVersion(0, 8); err != nil || v != 8 {
+		t.Fatalf("expected initial negotiate 0->8, got v=%d err=%v", v, err)
 	}
 
 	ep := testEndpoint(t, "v8connlock")
@@ -40,7 +40,7 @@ func TestIPCv8NegotiationAndConnVersionLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(ServerConfig{Version: "9.0.0-test", Endpoint: ep})
+	srv := NewServer(ServerConfig{Version: "10.0.0-test", Endpoint: ep})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -53,24 +53,24 @@ func TestIPCv8NegotiationAndConnVersionLock(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	// Lock connection to v7 via hello.
+	// Lock connection to v8 via hello.
 	hello := Frame{
-		Version: 7,
+		Version: 8,
 		Type:    FrameTypeRequest,
 		ID:      "h1",
 		Method:  "hello",
-		Params:  json.RawMessage(`{"clientProtocol":7}`),
+		Params:  json.RawMessage(`{"clientProtocol":8}`),
 	}
 	if err := EncodeFrame(conn, hello); err != nil {
 		t.Fatal(err)
 	}
 	hResp, err := DecodeFrame(conn)
-	if err != nil || hResp.Version != 7 || hResp.Error != nil {
-		t.Fatalf("unexpected v7 hello resp: %+v err=%v", hResp, err)
+	if err != nil || hResp.Version != 8 || hResp.Error != nil {
+		t.Fatalf("unexpected v8 hello resp: %+v err=%v", hResp, err)
 	}
 
-	// Sending a v8 frame on a v7-locked connection must return BAD_VERSION.
-	mismatch := Frame{Version: 8, Type: FrameTypeRequest, ID: "p1", Method: "ping"}
+	// Sending a v9 frame on a v8-locked connection must return BAD_VERSION.
+	mismatch := Frame{Version: 9, Type: FrameTypeRequest, ID: "p1", Method: "ping"}
 	if err := EncodeFrame(conn, mismatch); err != nil {
 		t.Fatal(err)
 	}
@@ -389,8 +389,17 @@ func TestMCPHubV4StreamableHTTPSessionsAndExpiry(t *testing.T) {
 		t.Fatalf("Notify failed: n=%d err=%v", n, err)
 	}
 	sc := bufio.NewScanner(getResp.Body)
-	if !sc.Scan() || !strings.Contains(sc.Text(), MCPNotifyToolsListChanged) {
-		t.Fatalf("expected tools/list_changed on GET /mcp, got %q", sc.Text())
+	var sseLines []string
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			break
+		}
+		sseLines = append(sseLines, line)
+	}
+	joined := strings.Join(sseLines, "\n")
+	if !strings.Contains(joined, "event: message") || !strings.Contains(joined, "id: ") || !strings.Contains(joined, MCPNotifyToolsListChanged) {
+		t.Fatalf("expected event: message + id + tools/list_changed on GET /mcp, got %q", joined)
 	}
 
 	// 5. DELETE /mcp terminates session; subsequent requests with old ID return 404.

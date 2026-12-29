@@ -3,9 +3,9 @@ package app
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -66,64 +66,21 @@ func (api *DBAPI) ExportEncryptedDBBackupV2(connID string, opts db.SQLExportOpti
 		return db.ExportResult{}, err
 	}
 
-	dir := filepath.Dir(cleanOut)
-	stageFile, err := os.CreateTemp(dir, ".dev0-enc2stage-*.sql.gz")
-	if err != nil {
-		return db.ExportResult{}, fmt.Errorf("create staging backup file: %w", err)
-	}
-	stagePath := stageFile.Name()
-	_ = stageFile.Chmod(0o600)
-	_ = stageFile.Close()
-	defer func() { _ = os.Remove(stagePath) }()
-
-	stageOpts := opts
-	stageOpts.Gzip = true
-	stageOpts.OutPath = stagePath
+	streamOpts := opts
+	streamOpts.Gzip = true
+	streamOpts.OutPath = cleanOut
 
 	parentCtx := nonNilContext(deps.StopCtx)
 	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Minute)
 	defer cancel()
 
-	start := time.Now()
-	expRes, err := sqlMgr.ExportSQLAdvanced(ctx, c, pw, stageOpts, func(p db.ExportProgress) {
+	res, err := sqlMgr.ExportEncryptedSQLStream(ctx, c, pw, streamOpts, passphrase, func(p db.ExportProgress) {
 		if deps.EventsEmit != nil {
-			p.OutPath = cleanOut
-			p.Format = "sql.gz.enc"
 			deps.EventsEmit("db:export-progress", p)
 		}
 	})
 	if err != nil {
-		return db.ExportResult{}, err
-	}
-
-	inFile, err := os.Open(stagePath)
-	if err != nil {
-		return db.ExportResult{}, fmt.Errorf("open staged backup: %w", err)
-	}
-	defer func() { _ = inFile.Close() }()
-
-	if _, err := db.WriteEncryptedBackupStreamFile(cleanOut, inFile, passphrase); err != nil {
 		return db.ExportResult{}, fmt.Errorf("encrypt streaming backup: %s", store.Redact(strings.ReplaceAll(err.Error(), passphrase, "[REDACTED]")))
-	}
-	var encBytes int64
-	if st, serr := os.Stat(cleanOut); serr == nil {
-		encBytes = st.Size()
-	}
-	res := db.ExportResult{
-		OutPath:    cleanOut,
-		Format:     "sql.gz.enc",
-		Rows:       expRes.Rows,
-		Bytes:      encBytes,
-		DurationMs: time.Since(start).Milliseconds(),
-	}
-	if deps.EventsEmit != nil {
-		deps.EventsEmit("db:export-progress", db.ExportProgress{
-			Rows:    res.Rows,
-			Bytes:   res.Bytes,
-			Format:  res.Format,
-			OutPath: cleanOut,
-			Done:    true,
-		})
 	}
 	if deps.Log != nil {
 		deps.Log("backup", "ok", fmt.Sprintf("exported DEV0ENC2 streaming backup %s (%d rows, %d ms)", filepath.Base(cleanOut), res.Rows, res.DurationMs))
@@ -131,22 +88,40 @@ func (api *DBAPI) ExportEncryptedDBBackupV2(connID string, opts db.SQLExportOpti
 	return res, nil
 }
 
-// defaultMaxRestoredSQLV2Bytes bounds decompressed SQL staged to os.TempDir() during encrypted backup restore.
+// defaultMaxRestoredSQLV2Bytes bounds decompressed SQL streamed during encrypted backup restore.
 const defaultMaxRestoredSQLV2Bytes int64 = 512 << 20 // 512 MiB
 
+type limitedCountReader struct {
+	r         io.Reader
+	remaining int64
+	maxBytes  int64
+	exceeded  bool
+}
+
+func (l *limitedCountReader) Read(p []byte) (int, error) {
+	if l.remaining <= 0 {
+		var b [1]byte
+		n, err := l.r.Read(b[:])
+		if n > 0 {
+			l.exceeded = true
+			return 0, fmt.Errorf("decompressed backup exceeds %d MiB safety limit", l.maxBytes>>20)
+		}
+		return 0, err
+	}
+	if int64(len(p)) > l.remaining {
+		p = p[:l.remaining]
+	}
+	n, err := l.r.Read(p)
+	l.remaining -= int64(n)
+	return n, err
+}
+
 // restoreEncryptedBackupWithCap decrypts encPath, decompresses gzip with a strict byte cap
-// into an os.TempDir() 0600 staging file, and imports it via streaming ImportSQLReader.
+// in memory, and streams directly into ImportSQLReader (zero plaintext SQL written to disk).
 func restoreEncryptedBackupWithCap(sqlMgr *db.Manager, c store.DBConnection, pw, cleanPath, passphrase string, maxBytes int64) (db.ImportResult, error) {
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxRestoredSQLV2Bytes
 	}
-	tmpSQL, err := os.CreateTemp("", ".dev0-enc2restore-*.sql")
-	if err != nil {
-		return db.ImportResult{}, fmt.Errorf("create temp restore file: %w", err)
-	}
-	tmpSQLPath := tmpSQL.Name()
-	_ = tmpSQL.Chmod(0o600)
-	defer func() { _ = os.Remove(tmpSQLPath) }()
 
 	pr, pwPipe := io.Pipe()
 	decErrCh := make(chan error, 1)
@@ -164,46 +139,37 @@ func restoreEncryptedBackupWithCap(sqlMgr *db.Manager, c store.DBConnection, pw,
 	gzr, gzErr := gzip.NewReader(pr)
 	if gzErr != nil {
 		_ = pr.Close()
-		_ = tmpSQL.Close()
 		if derr := <-decErrCh; derr != nil {
 			return db.ImportResult{}, derr
 		}
 		return db.ImportResult{}, fmt.Errorf("open decrypted gzip stream: %w", gzErr)
 	}
-	written, copyErr := io.Copy(tmpSQL, io.LimitReader(gzr, maxBytes+1))
+
+	lr := &limitedCountReader{r: gzr, remaining: maxBytes, maxBytes: maxBytes}
+	res, importErr := sqlMgr.ImportSQLReader(c, pw, filepath.Base(cleanPath), lr)
 	_ = gzr.Close()
 	_ = pr.Close()
-	closeErr := tmpSQL.Close()
 	decErr := <-decErrCh
-	if decErr != nil {
-		return db.ImportResult{}, decErr
-	}
-	if copyErr != nil {
-		return db.ImportResult{}, fmt.Errorf("decompress backup stream: %w", copyErr)
-	}
-	if written > maxBytes {
+
+	if lr.exceeded {
 		return db.ImportResult{}, fmt.Errorf("decompressed backup exceeds %d MiB safety limit", maxBytes>>20)
 	}
-	if closeErr != nil {
-		return db.ImportResult{}, fmt.Errorf("finalize temp restore file: %w", closeErr)
+	if decErr != nil {
+		if importErr != nil && errors.Is(decErr, io.ErrClosedPipe) {
+			return db.ImportResult{}, importErr
+		}
+		return db.ImportResult{}, decErr
 	}
-
-	inSQL, err := os.Open(tmpSQLPath)
-	if err != nil {
-		return db.ImportResult{}, fmt.Errorf("reopen staged restore file: %w", err)
-	}
-	defer func() { _ = inSQL.Close() }()
-	res, err := sqlMgr.ImportSQLReader(c, pw, filepath.Base(cleanPath), inSQL)
-	if err != nil {
-		return db.ImportResult{}, err
+	if importErr != nil {
+		return db.ImportResult{}, importErr
 	}
 	res.FilePath = cleanPath
 	return res, nil
 }
 
 // RestoreEncryptedDBBackupV2 decrypts a DEV0ENC1 or DEV0ENC2 archive using ONLY an OS keyring
-// passphraseRef, streams gunzip into an os.TempDir() 0600 staging file with a 512 MiB decompression
-// safety cap, and imports it via streaming ImportSQLReader.
+// passphraseRef, streaming gunzip directly into ImportSQLReader with a 512 MiB decompression cap
+// and zero plaintext SQL written to disk.
 func (api *DBAPI) RestoreEncryptedDBBackupV2(connID, encPath, passphraseRef string, confirmProd bool) (db.ImportResult, error) {
 	done := BeginCriticalOp()
 	defer done()

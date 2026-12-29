@@ -463,7 +463,7 @@ func collectDoctorPluginApprovals(deps Deps) map[string]doctor.PluginApprovalRec
 	if deps.DB == nil || deps.DB.SQL() == nil {
 		return nil
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT id, sha256, capabilities_json FROM plugin_approvals`)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, sha256, capabilities_json FROM plugin_approvals`)
 	if err != nil {
 		return nil
 	}
@@ -492,7 +492,7 @@ func collectDoctorRemotesTrust(deps Deps) []doctor.RemoteTrustRecord {
 	}
 	sqlDB := deps.DB.SQL()
 	approvals := make(map[string]string)
-	if tRows, err := sqlDB.Query(`SELECT id, spec_sha256 FROM trusted_remotes`); err == nil {
+	if tRows, err := sqlDB.QueryContext(context.Background(), `SELECT id, spec_sha256 FROM trusted_remotes`); err == nil {
 		defer func() { _ = tRows.Close() }()
 		for tRows.Next() {
 			var id, sha string
@@ -503,7 +503,7 @@ func collectDoctorRemotesTrust(deps Deps) []doctor.RemoteTrustRecord {
 		_ = tRows.Err()
 	}
 
-	dRows, err := sqlDB.Query(`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json FROM remote_devboxes ORDER BY id ASC`)
+	dRows, err := sqlDB.QueryContext(context.Background(), `SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json FROM remote_devboxes ORDER BY id ASC`)
 	if err != nil {
 		return nil
 	}

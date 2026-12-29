@@ -98,7 +98,7 @@ func TestCLIShouldSuppressEnvelopeOnInteractiveTTY(t *testing.T) {
 }
 
 func TestCLIFormatResponse(t *testing.T) {
-	t.Run("v4 success", func(t *testing.T) {
+	t.Run("v5 success", func(t *testing.T) {
 		stdout, stderr, code := FormatCLIResponse("status", map[string]any{"running": 2}, nil)
 		if code != 0 || stderr != "" {
 			t.Fatalf("code=%d stderr=%q, want 0 and empty", code, stderr)
@@ -107,7 +107,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		if err := json.Unmarshal(stdout, &env); err != nil {
 			t.Fatalf("invalid json: %v (%s)", err, stdout)
 		}
-		if !env.OK || env.Version != 4 || env.Command != "status" || env.Error != "" {
+		if !env.OK || env.Version != 5 || env.Command != "status" || env.Error != "" {
 			t.Fatalf("unexpected envelope: %+v", env)
 		}
 		data, ok := env.Data.(map[string]any)
@@ -116,7 +116,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		}
 	})
 
-	t.Run("v4 preserves empty slice data", func(t *testing.T) {
+	t.Run("v5 preserves empty slice data", func(t *testing.T) {
 		stdout, _, code := FormatCLIResponse("list", []string{}, nil)
 		if code != 0 {
 			t.Fatalf("code=%d, want 0", code)
@@ -126,7 +126,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		}
 	})
 
-	t.Run("v4 error includes report data", func(t *testing.T) {
+	t.Run("v5 error includes report data", func(t *testing.T) {
 		report := CLIConfigValidationReport{Valid: false, Path: `C:\dev0\config.json`, SchemaVersion: 99, Error: "unsupported"}
 		stdout, stderr, code := FormatCLIResponse("config", report, errors.New("unsupported"))
 		if code != 1 || stderr != "" {
@@ -136,7 +136,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		if err := json.Unmarshal(stdout, &env); err != nil {
 			t.Fatalf("invalid json: %v", err)
 		}
-		if env.OK || env.Version != 4 || env.Command != "config" || env.Error != "unsupported" {
+		if env.OK || env.Version != 5 || env.Command != "config" || env.Error != "unsupported" {
 			t.Fatalf("unexpected envelope: %+v", env)
 		}
 		data, ok := env.Data.(map[string]any)
@@ -145,7 +145,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		}
 	})
 
-	t.Run("v4 marshal error returns envelope", func(t *testing.T) {
+	t.Run("v5 marshal error returns envelope", func(t *testing.T) {
 		stdout, stderr, code := FormatCLIResponse("bad", make(chan int), nil)
 		if code != 1 || stderr != "" {
 			t.Fatalf("code=%d stderr=%q, want 1 and empty", code, stderr)
@@ -154,7 +154,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		if err := json.Unmarshal(stdout, &env); err != nil {
 			t.Fatalf("invalid fallback json: %v", err)
 		}
-		if env.OK || env.Version != 4 || !strings.Contains(env.Error, "marshal cli response") {
+		if env.OK || env.Version != 5 || !strings.Contains(env.Error, "marshal cli response") {
 			t.Fatalf("unexpected fallback envelope: %+v", env)
 		}
 	})
@@ -223,6 +223,7 @@ func TestCLIConfigValidate(t *testing.T) {
 		{2, `{"schemaVersion":2,"ui":{"theme":"dark"}}`},
 		{3, `{"schemaVersion":3,"ui":{"theme":"dark"}}`},
 		{4, `{"schemaVersion":4,"ui":{"theme":"dark"}}`},
+		{5, `{"schemaVersion":5,"ui":{"theme":"dark"}}`},
 	} {
 		t.Run("legacy rejected without mutation", func(t *testing.T) {
 			a := newCLITestApp(t)
@@ -237,7 +238,7 @@ func TestCLIConfigValidate(t *testing.T) {
 				t.Fatalf("v%d expected error, got ok=%v err=%v", tc.ver, ok, err)
 			}
 			report := res.(CLIConfigValidationReport)
-			if report.Valid || report.SchemaVersion != tc.ver || !strings.Contains(report.Error, "upgrade via v8.x") {
+			if report.Valid || report.SchemaVersion != tc.ver || !strings.Contains(report.Error, "upgrade via v9.x") {
 				t.Fatalf("v%d unexpected report: %+v", tc.ver, report)
 			}
 		})
@@ -249,10 +250,10 @@ func TestCLIConfigValidate(t *testing.T) {
 		wantVer     int
 		wantMigrate bool
 	}{
-		{"valid v5 needs migrate", `{"schemaVersion":5,"ui":{"theme":"dark"}}`, 5, true},
 		{"valid v6 needs migrate", `{"schemaVersion":6,"ui":{"theme":"dark"}}`, 6, true},
 		{"valid v7 needs migrate", `{"schemaVersion":7,"ui":{"theme":"dark"}}`, 7, true},
-		{"valid v8 current", `{"schemaVersion":8,"ui":{"theme":"dark"}}`, 8, false},
+		{"valid v8 needs migrate", `{"schemaVersion":8,"ui":{"theme":"dark"}}`, 8, true},
+		{"valid v9 current", `{"schemaVersion":9,"ui":{"theme":"dark"}}`, 9, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newCLITestApp(t)

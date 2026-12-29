@@ -6,7 +6,7 @@
   let { railExpanded }: Props = $props();
 </script>
 
-<div class="shell" class:rail-expanded={railExpanded} aria-busy="true" aria-label="Loading dev0">
+<div class={['shell', { 'rail-expanded': Boolean(railExpanded) }]} aria-busy="true" aria-label="Loading dev0">
   <div class="rail">
     {#each [1, 2, 3] as n (n)}
       <div class="skel skel-rail"></div>

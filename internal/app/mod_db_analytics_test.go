@@ -36,4 +36,23 @@ func TestDBAPIFileAnalytics(t *testing.T) {
 	if res.RowCount != 1 || res.Rows[0][0] != int64(7) {
 		t.Fatalf("unexpected sum result: %+v", res)
 	}
+
+	dir := t.TempDir()
+	ndjsonOut := filepath.Join(dir, "events.ndjson")
+	if exp, err := m.api.ExportFileAnalyticsNDJSON(db.FileAnalyticsRequest{
+		Sources: []db.AnalyticsSourceSpec{{Table: "ev", Path: csvPath}},
+		SQL:     "SELECT kind, count FROM ev ORDER BY kind",
+	}, ndjsonOut); err != nil || exp.RowCount != 2 || exp.Format != "ndjson" {
+		t.Fatalf("ExportFileAnalyticsNDJSON: exp=%+v err=%v", exp, err)
+	}
+	pqOut := filepath.Join(dir, "events.parquet")
+	if exp, err := m.api.ExportFileAnalyticsParquet(db.FileAnalyticsRequest{
+		Sources: []db.AnalyticsSourceSpec{{Table: "ev", Path: csvPath}},
+		SQL:     "SELECT kind, CAST(count AS INTEGER) AS count FROM ev ORDER BY kind",
+	}, pqOut); err != nil || exp.RowCount != 2 || exp.Format != "parquet" {
+		t.Fatalf("ExportFileAnalyticsParquet: exp=%+v err=%v", exp, err)
+	}
+	if m.api.CancelFileAnalyticsQuery("missing-qid") {
+		t.Fatal("expected false for unknown query id")
+	}
 }

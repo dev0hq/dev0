@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -74,7 +75,7 @@ func (d *DB) ListHTTPRealtimeTemplates(protocol string) ([]HTTPRealtimeTemplate,
 		q = `SELECT id, name, protocol, url, payload, created_at, updated_at FROM http_realtime_templates WHERE protocol = ? ORDER BY name ASC, id ASC`
 		args = []any{norm}
 	}
-	rows, err := d.sql.Query(q, args...)
+	rows, err := d.sql.QueryContext(context.Background(), q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list http realtime templates: %w", err)
 	}
@@ -128,7 +129,7 @@ func (d *DB) SaveHTTPRealtimeTemplate(tpl HTTPRealtimeTemplate) (HTTPRealtimeTem
 	}
 	tpl.UpdatedAt = now
 
-	if _, err := d.sql.Exec(
+	if _, err := d.sql.ExecContext(context.Background(),
 		`INSERT INTO http_realtime_templates (id, name, protocol, url, payload, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
@@ -153,7 +154,7 @@ func (d *DB) DeleteHTTPRealtimeTemplate(id string) error {
 	if cleanID == "" {
 		return fmt.Errorf("template id is required")
 	}
-	if _, err := d.sql.Exec(`DELETE FROM http_realtime_templates WHERE id = ?`, cleanID); err != nil {
+	if _, err := d.sql.ExecContext(context.Background(), `DELETE FROM http_realtime_templates WHERE id = ?`, cleanID); err != nil {
 		return fmt.Errorf("delete http realtime template: %w", err)
 	}
 	return nil

@@ -123,8 +123,23 @@ export const sshApi = {
     invoke<void>('SSHAPI', 'SFTPChmod', () => wailsSSH.SFTPChmod(hostId, path, mode)),
   sftpUploadFile: (hostId: string, localPath: string, remotePath: string) =>
     invoke<void>('SSHAPI', 'SFTPUploadFile', () => wailsSSH.SFTPUploadFile(hostId, localPath, remotePath)),
+  sftpUploadFileWithId: (transferId: string, hostId: string, localPath: string, remotePath: string) =>
+    invoke<void>('SSHAPI', 'SFTPUploadFileWithID', () =>
+      wailsSSH.SFTPUploadFileWithID(transferId, hostId, localPath, remotePath),
+    ),
   sftpDownloadFile: (hostId: string, remotePath: string, localPath: string) =>
     invoke<void>('SSHAPI', 'SFTPDownloadFile', () => wailsSSH.SFTPDownloadFile(hostId, remotePath, localPath)),
+  sftpDownloadFileWithId: (transferId: string, hostId: string, remotePath: string, localPath: string) =>
+    invoke<void>('SSHAPI', 'SFTPDownloadFileWithID', () =>
+      wailsSSH.SFTPDownloadFileWithID(transferId, hostId, remotePath, localPath),
+    ),
+  cancelSftpTransfer: (transferId: string) =>
+    invoke<boolean>(
+      'SSHAPI',
+      'CancelSFTPTransfer',
+      () => wailsSSH.CancelSFTPTransfer(transferId),
+      () => false,
+    ),
   sftpReadText: (hostId: string, remotePath: string) =>
     invoke<SFTPTextFile>('SSHAPI', 'SFTPReadText', () => wailsSSH.SFTPReadText(hostId, remotePath)),
   sftpWriteText: (hostId: string, remotePath: string, content: string, expectedModTime: number, confirmProd: boolean) =>

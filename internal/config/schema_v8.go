@@ -17,7 +17,7 @@ func errConfigLegacyUnsupported(version int) error {
 	if displayVer <= 0 {
 		displayVer = 1
 	}
-	return fmt.Errorf("config schemaVersion %d is no longer supported in v9.0.x; upgrade via v8.x first", displayVer)
+	return fmt.Errorf("config schemaVersion %d is no longer supported in v10.0.x; upgrade via v9.x first", displayVer)
 }
 
 type configUISection struct {
@@ -242,16 +242,6 @@ func fromConfigFileV8(v8 configFileV8) Config {
 	}
 }
 
-func marshalConfigV8(cfg Config) ([]byte, error) {
-	v8 := toConfigFileV8(cfg)
-	v8.SchemaVersion = CurrentSchemaVersion
-	data, err := json.MarshalIndent(v8, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal config v8: %w", err)
-	}
-	return append(data, '\n'), nil
-}
-
 func decodeConfigV8(data []byte, p Paths) (Config, error) {
 	v8 := toConfigFileV8(Defaults(p))
 	if err := json.Unmarshal(data, &v8); err != nil {
@@ -273,54 +263,6 @@ func decodeConfigV8(data []byte, p Paths) (Config, error) {
 		}
 	}
 	return fromConfigFileV8(v8), nil
-}
-
-// migrateConfigToV8 losslessly upgrades schemaVersion 5, 6, or 7 config JSON bytes to v8
-// while preserving proxy.engine, mcp.enabled, explicit false booleans, and safe opt-in defaults
-// for newly introduced v8 fields (daemon.ownDataPlane=false).
-// Versions below 5 are rejected with an explicit upgrade-via-v8.x error.
-func migrateConfigToV8(data []byte, version int, p Paths) (Config, error) {
-	if version < 5 {
-		return Config{}, errConfigLegacyUnsupported(version)
-	}
-	def := Defaults(p)
-	var (
-		cfg Config
-		err error
-	)
-	switch version {
-	case 7:
-		cfg, err = decodeConfigV7(data, p)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.Daemon.OwnDataPlane = false
-	case 6:
-		cfg, err = decodeConfigV6(data, p)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.Daemon.OwnMCP = false
-		cfg.Daemon.OwnPTY = false
-		cfg.Daemon.OwnDataPlane = false
-	case 5:
-		cfg, err = decodeConfigV5(data, p)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.Worktrees = def.Worktrees
-		cfg.MCP.Policy = def.MCP.Policy
-		cfg.Daemon.OwnMCP = false
-		cfg.Daemon.OwnPTY = false
-		cfg.Daemon.OwnDataPlane = false
-	default:
-		return Config{}, fmt.Errorf("unsupported migration source schemaVersion %d", version)
-	}
-	cfg.SchemaVersion = CurrentSchemaVersion
-	if cfg.UpdateChannel == "" {
-		cfg.UpdateChannel = def.UpdateChannel
-	}
-	return Normalize(cfg, p), nil
 }
 
 func validateConfigV8(cfg Config) error {
@@ -401,7 +343,7 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 		report.Error = err.Error()
 		return report, err
 	}
-	if version < 5 {
+	if version < 6 {
 		err = errConfigLegacyUnsupported(version)
 		report.Error = err.Error()
 		return report, err
@@ -412,16 +354,16 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 	var cfg Config
 	switch version {
 	case CurrentSchemaVersion:
+		cfg, err = decodeConfigV9(data, p)
+	case 8:
+		report.NeedsMigrate = true
 		cfg, err = decodeConfigV8(data, p)
 	case 7:
 		report.NeedsMigrate = true
 		cfg, err = decodeConfigV7(data, p)
-	case 6:
-		report.NeedsMigrate = true
-		cfg, err = decodeConfigV6(data, p)
 	default:
 		report.NeedsMigrate = true
-		cfg, err = decodeConfigV5(data, p)
+		cfg, err = decodeConfigV6(data, p)
 	}
 	if err != nil {
 		report.Error = err.Error()

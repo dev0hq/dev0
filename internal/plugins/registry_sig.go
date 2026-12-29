@@ -19,10 +19,12 @@ const (
 )
 
 var (
-	// ErrRegistrySignatureMissing is returned when a pinned public key is required but the index is unsigned.
+	// ErrRegistrySignatureMissing is returned when a registry index is unsigned or a bare array.
 	ErrRegistrySignatureMissing = errors.New("registry index signature is missing")
 	// ErrRegistrySignatureInvalid is returned when a registry index Ed25519 signature fails verification.
 	ErrRegistrySignatureInvalid = errors.New("registry index signature verification failed")
+	// ErrRegistryKeyMismatch is returned when a registry index key differs from its TOFU-pinned Ed25519 key.
+	ErrRegistryKeyMismatch = errors.New("registry index public key does not match TOFU pin")
 )
 
 // ParseEd25519PublicKey decodes a 32-byte Ed25519 public key encoded as hex or base64 (standard or raw).
@@ -94,28 +96,17 @@ func SignRegistryIndex(idx RegistryIndex, priv ed25519.PrivateKey) (RegistryInde
 }
 
 // VerifyRegistrySignature verifies an Ed25519 signature on a raw RegistryIndex JSON payload.
-// In v9.0.0 verification is strictly required by default (unsigned indexes are rejected).
+// In v10.0.0 signature verification against a pinned Ed25519 key is mandatory with no unsigned fallback.
 func VerifyRegistrySignature(raw []byte, pinnedPubKey []byte) error {
-	return VerifyRegistrySignatureWithOptions(raw, pinnedPubKey, false)
-}
-
-// VerifyRegistrySignatureWithOptions verifies an Ed25519 signature on raw.
-// Unless allowUnsignedDev is explicitly true, every index must be a signed JSON object with a valid
-// Ed25519 signature (matching pinnedPubKey when provided, or the embedded publicKey otherwise).
-func VerifyRegistrySignatureWithOptions(raw []byte, pinnedPubKey []byte, allowUnsignedDev bool) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return fmt.Errorf("%w: empty registry payload", ErrRegistrySignatureInvalid)
 	}
-	if len(pinnedPubKey) > 0 && len(pinnedPubKey) != ed25519.PublicKeySize {
+	if len(pinnedPubKey) != ed25519.PublicKeySize {
 		return fmt.Errorf("%w: pinned Ed25519 public key must be %d bytes", ErrRegistrySignatureInvalid, ed25519.PublicKeySize)
 	}
-
 	if trimmed[0] != '{' {
-		if len(pinnedPubKey) > 0 || !allowUnsignedDev {
-			return fmt.Errorf("%w: bare entry array cannot carry an Ed25519 signature", ErrRegistrySignatureMissing)
-		}
-		return nil
+		return fmt.Errorf("%w: bare entry array cannot carry an Ed25519 signature", ErrRegistrySignatureMissing)
 	}
 
 	var idx RegistryIndex
@@ -129,9 +120,6 @@ func VerifyRegistrySignatureWithOptions(raw []byte, pinnedPubKey []byte, allowUn
 	}
 
 	sigStr := strings.TrimSpace(idx.Signature)
-	if len(pinnedPubKey) == 0 && sigStr == "" && allowUnsignedDev {
-		return nil
-	}
 	if sigStr == "" {
 		return ErrRegistrySignatureMissing
 	}
@@ -141,24 +129,15 @@ func VerifyRegistrySignatureWithOptions(raw []byte, pinnedPubKey []byte, allowUn
 		return err
 	}
 
-	var verifyKey ed25519.PublicKey
-	if len(pinnedPubKey) > 0 {
-		verifyKey = ed25519.PublicKey(pinnedPubKey)
-		if strings.TrimSpace(idx.PublicKey) != "" {
-			embedded, perr := ParseEd25519PublicKey(idx.PublicKey)
-			if perr != nil {
-				return perr
-			}
-			if subtle.ConstantTimeCompare(embedded, verifyKey) != 1 {
-				return fmt.Errorf("%w: embedded public key does not match pinned key", ErrRegistrySignatureInvalid)
-			}
-		}
-	} else {
+	verifyKey := ed25519.PublicKey(pinnedPubKey)
+	if strings.TrimSpace(idx.PublicKey) != "" {
 		embedded, perr := ParseEd25519PublicKey(idx.PublicKey)
 		if perr != nil {
-			return fmt.Errorf("%w: signed registry index requires a valid publicKey", ErrRegistrySignatureInvalid)
+			return perr
 		}
-		verifyKey = embedded
+		if subtle.ConstantTimeCompare(embedded, verifyKey) != 1 {
+			return fmt.Errorf("%w: embedded public key does not match pinned key", ErrRegistrySignatureInvalid)
+		}
 	}
 
 	payload, err := CanonicalRegistryIndexBytes(idx)
@@ -171,8 +150,67 @@ func VerifyRegistrySignatureWithOptions(raw []byte, pinnedPubKey []byte, allowUn
 	return nil
 }
 
+// RegistryPinStore tracks TOFU-pinned Ed25519 public keys keyed by registry identifier or URL.
+type RegistryPinStore interface {
+	LookupPin(registryID string) (ed25519.PublicKey, bool, error)
+	SavePin(registryID string, pub ed25519.PublicKey) error
+}
+
+// VerifyOrPinRegistrySignature verifies raw using an existing TOFU pin for registryID, or on first
+// use verifies the index signature against its embedded Ed25519 key and records that pin in store.
+// Unsigned indexes, bare arrays, missing embedded keys on first use, and key rotations fail closed.
+func VerifyOrPinRegistrySignature(raw []byte, registryID string, store RegistryPinStore) (ed25519.PublicKey, error) {
+	if store == nil {
+		return nil, fmt.Errorf("%w: TOFU pin store is required when no explicit pin is provided", ErrRegistrySignatureInvalid)
+	}
+	id := strings.TrimSpace(registryID)
+	if id == "" {
+		return nil, fmt.Errorf("%w: registry identifier is required for TOFU pinning", ErrRegistrySignatureInvalid)
+	}
+	pinned, ok, err := store.LookupPin(id)
+	if err != nil {
+		return nil, fmt.Errorf("lookup registry TOFU pin: %w", err)
+	}
+	if ok {
+		if err := VerifyRegistrySignature(raw, pinned); err != nil {
+			if errors.Is(err, ErrRegistrySignatureInvalid) && strings.Contains(err.Error(), "does not match pinned key") {
+				return nil, fmt.Errorf("%w: %s", ErrRegistryKeyMismatch, id)
+			}
+			return nil, err
+		}
+		return pinned, nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, fmt.Errorf("%w: bare entry array cannot carry an Ed25519 signature", ErrRegistrySignatureMissing)
+	}
+	var idx RegistryIndex
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&idx); err != nil {
+		return nil, fmt.Errorf("%w: decode index: %w", ErrRegistrySignatureInvalid, err)
+	}
+	if err := ensureEOF(dec); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRegistrySignatureInvalid, err)
+	}
+	if strings.TrimSpace(idx.Signature) == "" {
+		return nil, ErrRegistrySignatureMissing
+	}
+	embedded, err := ParseEd25519PublicKey(idx.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("%w: first-use TOFU requires an embedded Ed25519 public key: %w", ErrRegistrySignatureInvalid, err)
+	}
+	if err := VerifyRegistrySignature(trimmed, embedded); err != nil {
+		return nil, err
+	}
+	if err := store.SavePin(id, embedded); err != nil {
+		return nil, fmt.Errorf("save registry TOFU pin: %w", err)
+	}
+	return embedded, nil
+}
+
 // FetchSignedRegistryIndex downloads a remote registry index, enforces fail-closed Ed25519 signature
-// verification against pinnedPubKey (when provided) or embedded signature, and parses entries.
+// verification against pinnedPubKey, and parses entries using the same pinned key.
 func FetchSignedRegistryIndex(ctx context.Context, indexURL string, pinnedPubKey []byte) ([]RegistryEntry, error) {
 	data, err := fetchRegistryBytes(ctx, indexURL, MaxRegistryIndexBytes)
 	if err != nil {
@@ -181,5 +219,5 @@ func FetchSignedRegistryIndex(ctx context.Context, indexURL string, pinnedPubKey
 	if err := VerifyRegistrySignature(data, pinnedPubKey); err != nil {
 		return nil, err
 	}
-	return ParseRegistryIndexJSON(data)
+	return ParseRegistryIndexJSONPinned(data, pinnedPubKey)
 }

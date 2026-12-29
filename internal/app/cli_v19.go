@@ -29,8 +29,12 @@ func (a *App) coreCLICommands() []CLICommand {
 		{Name: "attach", Summary: "Attach to or manage detachable dev0d PTY sessions: attach <session> | --list | --create | --kill <id>"},
 		{Name: "run", Summary: "Run a discovered site task: run <site> <task>"},
 		{Name: "config", Summary: "Inspect or validate configuration: config <path|validate>"},
-		{Name: CLIVaultCommandName, Summary: "Seal, unseal, or inspect .dev0.vault workspace secrets: vault <seal|unseal|status> [flags]"},
-		{Name: CLIDaemonCommandName, Summary: "Inspect or reload dev0d runtime ownership: daemon <status|proxy|tunnels|jobs|mcp|pools|windows|pty|reload> [--socket <endpoint>]"},
+		{Name: CLIVaultCommandName, Summary: "Manage .dev0.vault workspace secrets: vault <seal|unseal|status|rotate|lock|diff|delete-key> [flags]"},
+		{Name: CLIDaemonCommandName, Summary: "Inspect, reload, or stop dev0d runtime ownership: daemon <status|proxy|tunnels|jobs|mcp|pools|windows|pty|reload|stop> [--socket <endpoint>]"},
+		{Name: CLIDBCommandName, Summary: "Run CI database plan drift checks: db plan-check --conn <id> [--queries <file>] [--baseline <file>]"},
+		{Name: CLIMailCommandName, Summary: "Inspect or control local Mailpit/SMTP fallback inbox: mail <status|list|search|get|diagnose|audit|links|tags|mark-read|delete|clear|fallback> [...]"},
+		{Name: CLIAnalyticsCommandName, Summary: "Run local CSV/JSONL/Parquet file analytics: analytics <inspect|query|export-ndjson|export-parquet> [...]"},
+		{Name: CLISchemaCommandName, Summary: "List or export dev0 JSON schemas: schema <list|export> [--name <schema>] [--out <dir>] [--dir <schemasDir>]"},
 		{Name: CLIPluginCommandName, Summary: "Manage, inspect, or negotiate plugins (alias: plugins): plugin <list|packs|verify|start|stop|approve|revoke|uninstall|negotiate> [...]"},
 		{Name: "diag", Summary: "Write a secret-redacted diagnostic .zip bundle: diag [outPath]"},
 	}
@@ -107,6 +111,18 @@ func (a *App) runCoreCLI(name string, args []string) (any, bool, error) {
 		return res, true, err
 	case CLIDaemonCommandName:
 		res, err := a.runCLIDaemon(args)
+		return res, true, err
+	case CLIDBCommandName:
+		res, err := a.runCLIDB(args)
+		return res, true, err
+	case CLIMailCommandName:
+		res, err := a.runCLIMail(args)
+		return res, true, err
+	case CLIAnalyticsCommandName:
+		res, err := a.runCLIAnalytics(args)
+		return res, true, err
+	case CLISchemaCommandName:
+		res, err := a.runCLISchema(args)
 		return res, true, err
 	case CLIPluginCommandName, "plugins":
 		res, err := a.runCLIPlugin(args)
@@ -311,8 +327,14 @@ func (a *App) runCLIDaemon(args []string) (any, error) {
 		return ListDaemonJobs(ctx, endpoint)
 	case "mcp":
 		var out any
-		if err := daemon.NewClient(endpoint, daemon.DefaultDialTimeout).Call(ctx, "mcp.status", nil, &out); err != nil {
-			return nil, err
+		client := daemon.NewClient(endpoint, daemon.DefaultDialTimeout)
+		if err := client.Call(ctx, "mcp.hub.v4.status", nil, &out); err != nil {
+			if !strings.Contains(strings.ToLower(err.Error()), "unknown method") {
+				return nil, err
+			}
+			if err := client.Call(ctx, "mcp.status", nil, &out); err != nil {
+				return nil, err
+			}
 		}
 		return out, nil
 	case "pools":
@@ -335,8 +357,13 @@ func (a *App) runCLIDaemon(args []string) (any, error) {
 			return nil, err
 		}
 		return out, nil
+	case "stop":
+		if err := daemon.NewClient(endpoint, daemon.DefaultDialTimeout).Shutdown(ctx); err != nil {
+			return nil, err
+		}
+		return map[string]any{"shuttingDown": true, "endpoint": endpoint}, nil
 	default:
-		return nil, fmt.Errorf("unknown daemon subcommand %q (use status, proxy, tunnels, jobs, mcp, pools, windows, pty, or reload)", sub)
+		return nil, fmt.Errorf("unknown daemon subcommand %q (use status, proxy, tunnels, jobs, mcp, pools, windows, pty, reload, or stop)", sub)
 	}
 }
 

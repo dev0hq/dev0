@@ -65,8 +65,8 @@ func (api *RedisAPI) RedisSaveKeyspaceSnapshotFile(path, jsonl string) error {
 		return err
 	}
 	clean := strings.TrimSpace(path)
-	if strings.HasPrefix(clean, `\\`) || strings.HasPrefix(clean, `//`) {
-		return fmt.Errorf("refusing UNC snapshot path")
+	if strings.ContainsAny(clean, "\x00\r\n") || strings.HasPrefix(clean, `\\`) || strings.HasPrefix(clean, `//`) {
+		return fmt.Errorf("refusing invalid snapshot path")
 	}
 	return redisx.WriteKeyspaceSnapshotFile(clean, jsonl)
 }
@@ -77,8 +77,8 @@ func (api *RedisAPI) RedisLoadKeyspaceSnapshotFile(path string) (string, error) 
 		return "", err
 	}
 	clean := strings.TrimSpace(path)
-	if strings.HasPrefix(clean, `\\`) || strings.HasPrefix(clean, `//`) {
-		return "", fmt.Errorf("refusing UNC snapshot path")
+	if strings.ContainsAny(clean, "\x00\r\n") || strings.HasPrefix(clean, `\\`) || strings.HasPrefix(clean, `//`) {
+		return "", fmt.Errorf("refusing invalid snapshot path")
 	}
 	return redisx.ReadKeyspaceSnapshotFile(clean)
 }

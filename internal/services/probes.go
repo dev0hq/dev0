@@ -219,7 +219,8 @@ func runProbeCommand(ctx context.Context, bin string, args []string) error {
 // IsPortOpen checks whether host:port currently accepts TCP connections.
 func IsPortOpen(host string, port int, timeout time.Duration) bool {
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	d := net.Dialer{Timeout: timeout}
+	conn, err := d.DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		return false
 	}

@@ -13,7 +13,7 @@
   let { icon, title, description, centered = false, action }: Props = $props();
 </script>
 
-<div class="wb-empty" class:centered>
+<div class={['wb-empty', { centered: Boolean(centered) }]}>
   {#if icon}
     <span class="wb-empty-icon" aria-hidden="true">
       <Icon name={icon} size={20} />

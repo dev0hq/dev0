@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -87,7 +88,7 @@ func (d *DB) ensureSSHHostColumns() error {
 		return nil
 	}
 	return d.sshColsInit.run(func() error {
-		rows, err := d.sql.Query(`PRAGMA table_info(ssh_hosts)`)
+		rows, err := d.sql.QueryContext(context.Background(), `PRAGMA table_info(ssh_hosts)`)
 		if err != nil {
 			return err
 		}
@@ -110,7 +111,7 @@ func (d *DB) ensureSSHHostColumns() error {
 			return err
 		}
 		if !have["forward_agent"] {
-			if _, err := d.sql.Exec(`ALTER TABLE ssh_hosts ADD COLUMN forward_agent INTEGER NOT NULL DEFAULT 0;`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			if _, err := d.sql.ExecContext(context.Background(), `ALTER TABLE ssh_hosts ADD COLUMN forward_agent INTEGER NOT NULL DEFAULT 0;`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 				return fmt.Errorf("add ssh_hosts.forward_agent: %w", err)
 			}
 		}
@@ -139,7 +140,7 @@ func (d *DB) SaveSSHHost(h SSHHost) error {
 	if h.ForwardAgent {
 		fa = 1
 	}
-	_, err := d.sql.Exec(`
+	_, err := d.sql.ExecContext(context.Background(), `
 		INSERT INTO ssh_hosts (id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, forward_agent, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
@@ -156,7 +157,7 @@ func (d *DB) ListSSHHosts() ([]SSHHost, error) {
 	if err := d.ensureSSHHostColumns(); err != nil {
 		return nil, err
 	}
-	rows, err := d.sql.Query(`SELECT id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, forward_agent, created_at FROM ssh_hosts ORDER BY env, label`)
+	rows, err := d.sql.QueryContext(context.Background(), `SELECT id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, forward_agent, created_at FROM ssh_hosts ORDER BY env, label`)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +182,7 @@ func (d *DB) GetSSHHost(id string) (SSHHost, bool, error) {
 	}
 	var h SSHHost
 	var fa int
-	err := d.sql.QueryRow(`SELECT id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, forward_agent, created_at FROM ssh_hosts WHERE id = ?`, id).
+	err := d.sql.QueryRowContext(context.Background(), `SELECT id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, forward_agent, created_at FROM ssh_hosts WHERE id = ?`, id).
 		Scan(&h.ID, &h.Label, &h.Host, &h.Port, &h.Username, &h.AuthType, &h.KeyPath, &h.SecretRef, &h.JumpHostID, &h.Env, &h.Folder, &fa, &h.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SSHHost{}, false, nil
@@ -195,7 +196,7 @@ func (d *DB) GetSSHHost(id string) (SSHHost, bool, error) {
 
 // DeleteSSHHost removes an SSH host record.
 func (d *DB) DeleteSSHHost(id string) error {
-	_, err := d.sql.Exec(`DELETE FROM ssh_hosts WHERE id = ?`, id)
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM ssh_hosts WHERE id = ?`, id)
 	return err
 }
 
@@ -204,7 +205,7 @@ func (d *DB) ensureDBConnRedisColumns() error {
 		return nil
 	}
 	return d.dbConnColsInit.run(func() error {
-		rows, err := d.sql.Query(`PRAGMA table_info(db_connections)`)
+		rows, err := d.sql.QueryContext(context.Background(), `PRAGMA table_info(db_connections)`)
 		if err != nil {
 			return err
 		}
@@ -240,7 +241,7 @@ func (d *DB) ensureDBConnRedisColumns() error {
 			if have[col.name] {
 				continue
 			}
-			if _, err := d.sql.Exec(col.ddl); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			if _, err := d.sql.ExecContext(context.Background(), col.ddl); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 				return fmt.Errorf("add db_connections.%s: %w", col.name, err)
 			}
 		}
@@ -297,7 +298,7 @@ func (d *DB) SaveDBConnection(c DBConnection) error {
 	}
 	sentinels := marshalAddrList(c.SentinelAddrs)
 	clusters := marshalAddrList(c.ClusterAddrs)
-	_, err := d.sql.Exec(`
+	_, err := d.sql.ExecContext(context.Background(), `
 		INSERT INTO db_connections (id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, folder, read_only, tls_mode, redis_mode, redis_master_name, sentinel_addrs, cluster_addrs, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
@@ -319,7 +320,7 @@ func (d *DB) GetDBConnection(id string) (DBConnection, bool, error) {
 	var c DBConnection
 	var ro int
 	var sentinels, clusters string
-	err := d.sql.QueryRow(`SELECT id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, folder, read_only, tls_mode, redis_mode, redis_master_name, sentinel_addrs, cluster_addrs, created_at FROM db_connections WHERE id = ?`, id).
+	err := d.sql.QueryRowContext(context.Background(), `SELECT id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, folder, read_only, tls_mode, redis_mode, redis_master_name, sentinel_addrs, cluster_addrs, created_at FROM db_connections WHERE id = ?`, id).
 		Scan(&c.ID, &c.Label, &c.Engine, &c.Host, &c.Port, &c.Username, &c.DatabaseName, &c.FilePath, &c.SecretRef, &c.SSHHostID, &c.Env, &c.Folder, &ro, &c.TLSMode, &c.Mode, &c.MasterName, &sentinels, &clusters, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DBConnection{}, false, nil
@@ -338,7 +339,7 @@ func (d *DB) ListDBConnections() ([]DBConnection, error) {
 	if err := d.ensureDBConnRedisColumns(); err != nil {
 		return nil, err
 	}
-	rows, err := d.sql.Query(`SELECT id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, folder, read_only, tls_mode, redis_mode, redis_master_name, sentinel_addrs, cluster_addrs, created_at FROM db_connections ORDER BY folder, env, engine, label`)
+	rows, err := d.sql.QueryContext(context.Background(), `SELECT id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, folder, read_only, tls_mode, redis_mode, redis_master_name, sentinel_addrs, cluster_addrs, created_at FROM db_connections ORDER BY folder, env, engine, label`)
 	if err != nil {
 		return nil, err
 	}
@@ -370,16 +371,16 @@ func (d *DB) DeleteDBConnection(id string) error {
 // db_backup_schedules, removes collected bakpass_* refs from secrets (when non-nil), and
 // returns the deleted backup passphrase refs.
 func (d *DB) DeleteDBConnectionWithSecrets(id string, secrets SecretStore) ([]string, error) {
-	tx, err := d.sql.Begin()
+	tx, err := d.sql.BeginTx(context.Background(), nil)
 	if err != nil {
 		return nil, err
 	}
 	var bakRefs []string
 	var hasSchedules int
-	_ = tx.QueryRow(`SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='db_backup_schedules'`).Scan(&hasSchedules)
+	_ = tx.QueryRowContext(context.Background(), `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='db_backup_schedules'`).Scan(&hasSchedules)
 	if hasSchedules > 0 {
 		rerr := func() error {
-			rows, qerr := tx.Query(`SELECT passphrase_ref FROM db_backup_schedules WHERE connection_id = ?`, id)
+			rows, qerr := tx.QueryContext(context.Background(), `SELECT passphrase_ref FROM db_backup_schedules WHERE connection_id = ?`, id)
 			if qerr != nil {
 				return qerr
 			}
@@ -396,16 +397,16 @@ func (d *DB) DeleteDBConnectionWithSecrets(id string, secrets SecretStore) ([]st
 			_ = tx.Rollback()
 			return nil, rerr
 		}
-		if _, err := tx.Exec(`DELETE FROM db_backup_schedules WHERE connection_id = ?`, id); err != nil {
+		if _, err := tx.ExecContext(context.Background(), `DELETE FROM db_backup_schedules WHERE connection_id = ?`, id); err != nil {
 			_ = tx.Rollback()
 			return nil, err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM query_history WHERE connection_id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(context.Background(), `DELETE FROM query_history WHERE connection_id = ?`, id); err != nil {
 		_ = tx.Rollback()
 		return nil, err
 	}
-	if _, err := tx.Exec(`DELETE FROM db_connections WHERE id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(context.Background(), `DELETE FROM db_connections WHERE id = ?`, id); err != nil {
 		_ = tx.Rollback()
 		return nil, err
 	}
@@ -434,7 +435,7 @@ func (d *DB) SaveSnippet(s Snippet) error {
 	if s.CreatedAt == "" {
 		s.CreatedAt = nowISO()
 	}
-	_, err := d.sql.Exec(`
+	_, err := d.sql.ExecContext(context.Background(), `
 		INSERT INTO snippets (id, name, command, category, env_guard, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, command=excluded.command, category=excluded.category, env_guard=excluded.env_guard`,
@@ -445,7 +446,7 @@ func (d *DB) SaveSnippet(s Snippet) error {
 
 // ListSnippets returns saved deploy/SSH snippets.
 func (d *DB) ListSnippets() ([]Snippet, error) {
-	rows, err := d.sql.Query(`SELECT id, name, command, category, env_guard, created_at FROM snippets ORDER BY category, name`)
+	rows, err := d.sql.QueryContext(context.Background(), `SELECT id, name, command, category, env_guard, created_at FROM snippets ORDER BY category, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -463,7 +464,7 @@ func (d *DB) ListSnippets() ([]Snippet, error) {
 
 // DeleteSnippet removes a snippet by ID.
 func (d *DB) DeleteSnippet(id string) error {
-	_, err := d.sql.Exec(`DELETE FROM snippets WHERE id = ?`, id)
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM snippets WHERE id = ?`, id)
 	return err
 }
 
@@ -479,7 +480,7 @@ func (d *DB) SaveGitAccount(g GitAccount) error {
 	if g.Enabled {
 		en = 1
 	}
-	_, err := d.sql.Exec(`
+	_, err := d.sql.ExecContext(context.Background(), `
 		INSERT INTO git_accounts (id, provider, label, base_url, secret_ref, enabled, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET provider=excluded.provider, label=excluded.label, base_url=excluded.base_url, secret_ref=excluded.secret_ref, enabled=excluded.enabled`,
@@ -492,7 +493,7 @@ func (d *DB) SaveGitAccount(g GitAccount) error {
 func (d *DB) GetGitAccount(id string) (GitAccount, bool, error) {
 	var g GitAccount
 	var en int
-	err := d.sql.QueryRow(`SELECT id, provider, label, base_url, secret_ref, enabled, created_at FROM git_accounts WHERE id = ?`, id).
+	err := d.sql.QueryRowContext(context.Background(), `SELECT id, provider, label, base_url, secret_ref, enabled, created_at FROM git_accounts WHERE id = ?`, id).
 		Scan(&g.ID, &g.Provider, &g.Label, &g.BaseURL, &g.SecretRef, &en, &g.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return GitAccount{}, false, nil
@@ -506,7 +507,7 @@ func (d *DB) GetGitAccount(id string) (GitAccount, bool, error) {
 
 // ListGitAccounts returns connected Git host account metadata without tokens.
 func (d *DB) ListGitAccounts() ([]GitAccount, error) {
-	rows, err := d.sql.Query(`SELECT id, provider, label, base_url, secret_ref, enabled, created_at FROM git_accounts ORDER BY provider, label`)
+	rows, err := d.sql.QueryContext(context.Background(), `SELECT id, provider, label, base_url, secret_ref, enabled, created_at FROM git_accounts ORDER BY provider, label`)
 	if err != nil {
 		return nil, err
 	}
@@ -526,7 +527,7 @@ func (d *DB) ListGitAccounts() ([]GitAccount, error) {
 
 // DeleteGitAccount removes a Git host account reference.
 func (d *DB) DeleteGitAccount(id string) error {
-	_, err := d.sql.Exec(`DELETE FROM git_accounts WHERE id = ?`, id)
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM git_accounts WHERE id = ?`, id)
 	return err
 }
 
@@ -551,18 +552,18 @@ func (d *DB) RecordQueryHistory(connID, statement string, durationMs int64) erro
 	if truncated {
 		stmt += "... [truncated]"
 	}
-	tx, err := d.sql.Begin()
+	tx, err := d.sql.BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(
+	if _, err := tx.ExecContext(context.Background(),
 		`INSERT INTO query_history (connection_id, statement, duration_ms, executed_at) VALUES (?, ?, ?, ?)`,
 		connID, stmt, durationMs, nowISO(),
 	); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
-	if _, err := tx.Exec(
+	if _, err := tx.ExecContext(context.Background(),
 		`DELETE FROM query_history WHERE connection_id = ? AND id NOT IN (
 			SELECT id FROM query_history WHERE connection_id = ? ORDER BY id DESC LIMIT ?
 		)`,
@@ -581,7 +582,7 @@ func (d *DB) ListQueryHistory(connID string, limit int) ([]QueryHistoryEntry, er
 	} else if limit > 500 {
 		limit = 500
 	}
-	rows, err := d.sql.Query(`SELECT id, connection_id, statement, duration_ms, executed_at FROM query_history WHERE connection_id = ? ORDER BY id DESC LIMIT ?`, connID, limit)
+	rows, err := d.sql.QueryContext(context.Background(), `SELECT id, connection_id, statement, duration_ms, executed_at FROM query_history WHERE connection_id = ? ORDER BY id DESC LIMIT ?`, connID, limit)
 	if err != nil {
 		return nil, err
 	}

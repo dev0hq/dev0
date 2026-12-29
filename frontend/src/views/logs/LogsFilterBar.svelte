@@ -160,8 +160,7 @@
         </button>
       {/if}
       <button
-        class="regex-btn mono"
-        class:is-active={useRegex}
+        class={['regex-btn mono', { 'is-active': Boolean(useRegex) }]}
         type="button"
         aria-pressed={useRegex}
         title="Toggle regular expression matching"

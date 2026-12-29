@@ -178,6 +178,9 @@ jobs:
         working-directory: docs
         run: npm run docs:build
 
+      - name: Check docs sync invariants
+        run: node scripts/check-docs-sync.mjs
+
   verify-windows:
     needs: [changes, frontend]
     if: needs.changes.outputs.code == 'true'
@@ -203,6 +206,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wails3 generate bindings -ts -d frontend/bindings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $dirty = git status --porcelain -- frontend/bindings
           if ($dirty) {
             Write-Host "frontend/bindings has uncommitted drift:"
@@ -246,7 +253,7 @@ jobs:
           $ver = & ./build/bin/dev0d-ci.exe -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "dev0d version: $ver"
-          go test -v ./cmd/dev0d -run 'TestRun|TestDaemon|TestIPC|TestSmoke'
+          go test -v ./cmd/dev0d -run 'TestDev0d|TestUnifiedScheduler|TestRun|TestDaemon|TestIPC|TestSmoke'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   verify-race:
@@ -281,6 +288,13 @@ jobs:
           ./internal/redisx/...
           ./internal/store/...
           ./internal/plugins/...
+          ./internal/mailpit/...
+          ./internal/httpclient/...
+          ./internal/remote/...
+          ./internal/ssh/...
+          ./internal/logs/...
+          ./internal/services/...
+          ./cmd/dev0d/...
           ./internal/app/...
 
   verify-cross-platform:
@@ -336,7 +350,7 @@ jobs:
         run: |
           set -euo pipefail
           ./build/bin/dev0d-linux -version
-          go test -tags purego -v ./cmd/dev0d -run 'TestRun|TestDaemon|TestIPC|TestSmoke'
+          go test -tags purego -v ./cmd/dev0d -run 'TestDev0d|TestUnifiedScheduler|TestRun|TestDaemon|TestIPC|TestSmoke'
 
       - name: Go test (Linux, purego portable & core packages)
         run: >-
@@ -355,6 +369,9 @@ jobs:
           ./internal/ssh/...
           ./internal/githost/...
           ./internal/vhosts/...
+          ./internal/mailpit/...
+          ./internal/store/...
+          ./cmd/dev0d/...
           ./internal/app/...
 
   verify-macos:
@@ -393,7 +410,7 @@ jobs:
         run: |
           set -euo pipefail
           ./build/bin/dev0d-darwin -version
-          go test -tags purego -v ./cmd/dev0d -run 'TestRun|TestDaemon|TestIPC|TestSmoke'
+          go test -tags purego -v ./cmd/dev0d -run 'TestDev0d|TestUnifiedScheduler|TestRun|TestDaemon|TestIPC|TestSmoke'
 
       - name: Go test smoke (macOS, purego)
         run: >-
@@ -407,6 +424,12 @@ jobs:
           ./internal/ssh/...
           ./internal/githost/...
           ./internal/db/...
+          ./internal/mailpit/...
+          ./internal/httpclient/...
+          ./internal/logs/...
+          ./internal/plugins/...
+          ./internal/store/...
+          ./cmd/dev0d/...
 
   e2e-smoke:
     needs: [changes, frontend]
@@ -451,6 +474,7 @@ jobs:
         run: |
           set -euo pipefail
           npm --prefix e2e ci
+          npm --prefix e2e audit --audit-level=high
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
             npx --prefix e2e playwright install-deps chromium
           else

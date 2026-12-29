@@ -5,14 +5,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/dev0hq/dev0/internal/mcpcore"
 )
 
 const (
+	// MCPProtocolVersionV5 is the MCP Streamable HTTP 2025-06-18 protocol revision.
+	MCPProtocolVersionV5 = "2025-06-18"
 	// MCPProtocolVersionV4 is the MCP Streamable HTTP 2025-03-26 protocol revision.
 	MCPProtocolVersionV4 = "2025-03-26"
 	// MCPProtocolVersionLegacy is the legacy 2024-11-05 MCP protocol revision retained for negotiation.
@@ -25,7 +28,13 @@ const (
 	mcpSessionIDBytes = 16
 )
 
+// SupportedMCPProtocolVersions returns the Streamable HTTP MCP protocol revisions accepted by dev0d v10.
+func SupportedMCPProtocolVersions() []string {
+	return []string{MCPProtocolVersionV5, MCPProtocolVersionV4, MCPProtocolVersionLegacy}
+}
+
 type mcpSessionSub struct {
+	sessionID string
 	ch        chan mcpHubNotification
 	closeOnce sync.Once
 }
@@ -58,6 +67,16 @@ type mcpSessionStore struct {
 	mu       sync.Mutex
 	ttl      time.Duration
 	sessions map[string]*mcpSession
+	onDelete func(sessionID string)
+}
+
+func (s *mcpSessionStore) setOnDelete(fn func(sessionID string)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onDelete = fn
+	s.mu.Unlock()
 }
 
 func newMCPSessionStore(ttl time.Duration) *mcpSessionStore {
@@ -80,9 +99,11 @@ func negotiateMCPProtocolVersion(rawParams json.RawMessage) string {
 			return MCPProtocolVersionLegacy
 		case MCPProtocolVersionV4:
 			return MCPProtocolVersionV4
+		case MCPProtocolVersionV5:
+			return MCPProtocolVersionV5
 		}
 	}
-	return MCPProtocolVersionV4
+	return MCPProtocolVersionV5
 }
 
 func generateMCPSessionID() (string, error) {
@@ -101,6 +122,9 @@ func (s *mcpSessionStore) pruneLocked(now time.Time) {
 				delete(sess.subs, sid)
 			}
 			delete(s.sessions, id)
+			if s.onDelete != nil {
+				s.onDelete(id)
+			}
 		}
 	}
 }
@@ -131,6 +155,9 @@ func (s *mcpSessionStore) create(protocol string) (string, error) {
 				}
 			}
 			delete(s.sessions, oldestID)
+			if s.onDelete != nil {
+				s.onDelete(oldestID)
+			}
 		}
 	}
 	s.sessions[id] = &mcpSession{
@@ -197,14 +224,19 @@ func (s *mcpSessionStore) delete(id string) bool {
 	}
 	s.mu.Lock()
 	sess, ok := s.sessions[clean]
+	var onDelete func(string)
 	if ok {
 		for sid, sub := range sess.subs {
 			sub.close()
 			delete(sess.subs, sid)
 		}
 		delete(s.sessions, clean)
+		onDelete = s.onDelete
 	}
 	s.mu.Unlock()
+	if ok && onDelete != nil {
+		onDelete(clean)
+	}
 	return ok
 }
 
@@ -233,15 +265,7 @@ func (s *mcpSessionStore) count() int {
 }
 
 func wantsSSEResponse(accept string) bool {
-	lower := strings.ToLower(accept)
-	if !strings.Contains(lower, "text/event-stream") {
-		return false
-	}
-	if !strings.Contains(lower, "application/json") {
-		return true
-	}
-	// If both are listed, prefer SSE when it appears before JSON.
-	return strings.Index(lower, "text/event-stream") < strings.Index(lower, "application/json")
+	return mcpcore.WantsSSEResponse(accept)
 }
 
 func writeHubSSEMessage(w http.ResponseWriter, v any) error {
@@ -256,7 +280,8 @@ func writeHubSSEMessage(w http.ResponseWriter, v any) error {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
-	if _, err := fmt.Fprintf(w, "event: message\ndata: %s\n\n", raw); err != nil {
+	frame := mcpcore.FormatSSEMessage(mcpcore.SSEEvent{Event: "message", Data: raw})
+	if _, err := w.Write(frame); err != nil {
 		return err
 	}
 	flusher.Flush()
@@ -278,12 +303,12 @@ func (m *MCPHubV3) SetOwned(own bool) {
 	}
 }
 
-// StatusV4 returns MCPHubV4Status including active Streamable HTTP 2025-03-26 session count.
+// StatusV4 returns MCPHubV4Status including the active Streamable HTTP protocol version and session count.
 func (m *MCPHubV3) StatusV4() MCPHubV4Status {
 	st := m.Status()
 	return MCPHubV4Status{
 		MCPDaemonStatus: st,
-		ProtocolVersion: MCPProtocolVersionV4,
+		ProtocolVersion: MCPProtocolVersionV5,
 		ActiveSessions:  m.sessions.count(),
 	}
 }
@@ -292,10 +317,46 @@ func (m *MCPHubV3) ensureSessions() *mcpSessionStore {
 	m.mu.Lock()
 	if m.sessions == nil {
 		m.sessions = newMCPSessionStore(defaultSessionTTL)
+		m.sessions.setOnDelete(m.ensureResSubsLocked().DeleteSession)
 	}
 	s := m.sessions
 	m.mu.Unlock()
 	return s
+}
+
+func (m *MCPHubV3) ensureReplay() *mcpcore.SSEReplayRing {
+	m.mu.Lock()
+	if m.replay == nil {
+		m.replay = mcpcore.NewSSEReplayRing(mcpcore.DefaultReplayRingSize)
+	}
+	r := m.replay
+	m.mu.Unlock()
+	return r
+}
+
+func (m *MCPHubV3) ensureResSubsLocked() *mcpcore.ResourceSubTracker {
+	if m.resSubs == nil {
+		m.resSubs = mcpcore.NewResourceSubTracker()
+	}
+	return m.resSubs
+}
+
+func (m *MCPHubV3) ensureResSubs() *mcpcore.ResourceSubTracker {
+	m.mu.Lock()
+	rs := m.ensureResSubsLocked()
+	m.mu.Unlock()
+	return rs
+}
+
+func (m *MCPHubV3) isKnownResourceURI(uri string) bool {
+	if m.backend != nil {
+		for _, r := range m.backend.ListResources() {
+			if r.URI == uri {
+				return true
+			}
+		}
+	}
+	return mcpcore.IsKnownResourceURI(uri)
 }
 
 func (m *MCPHubV3) closeSubByID(sessionID string, subID uint64) {
@@ -318,7 +379,7 @@ func (m *MCPHubV3) subscribeNotifyForSession(sessionID string) (<-chan mcpHubNot
 	}
 	m.subSeq++
 	id := m.subSeq
-	sub := &mcpSessionSub{ch: make(chan mcpHubNotification, mcpHubNotifyQueueSize)}
+	sub := &mcpSessionSub{sessionID: strings.TrimSpace(sessionID), ch: make(chan mcpHubNotification, mcpHubNotifyQueueSize)}
 	m.subs[id] = sub
 	m.mu.Unlock()
 

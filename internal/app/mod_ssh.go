@@ -34,17 +34,56 @@ type SavedTunnel struct {
 
 // SSHModule owns SSH hosts, TOFU verification, tunnels, SFTP, snippets, and interactive SSH PTY sessions.
 type SSHModule struct {
-	mu     sync.RWMutex
-	deps   Deps
-	sshMgr *ssh.Manager
-	api    *SSHAPI
+	mu          sync.RWMutex
+	deps        Deps
+	sshMgr      *ssh.Manager
+	api         *SSHAPI
+	sftpMu      sync.Mutex
+	sftpCancels map[string]context.CancelFunc
 }
 
 // NewSSHModule constructs the SSH module.
 func NewSSHModule() *SSHModule {
-	m := &SSHModule{}
+	m := &SSHModule{sftpCancels: make(map[string]context.CancelFunc)}
 	m.api = &SSHAPI{m: m}
 	return m
+}
+
+func (m *SSHModule) registerSFTPCancel(id string, cancel context.CancelFunc) {
+	if id == "" || cancel == nil {
+		return
+	}
+	m.sftpMu.Lock()
+	if m.sftpCancels == nil {
+		m.sftpCancels = make(map[string]context.CancelFunc)
+	}
+	if prev, ok := m.sftpCancels[id]; ok {
+		prev()
+	}
+	m.sftpCancels[id] = cancel
+	m.sftpMu.Unlock()
+}
+
+func (m *SSHModule) unregisterSFTPCancel(id string) {
+	if id == "" {
+		return
+	}
+	m.sftpMu.Lock()
+	delete(m.sftpCancels, id)
+	m.sftpMu.Unlock()
+}
+
+func (m *SSHModule) cancelSFTPTransfer(id string) bool {
+	m.sftpMu.Lock()
+	cancel, ok := m.sftpCancels[id]
+	if ok {
+		delete(m.sftpCancels, id)
+	}
+	m.sftpMu.Unlock()
+	if ok {
+		cancel()
+	}
+	return ok
 }
 
 func (m *SSHModule) Manifest() ModuleManifest {
@@ -108,6 +147,16 @@ func (m *SSHModule) Init(deps Deps) error {
 }
 
 func (m *SSHModule) Close() error {
+	m.sftpMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(m.sftpCancels))
+	for id, fn := range m.sftpCancels {
+		cancels = append(cancels, fn)
+		delete(m.sftpCancels, id)
+	}
+	m.sftpMu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
 	m.mu.Lock()
 	mgr := m.sshMgr
 	m.sshMgr = nil
@@ -509,7 +558,7 @@ func (api *SSHAPI) ListSavedTunnels() ([]SavedTunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT id, label, host_id, kind, local_port, remote_port, remote_addr, local_addr, created_at FROM ssh_saved_tunnels ORDER BY label`)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, label, host_id, kind, local_port, remote_port, remote_addr, local_addr, created_at FROM ssh_saved_tunnels ORDER BY label`)
 	if err != nil {
 		return nil, err
 	}
@@ -545,7 +594,7 @@ func (api *SSHAPI) SaveTunnelProfile(t SavedTunnel) (SavedTunnel, error) {
 	if t.CreatedAt == "" {
 		t.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO ssh_saved_tunnels (id, label, host_id, kind, local_port, remote_port, remote_addr, local_addr, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET label=excluded.label, host_id=excluded.host_id, kind=excluded.kind,
@@ -560,7 +609,7 @@ func (api *SSHAPI) DeleteTunnelProfile(id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM ssh_saved_tunnels WHERE id = ?`, id)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM ssh_saved_tunnels WHERE id = ?`, id)
 	return err
 }
 

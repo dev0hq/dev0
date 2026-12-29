@@ -1,8 +1,8 @@
 # Headless Daemon (`dev0d`)
 
-Starting in **`v4.0.0`** (upgraded to **IPC Protocol v7** in `v8.0.0` and **IPC Protocol v8** in **`v9.0.0`**), `dev0d` (`cmd/dev0d`) is the **default per-user runtime host** speaking **IPC Protocol v8** (with `MinProtocolVersion = 7` negotiation; legacy v6 retired) over a local OS-authenticated stream endpoint. It opens **zero TCP listeners** and never requires Administrator or root privileges.
+Starting in **`v4.0.0`** (upgraded to **IPC Protocol v9** in **`v10.0.0`**), `dev0d` (`cmd/dev0d`) is the **default per-user runtime host** speaking **IPC Protocol v9** (with `MinProtocolVersion = 8` negotiation; legacy v7 retired) over a local OS-authenticated stream endpoint. It opens **zero TCP listeners** and never requires Administrator or root privileges.
 
-`dev0d` owns managed local services, PHP-CGI pools, site watchers, unified cron & DB backup schedules (`ownScheduler`), reverse proxy/DNS ownership (`ownProxy`), SSH port-forward tunnels (`ownTunnels`), persistent detachable PTY tabs (`ownPTY` via `pty_mux` / `pty.stream` with auto-reap TTL), optional fail-closed MCP Hub v4 (`ownMCP`), optional shared data plane (`ownDataPlane` via `DBPoolBroker` v3), live config ownership reload (`daemon.config.reload`), rotating session log indexing (`25 MiB` cap), multi-window lease-heartbeat sync (`WindowSyncHub` v3), and event fan-out so your stack survives GUI restarts (`<= 300 ms` reconnect).
+`dev0d` owns managed local services, PHP-CGI/FPM pools, site watchers, unified cron & DB backup schedules (`ownScheduler`), reverse proxy/DNS ownership (`ownProxy`), SSH port-forward tunnels (`ownTunnels`), persistent detachable PTY tabs (`ownPTY` via `pty_mux` / `pty.stream`, cap `32`, exit-code propagation & auto-reap TTL), unified Wails-free **`mcpcore` Hub** (`ownMCP`, **default `true`** on fresh installs, fail-closed `ErrMCPNoGUIApprover`), live shared data plane (`ownDataPlane`, **default `true`** on fresh installs, `DBPoolBroker` v3 with real DB/Redis pools & streams), live config ownership reload (`daemon.config.reload`), rotating session log indexing (`25 MiB` cap), multi-window lease-heartbeat sync (`WindowSyncHub` v3), and event fan-out so your stack survives GUI restarts (`<= 300 ms` reconnect).
 
 ::: tip Emergency `--in-process` fallback
 Pass `dev0.exe --in-process` to bypass `dev0d` cleanly for troubleshooting or isolated sandbox runs. In the tray popover, choose **Quit GUI only** to leave `dev0d` running or **Quit & stop stack** to shut everything down cleanly.
@@ -22,13 +22,13 @@ Source: [`internal/daemon/transport_windows.go`](../../internal/daemon/transport
 - **Windows:** path must start with `\\.\pipe\dev0-`, contain no control chars, spaces, traversal (`..`), or forbidden pipe characters, and stay `<= 256` bytes.
 - **POSIX:** path must be absolute, contain no control chars or `..` segments, and stay `<= 104` bytes (`sun_path` limit).
 
-## IPC Protocol v8
+## IPC Protocol v9
 
-Every message is a **4-byte big-endian length prefix** followed by a strict JSON object (`DisallowUnknownFields`, no trailing data), hard-capped at **`1 MiB`** (`MaxFrameBytes`) before allocating the read buffer. Clients negotiate between `MinProtocolVersion = 7` and `ProtocolVersion = 8` via `NegotiateProtocolVersion` (`0` selects v8; **v6 and older are retired and cleanly rejected**). POSIX sockets verify peer UID via `SO_PEERCRED` / `LOCAL_PEERCRED`.
+Every message is a **4-byte big-endian length prefix** followed by a strict JSON object (`DisallowUnknownFields`, no trailing data), hard-capped at **`1 MiB`** (`MaxFrameBytes`) before allocating the read buffer. Clients negotiate between `MinProtocolVersion = 8` and `ProtocolVersion = 9` via `NegotiateProtocolVersion` (`0` selects v9; **v7 and older are retired and cleanly rejected** with an upgrade-via-`v9.x` hint). Per-stream credit flow control is mandatory on all multiplexed streams. POSIX sockets verify peer UID via `SO_PEERCRED` / `LOCAL_PEERCRED`.
 
 ```json
 {
-  "v": 8,
+  "v": 9,
   "type": "request",
   "id": "req-1",
   "method": "hello"
@@ -50,7 +50,7 @@ Every message is a **4-byte big-endian length prefix** followed by a strict JSON
 Source: [`cmd/dev0d/main.go`](../../cmd/dev0d/main.go).
 
 ```powershell
-dev0d.exe -version              # Print "dev0d <version> (ipc v7)" and exit
+dev0d.exe -version              # Print "dev0d <version> (ipc v9)" and exit
 dev0d.exe -print-endpoint       # Print resolved per-user IPC endpoint and exit
 dev0d.exe -socket <endpoint>    # Override per-user IPC endpoint (validated)
 ```
@@ -58,14 +58,14 @@ dev0d.exe -socket <endpoint>    # Override per-user IPC endpoint (validated)
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `-socket` | `string` | *(auto)* | Override the per-user Named Pipe or Unix socket path (still validated by `ValidateEndpoint`) |
-| `-version` | `bool` | `false` | Print `dev0d` version and IPC protocol version (`7`), then exit |
+| `-version` | `bool` | `false` | Print `dev0d` version and IPC protocol version (`9`), then exit |
 | `-print-endpoint` | `bool` | `false` | Print the resolved per-user IPC endpoint path and exit |
 
 `dev0d` listens until `SIGINT` or `SIGTERM`, then closes the listener, cancels active client contexts, cleans up Job Objects / process groups, and waits for all handler goroutines to drain cleanly.
 
-## Configuration (`config.json` v7)
+## Configuration (`config.json` v9)
 
-In `%AppData%\dev0\config.json` (`schemaVersion: 7`), fresh installs enable `dev0d` and multi-window sync by default with opt-in subsystem ownership toggles:
+In `%AppData%\dev0\config.json` (`schemaVersion: 9`), fresh installs enable `dev0d`, `ownDataPlane`, `ownMCP`, and multi-window sync by default:
 
 ```json
 {
@@ -77,7 +77,8 @@ In `%AppData%\dev0\config.json` (`schemaVersion: 7`), fresh installs enable `dev
     "ownTunnels": false,
     "ownScheduler": false,
     "ownPTY": false,
-    "ownMCP": false
+    "ownMCP": true,
+    "ownDataPlane": true
   },
   "windowSync": {
     "enabled": true,
@@ -94,8 +95,9 @@ In `%AppData%\dev0\config.json` (`schemaVersion: 7`), fresh installs enable `dev
 | `daemon.ownProxy` | `bool` | `false` | — | Transfer reverse proxy ownership to `dev0d` (`proxy.{status,reload}`) |
 | `daemon.ownTunnels` | `bool` | `false` | — | Keep SSH port-forward tunnels alive across GUI restarts (`tunnel.{up,down,list}`) |
 | `daemon.ownScheduler` | `bool` | `false` | — | Run cron and scheduled encrypted backups inside `dev0d` (`jobs.{list,trigger,history}`) |
-| `daemon.ownPTY` | `bool` | `false` | — | Host persistent interactive PTY tabs inside `dev0d` `pty_mux` (`pty.stream`) across GUI restarts |
-| `daemon.ownMCP` | `bool` | `false` | — | Host loopback MCP Hub v3 inside `dev0d` (mutating calls fail closed with `ErrMCPNoGUIApprover` when no GUI is attached) |
+| `daemon.ownPTY` | `bool` | `false` | — | Host persistent interactive PTY tabs inside `dev0d` `pty_mux` (`pty.stream`, cap `32`) across GUI restarts |
+| `daemon.ownMCP` | `bool` | `true` | — | Host unified Wails-free `mcpcore` Hub inside `dev0d` (mutating calls fail closed with `ErrMCPNoGUIApprover` when no GUI is attached) |
+| `daemon.ownDataPlane` | `bool` | `true` | — | Host live DB/Redis pools and credit-flow-controlled streams inside `dev0d` (`DBPoolBroker` v3) |
 | `windowSync.enabled` | `bool` | `true` | — | Enables live multi-window state sync via `WindowSyncHub` v3 |
 | `windowSync.syncActiveWorkspace` | `bool` | `true` | — | Syncs active workspace selection across open `dev0` windows |
 
@@ -107,7 +109,7 @@ In `%AppData%\dev0\config.json` (`schemaVersion: 7`), fresh installs enable `dev
 
 ## Fuzzing & Verification
 
-`FuzzDaemonIPCFrame`, `FuzzDaemonIPCv5`, `FuzzDaemonIPCv6`, and `FuzzPTYMuxFrame` (`internal/daemon/fuzz*.go`) fuzz frame decoding, v5/v6 handlers, and PTY mux frames. Run package tests locally with:
+`FuzzDaemonIPCFrame`, `FuzzDaemonIPCv5`, `FuzzDaemonIPCv6`, `FuzzDaemonIPCv8`, and `FuzzPTYMuxFrame` (`internal/daemon/fuzz*.go`) fuzz frame decoding, versioned handlers, and PTY mux frames. Run package tests locally with:
 
 ```powershell
 go test ./internal/daemon/... ./cmd/dev0d/...

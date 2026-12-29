@@ -105,7 +105,7 @@ func TrustLocalCA(caCertPath string) error {
 			return fmt.Errorf("resolve user home directory for macOS keychain: %w", err)
 		}
 		keychain := filepath.Join(home, "Library", "Keychains", "login.keychain-db")
-		cmd := exec.CommandContext(ctx, "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", keychain, cleanPath)
+		cmd := exec.CommandContext(ctx, "security", "add-trusted-cert", "-r", "trustRoot", "-k", keychain, cleanPath)
 		cmd.WaitDelay = cmdWaitDelay
 		out := winproc.NewCappedBuffer(maxCertutilOutBytes)
 		cmd.Stdout = out

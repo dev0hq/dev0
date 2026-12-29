@@ -105,7 +105,7 @@ func TestInProcessMCPHubSSEAndCapabilities(t *testing.T) {
 	_ = p.EnsureDirs()
 	cfg := config.Defaults(p)
 	cfg.MCP.Enabled = true
-	cfg.MCP.Enabled = true
+	cfg.Daemon.OwnMCP = false
 	db, err := store.Open(p.Database)
 	if err != nil {
 		t.Fatal(err)

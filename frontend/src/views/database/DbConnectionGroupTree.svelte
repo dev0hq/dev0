@@ -49,12 +49,11 @@
 </script>
 
 {#snippet connRow(c: DBConnection, depth: number)}
-  {@const open = Boolean(rest.expandedConns[c.id])}
-  {@const sshLabel = c.sshHostId ? (rest.sshLabelById.get(c.sshHostId) ?? '') : ''}
+  {const open = $derived(Boolean(rest.expandedConns[c.id]))}
+  {const sshLabel = $derived(c.sshHostId ? (rest.sshLabelById.get(c.sshHostId) ?? '') : '')}
   <div role="treeitem" aria-expanded={open} aria-selected={c.id === rest.selectedId}>
     <div
-      class="list-row conn-row"
-      class:sel-row={c.id === rest.selectedId && !rest.activeDatabase}
+      class={['list-row conn-row', { 'sel-row': Boolean(c.id === rest.selectedId && !rest.activeDatabase) }]}
       style={depth > 0 ? `padding-left: ${6 + depth * 10}px` : undefined}
     >
       {#if rest.onToggleExpandConn}
@@ -129,8 +128,8 @@
 {/snippet}
 
 {#each nodes as node (node.key)}
-  {@const hasHeader = node.label.length > 0}
-  {@const isExpanded = !hasHeader || rest.searchActive || !rest.collapsedGroups[node.key]}
+  {const hasHeader = $derived(node.label.length > 0)}
+  {const isExpanded = $derived(!hasHeader || rest.searchActive || !rest.collapsedGroups[node.key])}
   {#if hasHeader}
     <div role="treeitem" aria-expanded={isExpanded} aria-selected="false">
       <button

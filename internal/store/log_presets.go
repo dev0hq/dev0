@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -56,7 +57,7 @@ func (d *DB) ListLogFilterPresets() ([]LogFilterPreset, error) {
 	if err := d.MigrateLogFilterPresets(); err != nil {
 		return nil, err
 	}
-	rows, err := d.sql.Query(
+	rows, err := d.sql.QueryContext(context.Background(),
 		`SELECT id, name, source, level, min_level, search, created_at FROM log_filter_presets ORDER BY name ASC, id ASC`,
 	)
 	if err != nil {
@@ -109,7 +110,7 @@ func (d *DB) SaveLogFilterPreset(p LogFilterPreset) (LogFilterPreset, error) {
 	p.MinLevel = strings.TrimSpace(p.MinLevel)
 	p.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 
-	_, err := d.sql.Exec(
+	_, err := d.sql.ExecContext(context.Background(),
 		`INSERT INTO log_filter_presets (id, name, source, level, min_level, search, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
@@ -134,6 +135,6 @@ func (d *DB) DeleteLogFilterPreset(id string) error {
 	if err := d.MigrateLogFilterPresets(); err != nil {
 		return err
 	}
-	_, err := d.sql.Exec(`DELETE FROM log_filter_presets WHERE id = ?`, strings.TrimSpace(id))
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM log_filter_presets WHERE id = ?`, strings.TrimSpace(id))
 	return err
 }

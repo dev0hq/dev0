@@ -23,7 +23,9 @@
         <span class="qw-sub mono muted">{msg.ts}</span>
         <UiStatusDot tone={msg.kind === 'info' ? 'idle' : msg.kind} />
         <div class="msg-main min-w-0 flex-1">
-          <span class="msg-text" class:msg-err={msg.kind === 'err'} class:msg-warn={msg.kind === 'warn'}>
+          <span
+            class={['msg-text', { 'msg-err': Boolean(msg.kind === 'err'), 'msg-warn': Boolean(msg.kind === 'warn') }]}
+          >
             {msg.text}
           </span>
           {#if msg.sql}<span class="msg-sql qw-sub mono muted">{msg.sql}</span>{/if}

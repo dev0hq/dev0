@@ -47,8 +47,8 @@
       </div>
     {:else}
       {#each devboxes as box (box.id)}
-        {@const t = trustMap[box.id]}
-        <div class="list-row" class:sel-row={box.id === selectedId}>
+        {const t = $derived(trustMap[box.id])}
+        <div class={['list-row', { 'sel-row': Boolean(box.id === selectedId) }]}>
           <button class="list-row-main" type="button" onclick={() => onSelect(box.id)}>
             <span class="row-gap-sm">
               <UiStatusDot tone={t?.trusted ? 'ok' : t ? 'err' : 'warn'} />

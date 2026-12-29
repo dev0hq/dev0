@@ -15,16 +15,16 @@ func TestPluginProtocolV4CapabilitiesAndValidation(t *testing.T) {
 		ID:              "v4-helper",
 		Name:            "V4 Helper",
 		Version:         "1.0.0",
-		ProtocolVersion: ProtocolVersionV5,
+		ProtocolVersion: ProtocolVersionV6,
 		Entry:           "bin/plugin.exe",
 		SHA256:          strings.Repeat("a", 64),
 		Capabilities:    []string{CapUITab, CapFormatterSQL, CapFormatterRedis, CapMCPTool},
 	}
 	if err := ValidateManifest(m); err != nil {
-		t.Fatalf("ValidateManifest v5: %v", err)
+		t.Fatalf("ValidateManifest v6: %v", err)
 	}
-	if m.EffectiveProtocolVersion() != ProtocolVersionV5 {
-		t.Fatalf("expected EffectiveProtocolVersion 5, got %d", m.EffectiveProtocolVersion())
+	if m.EffectiveProtocolVersion() != ProtocolVersionV6 {
+		t.Fatalf("expected EffectiveProtocolVersion 6, got %d", m.EffectiveProtocolVersion())
 	}
 
 	if err := ValidateTabCapability(m.Capabilities, PluginTabSpec{ID: "my-tab", Title: "My Tab", Route: "/my-tab"}); err != nil {
@@ -105,12 +105,12 @@ func TestPluginProtocolV4NegotiationAndRPCs(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	// Negotiate v5 succeeds cleanly.
-	sup, cleanup := newMockSupervisor([]string{CapFormatterSQL, CapFormatterRedis, CapMCPTool}, ProtocolVersionV5)
+	// Negotiate v6 succeeds cleanly.
+	sup, cleanup := newMockSupervisor([]string{CapFormatterSQL, CapFormatterRedis, CapMCPTool}, ProtocolVersionV6)
 	got, _, err := sup.NegotiateProtocolV7(ctx, "p1")
-	if err != nil || got != ProtocolVersionV5 {
+	if err != nil || got != ProtocolVersionV6 {
 		cleanup()
-		t.Fatalf("negotiate want %d got %d err=%v", ProtocolVersionV5, got, err)
+		t.Fatalf("negotiate want %d got %d err=%v", ProtocolVersionV6, got, err)
 	}
 	sqlOut, err := sup.FormatSQLViaPlugin(ctx, "p1", "select 1")
 	if err != nil || sqlOut != "SELECT 1;" {
@@ -142,11 +142,11 @@ func TestPluginProtocolV4NegotiationAndRPCs(t *testing.T) {
 	}
 	cleanupV3()
 
-	// Retired v2 plugin rejected cleanly.
+	// Retired v2 plugin (-32601) rejected cleanly with ErrPluginProtocolV5Retired.
 	supV2, cleanupV2 := newMockSupervisor([]string{CapReadSites}, 2)
-	if _, _, err := supV2.NegotiateProtocolV7(ctx, "p1"); !errors.Is(err, ErrPluginProtocolV4Retired) {
+	if _, _, err := supV2.NegotiateProtocolV7(ctx, "p1"); !errors.Is(err, ErrPluginProtocolV5Retired) {
 		cleanupV2()
-		t.Fatalf("expected ErrPluginProtocolV4Retired, got %v", err)
+		t.Fatalf("expected ErrPluginProtocolV5Retired, got %v", err)
 	}
 	cleanupV2()
 

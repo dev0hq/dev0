@@ -67,19 +67,33 @@ func testSocketEndpoint(t *testing.T) string {
 	if runtime.GOOS == "windows" {
 		return fmt.Sprintf(`\\.\pipe\dev0-test-%d`, time.Now().UnixNano())
 	}
-	return filepath.Join(t.TempDir(), "dev0d.sock")
+	dir, err := os.MkdirTemp("", "d0-*")
+	if err != nil {
+		t.Fatalf("mkdtemp: %v", err)
+	}
+	sock := filepath.Join(dir, "d.sock")
+	if len(sock) > 95 {
+		_ = os.RemoveAll(dir)
+		dir, err = os.MkdirTemp("/tmp", "d0-*")
+		if err != nil {
+			t.Fatalf("mkdtemp /tmp: %v", err)
+		}
+		sock = filepath.Join(dir, "d.sock")
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return sock
 }
 
 func TestDev0dVersionAndFallbackVersion(t *testing.T) {
-	if version != "8.0.0-dev" {
-		t.Fatalf("expected fallback version 8.0.0-dev, got %q", version)
+	if version != "10.0.0-dev" {
+		t.Fatalf("expected fallback version 10.0.0-dev, got %q", version)
 	}
 	bin := buildDev0dBinary(t)
 	out, err := exec.Command(bin, "-version").CombinedOutput()
 	if err != nil {
 		t.Fatalf("dev0d -version failed: %v\n%s", err, string(out))
 	}
-	want := fmt.Sprintf("dev0d 8.0.0-dev (ipc v%d)", daemon.ProtocolVersion)
+	want := fmt.Sprintf("dev0d 10.0.0-dev (ipc v%d)", daemon.ProtocolVersion)
 	if strings.TrimSpace(string(out)) != want {
 		t.Fatalf("unexpected -version output: got %q, want %q", strings.TrimSpace(string(out)), want)
 	}
@@ -159,10 +173,10 @@ func TestDev0dGracefulShutdownViaIPC(t *testing.T) {
 		<-done //nolint:errcheck
 		t.Fatalf("client.Status failed: %v", err)
 	}
-	if st.Version != "8.0.0-dev" {
+	if st.Version != "10.0.0-dev" {
 		cancel()
 		<-done //nolint:errcheck
-		t.Fatalf("expected status version 8.0.0-dev, got %q", st.Version)
+		t.Fatalf("expected status version 10.0.0-dev, got %q", st.Version)
 	}
 
 	if err := client.Shutdown(ctx); err != nil {

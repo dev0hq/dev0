@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -84,11 +85,19 @@ func checkV9Deprecations(paths config.Paths, opts Options) Check {
 		notices = append(notices, config.DaemonIPCv6DeprecationNotice())
 	}
 	if strings.TrimSpace(paths.BaseDir) != "" {
-		if discovered, err := plugins.DiscoverPlugins(paths.BaseDir); err == nil {
+		discovered, err := plugins.DiscoverPlugins(paths.BaseDir)
+		if err != nil {
+			switch {
+			case errors.Is(err, plugins.ErrPluginProtocolV5Retired):
+				notices = append(notices, config.PluginProtocolV5DeprecationNotice())
+			case errors.Is(err, plugins.ErrPluginProtocolV4Retired):
+				notices = append(notices, config.PluginProtocolV4DeprecationNotice())
+			}
+		} else {
 			for _, p := range discovered {
-				if p.Manifest.ProtocolVersion == 4 || p.Manifest.ProtocolVersion == plugins.ProtocolVersionV5 {
-					n := config.PluginProtocolV4DeprecationNotice()
-					n.Subject = fmt.Sprintf("plugin %q (protocolVersion: 4)", p.Manifest.ID)
+				if p.Manifest.ProtocolVersion == plugins.ProtocolVersionV4 || p.Manifest.ProtocolVersion == plugins.ProtocolVersionV5 {
+					n := config.PluginProtocolV5DeprecationNotice()
+					n.Subject = fmt.Sprintf("plugin %q (protocolVersion: %d)", p.Manifest.ID, p.Manifest.ProtocolVersion)
 					notices = append(notices, n)
 				}
 			}

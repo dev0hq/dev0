@@ -54,7 +54,7 @@ func main() {
 		var result any
 		switch req.Method {
 		case "plugin.hello":
-			result = map[string]any{"protocolVersion": 5, "features": []string{"ui:tab", "formatter:sql", "formatter:redis", "mcp:tool"}}
+			result = map[string]any{"protocolVersion": 6, "features": []string{"ui:tab", "formatter:sql", "formatter:redis", "mcp:tool"}}
 		case "ui.tabs.list":
 			result = map[string]any{"tabs": []map[string]any{
 				{"id": "good-tab", "title": "Good Tab", "route": "/good", "order": 1},
@@ -105,7 +105,7 @@ func main() {
 		ID:              id,
 		Name:            "V4 Test Plugin",
 		Version:         "1.0.0",
-		ProtocolVersion: plugins.ProtocolVersionV5,
+		ProtocolVersion: plugins.ProtocolVersionV6,
 		Entry:           entryName,
 		SHA256:          hex.EncodeToString(sum[:]),
 		Capabilities:    caps,

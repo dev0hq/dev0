@@ -92,7 +92,7 @@
             <tr>
               <td class="mono name-cell">{u.name}</td>
               <td class="mono muted">{u.host || '—'}</td>
-              <td><span class="badge mono" class:warn={u.superuser}>{u.superuser ? 'Yes' : 'No'}</span></td>
+              <td><span class={['badge mono', { warn: Boolean(u.superuser) }]}>{u.superuser ? 'Yes' : 'No'}</span></td>
               <td><span class="badge mono">{u.canLogin ? 'Yes' : 'No'}</span></td>
               <td class="mono val-cell">{u.grants || '—'}</td>
             </tr>

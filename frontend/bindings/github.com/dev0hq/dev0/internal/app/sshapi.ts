@@ -21,6 +21,13 @@ import * as store$0 from "../store/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+/**
+ * CancelSFTPTransfer cancels an in-flight SFTP download or upload by transfer ID.
+ */
+export function CancelSFTPTransfer(transferID: string): $CancellablePromise<boolean> {
+    return $Call.ByID(541382634, transferID);
+}
+
 export function CloseSSHPTY(sessionID: string): $CancellablePromise<void> {
     return $Call.ByID(3626432515, sessionID);
 }
@@ -140,6 +147,13 @@ export function SFTPDownloadFile(hostID: string, remotePath: string, localPath: 
     return $Call.ByID(1324782193, hostID, remotePath, localPath);
 }
 
+/**
+ * SFTPDownloadFileWithID downloads a remote file while emitting ssh:sftp-progress events.
+ */
+export function SFTPDownloadFileWithID(transferID: string, hostID: string, remotePath: string, localPath: string): $CancellablePromise<void> {
+    return $Call.ByID(3813185728, transferID, hostID, remotePath, localPath);
+}
+
 export function SFTPList(hostID: string, dir: string): $CancellablePromise<ssh$0.SFTPEntry[]> {
     return $Call.ByID(2978186739, hostID, dir).then(($result: any) => {
         return $$createType17($result);
@@ -169,6 +183,13 @@ export function SFTPRename(hostID: string, oldPath: string, newPath: string): $C
 
 export function SFTPUploadFile(hostID: string, localPath: string, remotePath: string): $CancellablePromise<void> {
     return $Call.ByID(3776808280, hostID, localPath, remotePath);
+}
+
+/**
+ * SFTPUploadFileWithID uploads a local regular file while emitting ssh:sftp-progress events.
+ */
+export function SFTPUploadFileWithID(transferID: string, hostID: string, localPath: string, remotePath: string): $CancellablePromise<void> {
+    return $Call.ByID(841477741, transferID, hostID, localPath, remotePath);
 }
 
 export function SFTPWriteFile(hostID: string, path: string, content: string): $CancellablePromise<void> {

@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/dev0hq/dev0/internal/pty"
 )
 
 type fakePTYBackend struct {
@@ -295,5 +298,51 @@ func TestPTYMuxCreateInvalidOverlayUnlocks(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("deadlock: PTYMux.Create did not unlock mutex on invalid overlay")
+	}
+}
+
+func TestPTYMuxEnabledGateCapAndExitEvent(t *testing.T) {
+	if got := maxMuxPTYs; got != 32 {
+		t.Fatalf("maxMuxPTYs=%d, want 32", got)
+	}
+	if got := pty.MaxSessions; got != 32 {
+		t.Fatalf("pty.MaxSessions=%d, want 32", got)
+	}
+	backend := newFakePTYBackend()
+	mux := NewPTYMux(backend, nil)
+	t.Cleanup(mux.CloseAll)
+
+	mux.SetEnabled(false)
+	if mux.IsEnabled() {
+		t.Fatal("expected IsEnabled()=false after SetEnabled(false)")
+	}
+	if _, err := mux.Create(PTYCreateParams{ID: "blocked"}); !errors.Is(err, ErrPTYMuxDisabled) {
+		t.Fatalf("expected ErrPTYMuxDisabled, got %v", err)
+	}
+
+	mux.SetEnabled(true)
+	if _, err := mux.Create(PTYCreateParams{ID: "exit-code-test"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	backend.mu.Lock()
+	exitCB := backend.onExit["exit-code-test"]
+	backend.mu.Unlock()
+	if exitCB == nil {
+		t.Fatal("expected exit callback registered")
+	}
+	exitCB(42, errors.New("boom"))
+
+	ev, ok := mux.ExitEvent("exit-code-test")
+	if !ok || ev.ExitCode != 42 || ev.Error != "boom" {
+		t.Fatalf("expected retained exit event {42, boom}, got %+v ok=%v", ev, ok)
+	}
+	raw, _ := json.Marshal(ev)
+	decoded := DecodePTYExitEvent(raw, "exit-code-test")
+	if decoded.ExitCode != 42 || decoded.Error != "boom" || decoded.ID != "exit-code-test" {
+		t.Fatalf("DecodePTYExitEvent mismatch: %+v", decoded)
+	}
+	empty := DecodePTYExitEvent(nil, "empty-id")
+	if empty.ID != "empty-id" || empty.ExitCode != 0 || empty.Error != "" {
+		t.Fatalf("DecodePTYExitEvent empty fallback mismatch: %+v", empty)
 	}
 }

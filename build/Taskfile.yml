@@ -9,7 +9,7 @@ vars:
   APP_NAME: dev0
   BIN_DIR: build/bin
   VERSION:
-    sh: git describe --tags --always --dirty 2>/dev/null || echo "1.0.0"
+    sh: git describe --tags --always --dirty 2>/dev/null || echo "10.0.0"
 
 tasks:
   generate:bindings:

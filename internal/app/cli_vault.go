@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	// #nosec G101 -- Environment variable name, not a credential.
 	defaultVaultPassphraseEnv = "DEV0_VAULT_PASSPHRASE"
 	maxVaultPassphraseBytes   = 4 << 10 // 4 KiB
 )

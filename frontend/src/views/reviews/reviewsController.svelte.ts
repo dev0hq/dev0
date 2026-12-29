@@ -48,6 +48,8 @@ export class ReviewsController {
   providers = $state.raw<string[]>(['github', 'gitlab', 'bitbucket', 'gitea', 'forgejo', 'azuredevops']);
   prs = $state.raw<PullRequest[]>([]);
   prPage = $state(1);
+  private pageCursors = new Map<string, string>();
+  hasMore = $state(false);
   diffs = $state.raw<DiffFile[]>([]);
   checkAnnotations = $state.raw<CheckAnnotation[]>([]);
   fromCache = $state(false);
@@ -199,12 +201,14 @@ export class ReviewsController {
     if (!this.isWindowFocused()) return;
     this.pollRunning = true;
     try {
-      const reviewBatch = await reviewsApi.listPullRequestsDetailed('review', 1);
+      const reviewBatch = await reviewsApi.listPullRequestsCursor('review', '', 30);
       if (this.destroyed) return;
       const items = reviewBatch.items ?? [];
       this.setAwaitingCount(items.length);
       if (this.scope === 'review' && this.prPage === 1 && !this.loadingPRs) {
         this.prs = items;
+        this.hasMore = Boolean(reviewBatch.hasMore);
+        if (reviewBatch.nextCursor) this.pageCursors.set('review:2', reviewBatch.nextCursor);
       }
     } catch {
       // Background conditional poll stays silent; manual refresh surfaces errors.
@@ -319,9 +323,16 @@ export class ReviewsController {
         .catch(() => undefined);
     }
     try {
-      const batch = await reviewsApi.listPullRequestsDetailed(reqScope, targetPage);
+      const cursor = targetPage === 1 ? '' : (this.pageCursors.get(`${reqScope}:${targetPage}`) ?? String(targetPage));
+      const batch = await reviewsApi.listPullRequestsCursor(reqScope, cursor, 30);
       if (seq !== this.prsSeq) return;
       this.prs = batch.items ?? [];
+      this.hasMore = Boolean(batch.hasMore);
+      if (batch.nextCursor) {
+        this.pageCursors.set(`${reqScope}:${targetPage + 1}`, batch.nextCursor);
+      } else {
+        this.pageCursors.delete(`${reqScope}:${targetPage + 1}`);
+      }
       this.fromCache = false;
       if (reqScope === 'review' && targetPage === 1) {
         this.setAwaitingCount(this.prs.length);

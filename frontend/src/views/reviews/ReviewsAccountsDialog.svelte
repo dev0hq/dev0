@@ -226,13 +226,13 @@
     {:else if accounts.length > 0}
       <div class="acct-list">
         {#each accounts as a (a.id)}
-          {@const rowRes = rowTestResults[a.id]}
+          {const rowRes = $derived(rowTestResults[a.id])}
           <div class="list-row">
             <div class="list-row-main">
               <span class="list-row-title">{a.label}</span>
               <span class="list-row-sub mono">{a.provider} · {a.baseUrl}</span>
               {#if rowRes}
-                <span class="test-status" class:ok={rowRes.ok} class:err={!rowRes.ok}>
+                <span class={['test-status', { ok: Boolean(rowRes.ok), err: Boolean(!rowRes.ok) }]}>
                   {rowRes.ok ? formatTestSuccess(rowRes) : rowRes.error || 'Connection failed'}
                 </span>
               {/if}
@@ -264,8 +264,7 @@
 
     {#if formOpen || accounts.length === 0}
       <form
-        class="stack"
-        class:form-divider={accounts.length > 0}
+        class={['stack', { 'form-divider': Boolean(accounts.length > 0) }]}
         onsubmit={(e) => {
           e.preventDefault();
           void saveAccount();

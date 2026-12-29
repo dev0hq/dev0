@@ -20,16 +20,20 @@ export function createLogsFileState(deps: LogsFileDeps) {
   let loadingFile = $state(false);
   let listErr = $state('');
   let tailErr = $state('');
-  let watchedFile = $state('');
+  let watchedFiles = $state.raw<string[]>([]);
+  const watchedFile = $derived(watchedFiles[0] ?? '');
   let errorGroups = $state.raw<ErrorGroup[]>([]);
   let groupErr = $state('');
   let presets = $state.raw<LogFilterPreset[]>([]);
   let presetErr = $state('');
   let selectedPresetId = $state('');
   let savingPreset = $state(false);
+  let v2Entries = $state.raw<LogEntry[] | null>(null);
+  let v2Err = $state('');
 
   let destroyed = false;
   let loadFileSeq = 0;
+  let v2Seq = 0;
 
   const selectedFile = $derived(selectedFiles[0] ?? '');
   const isMerged = $derived(selectedFiles.length > 1);
@@ -110,16 +114,24 @@ export function createLogsFileState(deps: LogsFileDeps) {
     if (unique.length === 0) return;
     selectedFiles = unique;
     await loadFile(false);
+    const active: string[] = [];
     for (const p of unique) {
       try {
         await logsApi.watchLogFile(p, selectedParser);
+        if (destroyed) {
+          void logsApi.stopLogFileWatch(p);
+          continue;
+        }
+        active.push(p);
       } catch {
         // Ignore individual missing/disallowed watch targets when restoring a set.
       }
     }
     if (!destroyed) {
-      watchedFile = unique[0];
-      deps.onLog?.('logs', 'ok', `Restored ${unique.length} watched log file(s)`);
+      const prevExtras = watchedFiles.filter((p) => !active.includes(p));
+      for (const prev of prevExtras) void logsApi.stopLogFileWatch(prev);
+      watchedFiles = active;
+      deps.onLog?.('logs', 'ok', `Restored ${active.length} watched log file(s)`);
     }
   }
 
@@ -152,25 +164,27 @@ export function createLogsFileState(deps: LogsFileDeps) {
   async function toggleBackendWatch() {
     const targetFile = selectedFile;
     if (!targetFile) return;
-    if (watchedFile === targetFile) {
+    if (watchedFiles.includes(targetFile)) {
       try {
         await logsApi.stopLogFileWatch(targetFile);
       } catch {
         // Ignore teardown watch error.
       }
       if (!destroyed) {
-        watchedFile = '';
+        watchedFiles = watchedFiles.filter((p) => p !== targetFile);
         deps.onLog?.('logs', 'info', 'Stopped streaming log file into App events');
       }
       return;
     }
-    if (watchedFile) {
-      const prevFile = watchedFile;
-      watchedFile = '';
-      try {
-        await logsApi.stopLogFileWatch(prevFile);
-      } catch {
-        // Ignore teardown watch error.
+    if (watchedFiles.length > 0) {
+      const prevList = [...watchedFiles];
+      watchedFiles = [];
+      for (const prevFile of prevList) {
+        try {
+          await logsApi.stopLogFileWatch(prevFile);
+        } catch {
+          // Ignore teardown watch error.
+        }
       }
     }
     try {
@@ -179,7 +193,7 @@ export function createLogsFileState(deps: LogsFileDeps) {
         void logsApi.stopLogFileWatch(targetFile);
         return;
       }
-      watchedFile = targetFile;
+      watchedFiles = [targetFile];
       deps.onLog?.('logs', 'ok', `Streaming ${fileBasename(targetFile)} into App events`);
     } catch (err) {
       if (!destroyed) tailErr = String(err);
@@ -244,9 +258,39 @@ export function createLogsFileState(deps: LogsFileDeps) {
     }
   }
 
+  function clearV2Query() {
+    v2Seq++;
+    v2Entries = null;
+    v2Err = '';
+  }
+
+  async function runV2Query(query: string, source: string, level: string, minLevelMode: boolean) {
+    const seq = ++v2Seq;
+    try {
+      const res = await logsApi.queryLogsV2({
+        query: query.trim(),
+        source: source !== 'all' ? source : '',
+        level: !minLevelMode && level !== 'all' ? level : '',
+        minLevel: minLevelMode && level !== 'all' ? level : '',
+        limit: 500,
+      });
+      if (seq === v2Seq) {
+        v2Entries = res.entries ?? [];
+        v2Err = res.error ?? '';
+      }
+    } catch (err) {
+      if (seq === v2Seq) {
+        v2Entries = [];
+        v2Err = String(err);
+      }
+    }
+  }
+
   function dispose() {
     destroyed = true;
-    if (watchedFile) void logsApi.stopLogFileWatch(watchedFile);
+    const toStop = [...watchedFiles];
+    watchedFiles = [];
+    for (const p of toStop) void logsApi.stopLogFileWatch(p);
   }
 
   return {
@@ -316,6 +360,12 @@ export function createLogsFileState(deps: LogsFileDeps) {
     get savingPreset() {
       return savingPreset;
     },
+    get v2Entries() {
+      return v2Entries;
+    },
+    get v2Err() {
+      return v2Err;
+    },
     refreshFiles,
     loadFile,
     selectSingleFile,
@@ -329,6 +379,8 @@ export function createLogsFileState(deps: LogsFileDeps) {
     refreshGroups,
     savePreset,
     removePresetById,
+    runV2Query,
+    clearV2Query,
     dispose,
   };
 }

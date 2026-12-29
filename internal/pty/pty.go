@@ -20,6 +20,10 @@ import (
 )
 
 const (
+	// MaxSessions is the shared maximum number of concurrent interactive PTY sessions
+	// across StreamManager and daemon.PTYMux.
+	MaxSessions = 32
+
 	defaultExecTimeout    = 60 * time.Second
 	execWaitDelay         = 3 * time.Second
 	maxExecOutputBytes    = 256 * 1024
@@ -174,9 +178,9 @@ func (l *LocalShell) Run(workDir, command string) (ExecResult, error) {
 
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.Command(resolvePowerShellPath(), "-NoProfile", "-Command", cmdStr)
+		cmd = exec.CommandContext(ctx, resolvePowerShellPath(), "-NoProfile", "-Command", cmdStr)
 	} else {
-		cmd = exec.Command("sh", "-c", cmdStr)
+		cmd = exec.CommandContext(ctx, "sh", "-c", cmdStr)
 	}
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	if env := l.resolveEnv(dir); len(env) > 0 {

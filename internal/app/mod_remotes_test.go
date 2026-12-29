@@ -418,4 +418,17 @@ func TestRemoteTunnelIDDotFormatAndMetaForwarding(t *testing.T) {
 	if len(ctrl.metaLog) != 1 || ctrl.metaLog[0].Kind != "socks" || ctrl.metaLog[0].Env != "production" || !ctrl.metaLog[0].ConfirmProd {
 		t.Fatalf("expected forwarded kind/env/confirmProd, got %+v", ctrl.metaLog)
 	}
+
+	// Verify -R tunnels produce distinct dot-separated daemon-valid IDs keyed by RemotePort.
+	r1 := remoteTunnelIDForSpec("app-box", remote.TunnelSpec{Kind: "remote", LocalPort: 3000, RemotePort: 8081})
+	r2 := remoteTunnelIDForSpec("app-box", remote.TunnelSpec{Kind: "remote", LocalPort: 3000, RemotePort: 8082})
+	l1 := remoteTunnelIDForSpec("app-box", remote.TunnelSpec{Kind: "local", LocalPort: 3000, RemotePort: 5432})
+	if r1 != "remote.app-box.r.8081" || r2 != "remote.app-box.r.8082" || l1 != "remote.app-box.3000" {
+		t.Fatalf("unexpected tunnel IDs: r1=%q r2=%q l1=%q", r1, r2, l1)
+	}
+	for _, id := range []string{r1, r2, l1} {
+		if !validRe.MatchString(id) || !strings.HasPrefix(id, remoteTunnelPrefix("app-box")) {
+			t.Fatalf("tunnel ID %q failed format/prefix check", id)
+		}
+	}
 }

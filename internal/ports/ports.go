@@ -234,8 +234,9 @@ func FindFreePort(bindAddr string, preferred int) (int, error) {
 	if start < 1025 {
 		start = 8081
 	}
+	var lc net.ListenConfig
 	for p := start; p < start+200 && p <= 65535; p++ {
-		ln, err := net.Listen("tcp", net.JoinHostPort(bindAddr, strconv.Itoa(p)))
+		ln, err := lc.Listen(context.Background(), "tcp", net.JoinHostPort(bindAddr, strconv.Itoa(p)))
 		if err == nil {
 			_ = ln.Close()
 			return p, nil

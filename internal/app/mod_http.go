@@ -230,7 +230,7 @@ func (m *HTTPModule) Init(deps Deps) error {
 	wh := httpclient.NewWebhookServer()
 	if deps.DB != nil && deps.DB.SQL() != nil {
 		func() {
-			rows, err := deps.DB.SQL().Query(`SELECT event_json FROM http_webhooks ORDER BY rowid ASC LIMIT 100`)
+			rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT event_json FROM http_webhooks ORDER BY rowid ASC LIMIT 100`)
 			if err != nil {
 				return
 			}
@@ -254,11 +254,11 @@ func (m *HTTPModule) Init(deps Deps) error {
 		if deps.DB != nil && deps.DB.SQL() != nil {
 			redacted := redactWebhookEvent(ev)
 			if raw, err := json.Marshal(redacted); err == nil {
-				_, _ = deps.DB.SQL().Exec(
+				_, _ = deps.DB.SQL().ExecContext(context.Background(),
 					`INSERT OR REPLACE INTO http_webhooks (id, event_json, captured_at) VALUES (?, ?, ?)`,
 					redacted.ID, string(raw), time.Now().UTC().Format(time.RFC3339),
 				)
-				_, _ = deps.DB.SQL().Exec(
+				_, _ = deps.DB.SQL().ExecContext(context.Background(),
 					`DELETE FROM http_webhooks WHERE id NOT IN (SELECT id FROM http_webhooks ORDER BY rowid DESC LIMIT 100)`,
 				)
 			}
@@ -358,7 +358,7 @@ func (api *HTTPAPI) ListHTTPCollections() ([]HTTPCollection, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT id, name, parent_id, created_at FROM http_collections ORDER BY name`)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, name, parent_id, created_at FROM http_collections ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +391,7 @@ func (api *HTTPAPI) SaveHTTPCollection(c HTTPCollection) (HTTPCollection, error)
 	if c.CreatedAt == "" {
 		c.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO http_collections (id, name, parent_id, created_at) VALUES (?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET name=excluded.name, parent_id=excluded.parent_id`,
 		c.ID, c.Name, c.ParentID, c.CreatedAt,
@@ -407,7 +407,7 @@ func (api *HTTPAPI) DeleteHTTPCollection(id string) error {
 	if deps.Secrets != nil {
 		var refs []string
 		func() {
-			rows, qerr := deps.DB.SQL().Query(`SELECT secret_ref FROM http_requests WHERE collection_id = ? AND secret_ref != ''`, id)
+			rows, qerr := deps.DB.SQL().QueryContext(context.Background(), `SELECT secret_ref FROM http_requests WHERE collection_id = ? AND secret_ref != ''`, id)
 			if qerr != nil {
 				return
 			}
@@ -424,7 +424,7 @@ func (api *HTTPAPI) DeleteHTTPCollection(id string) error {
 			_ = deps.Secrets.Delete(ref)
 		}
 	}
-	tx, err := deps.DB.SQL().Begin()
+	tx, err := deps.DB.SQL().BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
 	}
@@ -434,7 +434,7 @@ func (api *HTTPAPI) DeleteHTTPCollection(id string) error {
 		`DELETE FROM http_requests WHERE collection_id = ?`,
 		`DELETE FROM http_collections WHERE id = ?`,
 	} {
-		if _, err := tx.Exec(stmt, id); err != nil {
+		if _, err := tx.ExecContext(context.Background(), stmt, id); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
@@ -449,9 +449,9 @@ func (api *HTTPAPI) ListHTTPRequests(collectionID string) ([]HTTPSavedRequest, e
 	}
 	var rows *sql.Rows
 	if collectionID == "" {
-		rows, err = deps.DB.SQL().Query(`SELECT id, collection_id, name, request_json, secret_ref, updated_at FROM http_requests ORDER BY name`)
+		rows, err = deps.DB.SQL().QueryContext(context.Background(), `SELECT id, collection_id, name, request_json, secret_ref, updated_at FROM http_requests ORDER BY name`)
 	} else {
-		rows, err = deps.DB.SQL().Query(`SELECT id, collection_id, name, request_json, secret_ref, updated_at FROM http_requests WHERE collection_id = ? ORDER BY name`, collectionID)
+		rows, err = deps.DB.SQL().QueryContext(context.Background(), `SELECT id, collection_id, name, request_json, secret_ref, updated_at FROM http_requests WHERE collection_id = ? ORDER BY name`, collectionID)
 	}
 	if err != nil {
 		return nil, err
@@ -491,7 +491,7 @@ func (api *HTTPAPI) SaveHTTPRequest(r HTTPSavedRequest) (HTTPSavedRequest, error
 			return HTTPSavedRequest{}, err
 		}
 	} else {
-		_ = deps.DB.SQL().QueryRow(`SELECT secret_ref FROM http_requests WHERE id = ?`, r.ID).Scan(&existingRef)
+		_ = deps.DB.SQL().QueryRowContext(context.Background(), `SELECT secret_ref FROM http_requests WHERE id = ?`, r.ID).Scan(&existingRef)
 	}
 	r.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	scrubbed, err := persistHTTPRequestSecrets(deps, existingRef, r.Request)
@@ -499,11 +499,12 @@ func (api *HTTPAPI) SaveHTTPRequest(r HTTPSavedRequest) (HTTPSavedRequest, error
 		return HTTPSavedRequest{}, err
 	}
 	r.Request = scrubbed
+	// #nosec G117 -- Request secrets were scrubbed into OS keyring by persistHTTPRequestSecrets above.
 	raw, err := json.Marshal(r.Request)
 	if err != nil {
 		return HTTPSavedRequest{}, err
 	}
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO http_requests (id, collection_id, name, request_json, secret_ref, updated_at) VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET collection_id=excluded.collection_id, name=excluded.name, request_json=excluded.request_json, secret_ref=excluded.secret_ref, updated_at=excluded.updated_at`,
 		r.ID, r.CollectionID, r.Name, string(raw), r.Request.SecretRef, r.UpdatedAt,
@@ -517,10 +518,10 @@ func (api *HTTPAPI) DeleteHTTPRequest(id string) error {
 		return err
 	}
 	var existingRef string
-	if deps.Secrets != nil && deps.DB.SQL().QueryRow(`SELECT secret_ref FROM http_requests WHERE id = ?`, id).Scan(&existingRef) == nil && existingRef != "" {
+	if deps.Secrets != nil && deps.DB.SQL().QueryRowContext(context.Background(), `SELECT secret_ref FROM http_requests WHERE id = ?`, id).Scan(&existingRef) == nil && existingRef != "" {
 		_ = deps.Secrets.Delete(existingRef)
 	}
-	tx, err := deps.DB.SQL().Begin()
+	tx, err := deps.DB.SQL().BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
 	}
@@ -529,7 +530,7 @@ func (api *HTTPAPI) DeleteHTTPRequest(id string) error {
 		`DELETE FROM http_assertions WHERE request_id = ?`,
 		`DELETE FROM http_requests WHERE id = ?`,
 	} {
-		if _, err := tx.Exec(stmt, id); err != nil {
+		if _, err := tx.ExecContext(context.Background(), stmt, id); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
@@ -545,7 +546,7 @@ func (api *HTTPAPI) ListHTTPHistory(limit int) ([]HTTPHistoryItem, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT id, request_json, status, duration_ms, executed_at FROM http_history ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, request_json, status, duration_ms, executed_at FROM http_history ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -568,7 +569,7 @@ func (api *HTTPAPI) ClearHTTPHistory() error {
 	if err != nil {
 		return err
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM http_history`)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM http_history`)
 	return err
 }
 
@@ -577,7 +578,7 @@ func (api *HTTPAPI) ListHTTPEnvironments() ([]HTTPEnvironment, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT id, name, variables_json, secret_ref, secret_keys_json, updated_at FROM http_environments ORDER BY name`)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, name, variables_json, secret_ref, secret_keys_json, updated_at FROM http_environments ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -614,7 +615,7 @@ func (api *HTTPAPI) SaveHTTPEnvironment(env HTTPEnvironment) (HTTPEnvironment, e
 			return HTTPEnvironment{}, err
 		}
 	} else {
-		_ = deps.DB.SQL().QueryRow(`SELECT secret_ref FROM http_environments WHERE id = ?`, env.ID).Scan(&existingRef)
+		_ = deps.DB.SQL().QueryRowContext(context.Background(), `SELECT secret_ref FROM http_environments WHERE id = ?`, env.ID).Scan(&existingRef)
 	}
 	if env.Variables == nil {
 		env.Variables = map[string]string{}
@@ -634,7 +635,7 @@ func (api *HTTPAPI) SaveHTTPEnvironment(env HTTPEnvironment) (HTTPEnvironment, e
 			secretKeysRaw = string(b)
 		}
 	}
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO http_environments (id, name, variables_json, secret_ref, secret_keys_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET name=excluded.name, variables_json=excluded.variables_json, secret_ref=excluded.secret_ref, secret_keys_json=excluded.secret_keys_json, updated_at=excluded.updated_at`,
 		env.ID, env.Name, string(raw), env.SecretRef, secretKeysRaw, env.UpdatedAt,
@@ -648,10 +649,10 @@ func (api *HTTPAPI) DeleteHTTPEnvironment(id string) error {
 		return err
 	}
 	var existingRef string
-	if deps.Secrets != nil && deps.DB.SQL().QueryRow(`SELECT secret_ref FROM http_environments WHERE id = ?`, id).Scan(&existingRef) == nil && existingRef != "" {
+	if deps.Secrets != nil && deps.DB.SQL().QueryRowContext(context.Background(), `SELECT secret_ref FROM http_environments WHERE id = ?`, id).Scan(&existingRef) == nil && existingRef != "" {
 		_ = deps.Secrets.Delete(existingRef)
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM http_environments WHERE id = ?`, id)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM http_environments WHERE id = ?`, id)
 	if err == nil {
 		api.m.mu.Lock()
 		if api.m.activeEnvID == id {

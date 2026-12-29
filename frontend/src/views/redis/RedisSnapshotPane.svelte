@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import { UiButton, UiSelect, UiStatusDot, type UiSelectItem } from '../../components/ui';
+  import { UiButton, UiSelect, type UiSelectItem } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import { isDesktop } from '../../lib/invoke';
   import { isProdEnv } from '../../lib/prodEnv';
   import RedisSnapshotDiffTable from './RedisSnapshotDiffTable.svelte';
+  import RedisSnapshotMonitorPanel, { type ShardMonLine } from './RedisSnapshotMonitorPanel.svelte';
   import { redisSnapshotApi, type RedisSnapshotDiffResult } from './redisSnapshotApi';
 
   interface Props {
@@ -20,12 +21,6 @@
       includeReadOnly?: boolean,
     ) => void;
     onLog?: (source: string, level: string, message: string) => void;
-  }
-
-  interface ShardMonLine {
-    seq: number;
-    ts: string;
-    line: string;
   }
 
   const MAX_MON_LINES = 120;
@@ -50,6 +45,7 @@
   let monitoring = $state(false);
   let activeMonConnId = '';
   let lastConnId = '';
+  let shardsSeq = 0;
   let monLines = $state.raw<ShardMonLine[]>([]);
   let monSeq = 0;
   let offMonitor: (() => void) | null = null;
@@ -67,25 +63,26 @@
         activeMonConnId = '';
       }
       lastConnId = id;
+      shards = [];
+      shardAddr = '';
+      diff = null;
+      baselineJSONL = '';
+      candidateJSONL = '';
       monLines = [];
       errMsg = '';
+      shardsSeq++;
+      if (id) void loadShards(id);
     }
   });
 
   onMount(() => {
-    if (isDesktop('RedisAPI')) {
-      offMonitor = Events.On('redis:monitor-line', (ev) => {
-        const payload = ev.data as { connId?: string; line?: string; timestamp?: string } | null;
-        if (!payload?.line || !activeMonConnId || payload.connId !== activeMonConnId) return;
-        const entry: ShardMonLine = {
-          seq: ++monSeq,
-          ts: payload.timestamp ? payload.timestamp.slice(11, 23) : '',
-          line: payload.line,
-        };
-        const next = [entry, ...monLines];
-        monLines = next.length > MAX_MON_LINES ? next.slice(0, MAX_MON_LINES) : next;
-      });
-    }
+    if (!isDesktop('RedisAPI')) return;
+    offMonitor = Events.On('redis:monitor-line', (ev) => {
+      const p = ev.data as { connId?: string; line?: string; timestamp?: string } | null;
+      if (!p?.line || !activeMonConnId || p.connId !== activeMonConnId) return;
+      const next = [{ seq: ++monSeq, ts: p.timestamp ? p.timestamp.slice(11, 23) : '', line: p.line }, ...monLines];
+      monLines = next.length > MAX_MON_LINES ? next.slice(0, MAX_MON_LINES) : next;
+    });
   });
 
   onDestroy(() => {
@@ -94,15 +91,17 @@
     if (monitoring && activeMonConnId) stopMonSilent(activeMonConnId);
   });
 
-  async function loadShards() {
-    if (!connId) return;
+  async function loadShards(targetId = connId) {
+    if (!targetId) return;
+    const seq = ++shardsSeq;
     errMsg = '';
     try {
-      const list = await redisSnapshotApi.listClusterShards(connId);
+      const list = await redisSnapshotApi.listClusterShards(targetId);
+      if (seq !== shardsSeq || targetId !== connId) return;
       shards = list ?? [];
       if (!shardAddr && shards.length > 0) shardAddr = shards[0];
     } catch (err) {
-      errMsg = String(err);
+      if (seq === shardsSeq && targetId === connId) errMsg = String(err);
     }
   }
 
@@ -254,7 +253,7 @@
       onValueChange={(v) => (shardAddr = v)}
       className="snap-shard"
     />
-    <UiButton size="sm" variant="ghost" disabled={!connId || busy} onclick={loadShards}>Shards</UiButton>
+    <UiButton size="sm" variant="ghost" disabled={!connId || busy} onclick={() => void loadShards()}>Shards</UiButton>
     <UiButton size="sm" variant="default" disabled={!connId || busy} onclick={() => capture('baseline')}>
       Capture A
     </UiButton>
@@ -298,25 +297,7 @@
   {/if}
 
   {#if monitoring || monLines.length > 0}
-    <div class="snap-mon">
-      <div class="snap-mon-head">
-        <UiStatusDot tone={monitoring ? 'ok' : 'off'} label="Shard MONITOR" />
-        <span class="mono muted">{monLines.length}/{MAX_MON_LINES}</span>
-        <UiButton size="sm" variant="ghost" disabled={monLines.length === 0} onclick={() => (monLines = [])}>
-          Clear
-        </UiButton>
-      </div>
-      {#if monLines.length > 0}
-        <div class="snap-mon-feed mono">
-          {#each monLines as item (item.seq)}
-            <div class="snap-mon-row">
-              <span class="muted">{item.ts}</span>
-              <span class="snap-mon-cmd">{item.line}</span>
-            </div>
-          {/each}
-        </div>
-      {/if}
-    </div>
+    <RedisSnapshotMonitorPanel {monitoring} lines={monLines} maxLines={MAX_MON_LINES} onClear={() => (monLines = [])} />
   {/if}
 
   <RedisSnapshotDiffTable {diff} />
@@ -362,35 +343,5 @@
     align-items: center;
     gap: 4px;
     color: var(--text-2);
-  }
-  .snap-mon {
-    display: flex;
-    flex-direction: column;
-    max-height: 160px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg);
-    flex: none;
-  }
-  .snap-mon-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 10px;
-    border-bottom: 1px solid var(--border);
-    font-size: 0.7857rem;
-  }
-  .snap-mon-feed {
-    overflow-y: auto;
-    font-size: 0.7857rem;
-  }
-  .snap-mon-row {
-    display: flex;
-    gap: 8px;
-    padding: 2px 10px;
-    border-bottom: 1px solid var(--border);
-  }
-  .snap-mon-cmd {
-    overflow-wrap: anywhere;
-    min-width: 0;
   }
 </style>

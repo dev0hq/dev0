@@ -11,7 +11,7 @@ linters:
     - depguard
     - errorlint
     - gosec
-    # noctx deferred to v9.1.0: 300+ legacy non-ctx exec/net/http calls across v1-v8 subsystems.
+    - noctx
     - rowserrcheck
     - sqlclosecheck
 
@@ -40,22 +40,6 @@ linters:
       errorf: true
       asserts: true
       comparison: true
-    gosec:
-      excludes:
-        - G101 # Secret key-name/env-var constants (not hardcoded credentials).
-        - G103 # Windows syscall/ConPTY unsafe.Pointer conversions are audited inline.
-        - G104 # Unhandled errors already covered by errcheck / std-error-handling preset.
-        - G115 # Bounded integer conversions for ports/caps are explicitly validated.
-        - G117 # Struct JSON field names like authToken represent redacted/keyring-backed metadata.
-        - G201 # SQL identifier interpolation is guarded by quoteIdent/quoteTableIdent/pgUserSchemaFilter.
-        - G202 # SQL identifier concatenation is guarded by quoteIdent/quoteTableIdent/savepoint validators.
-        - G204 # Managed runtime/service subprocess execution uses validated manifests & allowlists.
-        - G301 # Non-secret scaffold/worktree/runtime directories intentionally use 0750/0755.
-        - G302 # Non-secret scaffold/config files intentionally use 0644/0600 as appropriate.
-        - G304 # Local config/log/workspace file reads are guarded by ResolvePaths/Lstat/confinement.
-        - G306 # Non-secret project/config/report files intentionally use 0644/0600 as appropriate.
-        - G402 # Opt-in TLS InsecureSkipVerify is explicitly user-configured for local dev/.test endpoints.
-        - G602 # False positives on loop/if bounds-checked slices in CLI parsers and semver helpers.
     rowserrcheck:
       packages:
         - github.com/dev0hq/dev0/internal/db
@@ -72,6 +56,46 @@ linters:
         linters:
           - gosec
           - noctx
+      # G103: Audited Windows syscall/ConPTY/named-pipe unsafe.Pointer conversions only.
+      - path: _windows\.go$
+        linters:
+          - gosec
+        text: "G103:"
+      # G115: Bounded integer conversions in wire parsers, binary framing, and Windows syscalls.
+      - path: (_windows\.go$|^internal/httpclient/grpc(_proto|_proto_codec|_transport|_wire)?\.go$|^internal/(proxy/fcgi|pty/stream_other|downloader/extract(_stage)?|db/backup_enc_stream|db/data_diff_stream|daemon/ipc|redisx/cluster|services/php_pools_runtime)\.go$)
+        linters:
+          - gosec
+        text: "G115:"
+      # G201/G202: SQL identifier interpolation guarded by quoteIdent/quoteTableIdent/savepoint validators.
+      - path: ^internal/db/
+        linters:
+          - gosec
+        text: "G20[12]:"
+      # G204: Subprocess launchers validated against manifests, allowlists, and ResolvePaths.
+      - path: ^internal/(app/(app_ops|cli_v19|daemon_bridge)|db/dump|doctor/(doctor|proc_other)|editors/(editors|shell_other|shell_windows)|gitlocal/gitlocal|nodemgr/composer|phpmgr/dlls|plugins/supervisor|ports/(ports|syswin_other)|pty/(pty|stream_other)|scaffold/scaffold|services/(lifecycle|php_pools|php_pools_runtime|probes|scheduler|supervisor|watchers)|share/share|ssh/proxycmd|vhosts/(cmd|elevate_other|elevate_windows)|winproc/telemetry_other)\.go$
+        linters:
+          - gosec
+        text: "G204:"
+      # G301: Non-secret scaffold/runtime/vhost/config directories intentionally use 0750/0755.
+      - path: ^(scripts/sign-update/main|internal/(app/(app_ops|cli_v19|lifecycle|mod_services_mailpit|mod_sites_scaffold|mod_sites_worktree_templates|updater_coupdate)|config/(config|presets)|db/backup|downloader/extract(_stage)?|importer/importer|nodemgr/composer|phpmgr/dlls|plugins/(lifecycle|registry)|scaffold/(scaffold|wordpress)|services/(supervisor|telemetry)|ssh/known_hosts|vhosts/(apache|caddy|tls|write)|workspace/queries))\.go$
+        linters:
+          - gosec
+        text: "G301:"
+      # G304: Local config/log/archive/workspace file reads guarded by ResolvePaths/Lstat/confinement.
+      - path: ^(main|scripts/sign-update/main|internal/(app/(lifecycle|mod_sites_scaffold|updater_coupdate)|db/(backup|backup_enc_stream|dump|file_analytics|import)|doctor/(doctor|proc_other)|downloader/extract(_stage)?|fsutil/fsutil|gitlocal/gitlocal|logs/(tail|watcher)|nodemgr/composer|plugins/(manifest|registry)|ports/syswin_other|proxy/server_handlers|services/telemetry|ssh/(client|keygen|sftp_transfer)|store/backup|vhosts/tls|winproc/telemetry_other|workspace/lockfile))\.go$
+        linters:
+          - gosec
+        text: "G304:"
+      # G306: Non-secret generated project scaffold files intentionally use 0644.
+      - path: ^internal/scaffold/scaffold\.go$
+        linters:
+          - gosec
+        text: "G306:"
+      # G402: Opt-in user-configured TLS InsecureSkipVerify / loopback dev endpoints.
+      - path: ^internal/(db/driver|redisx/redisx|httpclient/(capture|grpc(_transport)?|httpclient|realtime))\.go$
+        linters:
+          - gosec
+        text: "G402:"
 
 formatters:
   enable:

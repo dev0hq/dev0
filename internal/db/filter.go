@@ -123,6 +123,9 @@ func ValidateWhereClause(raw string) error {
 			continue
 		}
 		if inDouble {
+			if ch == '\\' {
+				return fmt.Errorf("WHERE clause must not contain backslashes inside double-quoted strings")
+			}
 			if ch == '"' {
 				if next == '"' {
 					i++
@@ -193,8 +196,8 @@ func ValidateWhereClause(raw string) error {
 			if dangerousWhereKeywords[tok] {
 				return fmt.Errorf("WHERE clause contains disallowed keyword %q", tok)
 			}
-			if prevToken == "INTO" && tok == "OUTFILE" {
-				return fmt.Errorf("WHERE clause contains disallowed phrase \"INTO OUTFILE\"")
+			if prevToken == "INTO" && (tok == "OUTFILE" || tok == "DUMPFILE") {
+				return fmt.Errorf("WHERE clause contains disallowed phrase \"INTO %s\"", tok)
 			}
 			prevToken = tok
 			continue
@@ -213,6 +216,9 @@ func ValidateWhereClause(raw string) error {
 	}
 	if parenDepth != 0 {
 		return fmt.Errorf("WHERE clause has unbalanced parentheses")
+	}
+	if err := ValidateQuery("SELECT 1 FROM dev0_filter_probe WHERE ("+trimmed+")", true, true); err != nil {
+		return fmt.Errorf("WHERE clause failed SQL guard validation: %w", err)
 	}
 	return nil
 }

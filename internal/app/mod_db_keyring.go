@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -37,7 +38,7 @@ func (api *DBAPI) ListDBBackupKeyringRefs() ([]BackupKeyringRef, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := deps.DB.SQL().Query(
+	rows, err := deps.DB.SQL().QueryContext(context.Background(),
 		`SELECT id, label, passphrase_ref, created_at FROM db_backup_keyring_refs ORDER BY label, id`,
 	)
 	if err != nil {
@@ -84,7 +85,7 @@ func (api *DBAPI) SaveDBBackupKeyringRef(label, passphrase string) (BackupKeyrin
 		return BackupKeyringRef{}, fmt.Errorf("store backup passphrase in OS keyring: %w", err)
 	}
 	createdAt := time.Now().UTC().Format(time.RFC3339)
-	if _, err := deps.DB.SQL().Exec(
+	if _, err := deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO db_backup_keyring_refs (id, label, passphrase_ref, created_at) VALUES (?, ?, ?, ?)`,
 		id, cleanLabel, passRef, createdAt,
 	); err != nil {
@@ -110,7 +111,7 @@ func (api *DBAPI) DeleteDBBackupKeyringRef(id string) error {
 		return fmt.Errorf("backup keyring reference id is required")
 	}
 	var passRef string
-	err = deps.DB.SQL().QueryRow(
+	err = deps.DB.SQL().QueryRowContext(context.Background(),
 		`SELECT passphrase_ref FROM db_backup_keyring_refs WHERE id = ?`, trimmed,
 	).Scan(&passRef)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -119,6 +120,6 @@ func (api *DBAPI) DeleteDBBackupKeyringRef(id string) error {
 	if passRef != "" && deps.Secrets != nil {
 		_ = deps.Secrets.Delete(passRef)
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM db_backup_keyring_refs WHERE id = ?`, trimmed)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM db_backup_keyring_refs WHERE id = ?`, trimmed)
 	return err
 }

@@ -198,6 +198,10 @@ export function PickFile(title: string, filterName: string, pattern: string): $C
     return $Call.ByID(3776702033, title, filterName, pattern);
 }
 
+export function PickSavePath(title: string, defaultFilename: string): $CancellablePromise<string> {
+    return $Call.ByID(413292665, title, defaultFilename);
+}
+
 /**
  * QueryMCPAuditLog returns a filtered, paginated page of redacted MCP audit entries (exposed on ShellAPI).
  */

@@ -178,7 +178,7 @@
     {:else}
       <div class="stack-sm">
         {#each fks as fk (fk.key)}
-          <div class="fk-card" class:is-new={!fk.origKey}>
+          <div class={['fk-card', { 'is-new': Boolean(!fk.origKey) }]}>
             {@render fkEditor(fk, readOnly, false)}
           </div>
         {/each}

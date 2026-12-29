@@ -377,6 +377,17 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s COMMENT = %s;", qTbl, quoteSQLString("mysql", op.TableComment)))
 			case "postgres":
 				stmts = append(stmts, fmt.Sprintf("COMMENT ON TABLE %s IS %s;", qTbl, quoteSQLString("postgres", op.TableComment)))
+			case "mssql":
+				schemaName, tblName := splitMSSQLTable(curTable)
+				valLit := quoteSQLString("mssql", op.TableComment)
+				schLit := quoteSQLString("mssql", schemaName)
+				tblLit := quoteSQLString("mssql", tblName)
+				stmts = append(stmts, fmt.Sprintf(
+					"IF EXISTS (SELECT 1 FROM fn_listextendedproperty(N'MS_Description', N'SCHEMA', N%s, N'TABLE', N%s, DEFAULT, DEFAULT)) EXEC sp_updateextendedproperty @name = N'MS_Description', @value = N%s, @level0type = N'SCHEMA', @level0name = N%s, @level1type = N'TABLE', @level1name = N%s ELSE EXEC sp_addextendedproperty @name = N'MS_Description', @value = N%s, @level0type = N'SCHEMA', @level0name = N%s, @level1type = N'TABLE', @level1name = N%s;",
+					schLit, tblLit,
+					valLit, schLit, tblLit,
+					valLit, schLit, tblLit,
+				))
 			default:
 				stmts = append(stmts, fmt.Sprintf("-- SQLite does not support table comments for %s.", qTbl))
 			}
@@ -445,12 +456,41 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 			if derr != nil {
 				return nil, derr
 			}
-			if eng == "sqlite" {
+			switch eng {
+			case "sqlite":
 				stmts = append(stmts, fmt.Sprintf("-- SQLite does not support ALTER COLUMN DEFAULT directly.\n-- Recreate %s to change default on %s.", qTbl, qCol))
-			} else if defExpr == "" {
-				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP DEFAULT;", qTbl, qCol))
-			} else {
-				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s SET DEFAULT %s;", qTbl, qCol, defExpr))
+			case "mssql":
+				if defExpr == "" {
+					if cName := strings.TrimSpace(op.ConstraintName); cName != "" {
+						qCon, cerr := quoteIdent(eng, cName)
+						if cerr != nil {
+							return nil, cerr
+						}
+						stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;", qTbl, qCon))
+					} else {
+						schemaName, tblName := splitMSSQLTable(curTable)
+						stmts = append(stmts, fmt.Sprintf(
+							"DECLARE @df nvarchar(128); SELECT @df = dc.name FROM sys.default_constraints dc JOIN sys.columns c ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id WHERE dc.parent_object_id = OBJECT_ID(N%s) AND c.name = N%s; IF @df IS NOT NULL EXEC(N'ALTER TABLE %s DROP CONSTRAINT ' + QUOTENAME(@df));",
+							quoteSQLString("mssql", schemaName+"."+tblName),
+							quoteSQLString("mssql", resolveAlterColName(op)),
+							qTbl,
+						))
+					}
+				} else if cName := strings.TrimSpace(op.ConstraintName); cName != "" {
+					qCon, cerr := quoteIdent(eng, cName)
+					if cerr != nil {
+						return nil, cerr
+					}
+					stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s DEFAULT %s FOR %s;", qTbl, qCon, defExpr, qCol))
+				} else {
+					stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ADD DEFAULT %s FOR %s;", qTbl, defExpr, qCol))
+				}
+			default:
+				if defExpr == "" {
+					stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP DEFAULT;", qTbl, qCol))
+				} else {
+					stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s SET DEFAULT %s;", qTbl, qCol, defExpr))
+				}
 			}
 
 		case "altercolumnnullability":
@@ -483,6 +523,20 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 					nullKw = "NULL"
 				}
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s %s %s;", qTbl, qCol, colType, nullKw))
+			case "mssql":
+				rawType := strings.TrimSpace(op.NewType)
+				if rawType == "" {
+					rawType = strings.TrimSpace(op.Column.Type)
+				}
+				colType, terr := validateColumnType(rawType)
+				if terr != nil {
+					return nil, fmt.Errorf("MSSQL alter_column_nullability requires column type: %w", terr)
+				}
+				nullKw := "NOT NULL"
+				if nullable {
+					nullKw = "NULL"
+				}
+				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s %s %s;", qTbl, qCol, colType, nullKw))
 			default:
 				stmts = append(stmts, fmt.Sprintf("-- SQLite does not support ALTER COLUMN nullability directly.\n-- Recreate %s to change nullability on %s.", qTbl, qCol))
 			}

@@ -71,7 +71,7 @@
         </thead>
         <tbody>
           {#each columns as col, i (col.key)}
-            <tr class:is-new={!col.origName}>
+            <tr class={{ 'is-new': Boolean(!col.origName) }}>
               <td class="col-ord mono muted">{i + 1}</td>
               <td class="col-name">
                 <input

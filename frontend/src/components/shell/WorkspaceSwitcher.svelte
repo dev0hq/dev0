@@ -133,7 +133,7 @@
   });
 </script>
 
-<div class="ws-switcher" class:compact>
+<div class={['ws-switcher', { compact: Boolean(compact) }]}>
   <UiDropdownMenu
     {align}
     items={menuItems}
@@ -145,13 +145,11 @@
       <button
         {...props}
         type="button"
-        class="ws-pill"
-        class:active={Boolean(activeDir)}
-        class:busy={switching}
+        class={['ws-pill', { active: Boolean(activeDir), busy: Boolean(switching) }]}
         aria-label="Switch active workspace"
         title={activeDir || 'Switch active workspace'}
       >
-        <span class="ws-dot" class:on={Boolean(activeDir)} aria-hidden="true"></span>
+        <span class={['ws-dot', { on: Boolean(activeDir) }]} aria-hidden="true"></span>
         <span class="ws-pill-label">{switching ? 'Switching…' : activeLabel}</span>
         <Icon name="chevron-down" size={11} />
       </button>

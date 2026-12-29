@@ -180,7 +180,7 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.WriteTimeout = defaultWriteTimeout
 	}
 	if strings.TrimSpace(cfg.Version) == "" {
-		cfg.Version = "8.0.0-dev"
+		cfg.Version = "10.0.0-dev"
 	}
 	return &Server{
 		cfg:            cfg,
@@ -224,11 +224,12 @@ func (s *Server) RegisterStream(method string, fn StreamHandlerFunc) error {
 	return nil
 }
 
-// Capabilities returns the sorted list of IPC v8 capabilities advertised by this server.
+// Capabilities returns the sorted list of IPC v9 capabilities advertised by this server.
 func (s *Server) Capabilities() []string {
 	set := map[string]struct{}{
 		"events":          {},
 		"ipc.v8":          {},
+		"ipc.v9":          {},
 		"streams":         {},
 		"streams.credits": {},
 		"upgrade-handoff": {},

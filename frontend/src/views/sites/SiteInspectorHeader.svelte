@@ -39,7 +39,7 @@
     <strong class="mono truncate site-domain" title={selected.path}>{selected.domain}</strong>
     <span class="tls-pill" title={selected.tlsEnabled ? 'HTTPS enabled' : 'HTTP only'}>
       <UiStatusDot tone={selected.tlsEnabled ? 'ok' : 'idle'} />
-      <span class="mono tls-label" class:is-https={selected.tlsEnabled}>
+      <span class={['mono tls-label', { 'is-https': Boolean(selected.tlsEnabled) }]}>
         {selected.tlsEnabled ? 'HTTPS' : 'HTTP'}
       </span>
     </span>

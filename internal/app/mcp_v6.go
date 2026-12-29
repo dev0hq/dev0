@@ -8,6 +8,7 @@ import (
 
 	"github.com/dev0hq/dev0/internal/gitlocal"
 	"github.com/dev0hq/dev0/internal/httpclient"
+	"github.com/dev0hq/dev0/internal/mcpcore"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
 )
@@ -15,194 +16,20 @@ import (
 const (
 	maxMCPProxyRequests    = 200
 	maxMCPProxyBodyPreview = 2048
-	mcpSiteEnvResourcePref = "dev0://site/"
-	mcpSiteEnvResourceSuff = "/env"
 )
 
-func mcpV6Tools() []mcpToolSpec {
-	return []mcpToolSpec{
-		{
-			Name:        "topology_get",
-			Description: "Return the live stack topology graph including worktree nodes and 60s latency/error sparklines (read-only).",
-			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-		},
-		{
-			Name:        "db_explain",
-			Description: "Run EXPLAIN (or rollback-wrapped EXPLAIN ANALYZE) against a saved DB connection (read-only; confirmProd enforced).",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"connId", "sql"},
-				"properties": map[string]any{
-					"connId":      map[string]any{"type": "string"},
-					"database":    map[string]any{"type": "string"},
-					"sql":         map[string]any{"type": "string"},
-					"analyze":     map[string]any{"type": "boolean"},
-					"confirmProd": map[string]any{"type": "boolean"},
-				},
-			},
-		},
-		{
-			Name:        "db_diff_schema",
-			Description: "Compare database schemas between two saved connections (read-only).",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"sourceConnId", "targetConnId"},
-				"properties": map[string]any{
-					"sourceConnId": map[string]any{"type": "string"},
-					"targetConnId": map[string]any{"type": "string"},
-				},
-			},
-		},
-		{
-			Name:        "git_worktree_list",
-			Description: "List persisted ephemeral worktree stacks and matching Git worktrees (read-only).",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"site": map[string]any{"type": "string"},
-				},
-			},
-		},
-		{
-			Name:        "remote_services_status",
-			Description: "List saved remote devboxes with trust status, or query live services on a SHA-256 trusted remoteId (read-only).",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"remoteId": map[string]any{"type": "string"},
-				},
-			},
-		},
-		{
-			Name:        "proxy_recent_requests",
-			Description: "List recent secret-redacted captured proxy exchanges (read-only, capped at 200).",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"limit": map[string]any{"type": "integer"},
-				},
-			},
-		},
-		{
-			Name:        "worktree_provision",
-			Description: "Provision an ephemeral branch worktree stack (opt-in interactive-write; requires human approval).",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"site", "branch"},
-				"properties": map[string]any{
-					"site":        map[string]any{"type": "string"},
-					"branch":      map[string]any{"type": "string"},
-					"cloneDb":     map[string]any{"type": "boolean"},
-					"dbConnId":    map[string]any{"type": "string"},
-					"enableTls":   map[string]any{"type": "boolean"},
-					"redisPrefix": map[string]any{"type": "string"},
-				},
-			},
-			mutating: true,
-		},
-		{
-			Name:        "worktree_teardown",
-			Description: "Tear down an ephemeral branch worktree stack (opt-in interactive-write; prod DB guard and human approval enforced).",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"stackId"},
-				"properties": map[string]any{
-					"stackId": map[string]any{"type": "string"},
-					"force":   map[string]any{"type": "boolean"},
-				},
-			},
-			mutating: true,
-		},
-		{
-			Name:        "http_run_collection",
-			Description: "Execute a saved HTTP collection against an environment (opt-in interactive-write; requires human approval).",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"collectionId"},
-				"properties": map[string]any{
-					"collectionId": map[string]any{"type": "string"},
-					"envId":        map[string]any{"type": "string"},
-					"stopOnError":  map[string]any{"type": "boolean"},
-				},
-			},
-			mutating: true,
-		},
-	}
-}
-
-func mcpV6Resources() []mcpResourceSpec {
-	return []mcpResourceSpec{
-		{
-			URI:         "dev0://topology",
-			Name:        "Stack Topology",
-			Description: "Live stack topology graph with worktree nodes and 60s sparklines (JSON, secret-redacted).",
-			MimeType:    "application/json",
-		},
-		{
-			URI:         "dev0://workspace/active",
-			Name:        "Active Workspace",
-			Description: "Active workspace path, trust status, and declared overlays (JSON, secret-redacted).",
-			MimeType:    "application/json",
-		},
-		{
-			URI:         "dev0://site/{domain}/env",
-			Name:        "Site Environment (Redacted)",
-			Description: "Secret-redacted .env key/value snapshot for a discovered local site (dev0://site/<domain>/env).",
-			MimeType:    "application/json",
-		},
-	}
-}
-
 func (a *App) listAllMCPResources() []mcpResourceSpec {
-	return append(mcpResources(), mcpV6Resources()...)
-}
-
-func mcpV6Prompts() []mcpPromptSpec {
-	return []mcpPromptSpec{
-		{
-			Name:        "diagnose_502",
-			Description: "Diagnose HTTP 502 Bad Gateway errors using topology, recent proxy requests, and logs.",
-			Arguments: []mcpPromptArg{
-				{
-					Name:        "domain",
-					Description: "Optional local site domain experiencing 502 errors.",
-					Required:    false,
-				},
-			},
-		},
-		{
-			Name:        "review_pr_locally",
-			Description: "Review a pull request locally using git worktree stacks, topology, and diagnostics.",
-			Arguments: []mcpPromptArg{
-				{
-					Name:        "site",
-					Description: "Local site domain or name.",
-					Required:    false,
-				},
-				{
-					Name:        "branch",
-					Description: "Branch name to inspect or spin up as a worktree stack.",
-					Required:    false,
-				},
-			},
-		},
-		{
-			Name:        "analyze_slow_sql",
-			Description: "Analyze a slow SQL query using db_explain and schema inspection under Safe Mode.",
-			Arguments: []mcpPromptArg{
-				{
-					Name:        "connId",
-					Description: "Saved database connection ID.",
-					Required:    true,
-				},
-				{
-					Name:        "sql",
-					Description: "Read-only SQL query to explain and analyze.",
-					Required:    true,
-				},
-			},
-		},
+	src := mcpcore.AllResources()
+	out := make([]mcpResourceSpec, len(src))
+	for i, r := range src {
+		out[i] = mcpResourceSpec{
+			URI:         r.URI,
+			Name:        r.Name,
+			Description: r.Description,
+			MimeType:    r.MimeType,
+		}
 	}
+	return out
 }
 
 func (a *App) requireHTTPModule() (*HTTPModule, error) {
@@ -544,15 +371,7 @@ func redactEnvSnapshot(content string) (map[string]string, int) {
 }
 
 func parseSiteEnvResourceURI(uri string) (string, bool) {
-	if !strings.HasPrefix(uri, mcpSiteEnvResourcePref) || !strings.HasSuffix(uri, mcpSiteEnvResourceSuff) {
-		return "", false
-	}
-	domain := strings.TrimSuffix(strings.TrimPrefix(uri, mcpSiteEnvResourcePref), mcpSiteEnvResourceSuff)
-	domain = strings.TrimSpace(domain)
-	if domain == "" || strings.ContainsAny(domain, `/\`) || strings.Contains(domain, "..") {
-		return "", false
-	}
-	return domain, true
+	return mcpcore.ParseSiteEnvResourceURI(uri)
 }
 
 func (a *App) readMCPV6Resource(uri string) (any, bool, error) {
@@ -624,72 +443,4 @@ func (a *App) readMCPV6Resource(uri string) (any, bool, error) {
 	}
 
 	return nil, false, nil
-}
-
-func getMCPV6Prompt(name string, args map[string]string) (map[string]any, bool, error) {
-	argVal := func(k string) string {
-		if args == nil {
-			return ""
-		}
-		return strings.TrimSpace(args[k])
-	}
-	switch name {
-	case "diagnose_502":
-		domain := argVal("domain")
-		target := "the local proxy stack"
-		if domain != "" {
-			target = fmt.Sprintf("local site %q", store.Redact(domain))
-		}
-		text := fmt.Sprintf(
-			"Diagnose 502 Bad Gateway errors on %s using read-only dev0 MCP tools/resources: call topology_get (or read dev0://topology), call proxy_recent_requests for recent 5xx exchanges, read dev0://logs/recent, check PHP pool/service statuses, and propose the smallest safe fix.",
-			target,
-		)
-		return map[string]any{
-			"description": "Diagnose HTTP 502 Bad Gateway errors using topology, recent proxy requests, and logs.",
-			"messages": []map[string]any{
-				{"role": "user", "content": map[string]any{"type": "text", "text": text}},
-			},
-		}, true, nil
-
-	case "review_pr_locally":
-		site := argVal("site")
-		branch := argVal("branch")
-		scope := "the active workspace"
-		if site != "" && branch != "" {
-			scope = fmt.Sprintf("site %q branch %q", store.Redact(site), store.Redact(branch))
-		} else if site != "" {
-			scope = fmt.Sprintf("site %q", store.Redact(site))
-		}
-		text := fmt.Sprintf(
-			"Review %s locally using dev0 MCP tools: inspect git_worktree_list, read dev0://workspace/active and dev0://topology, inspect schema drift via db_diff_schema if relevant, and report findings. Do not run mutating tools without explicit approval.",
-			scope,
-		)
-		return map[string]any{
-			"description": "Review a pull request locally using git worktree stacks, topology, and diagnostics.",
-			"messages": []map[string]any{
-				{"role": "user", "content": map[string]any{"type": "text", "text": text}},
-			},
-		}, true, nil
-
-	case "analyze_slow_sql":
-		connID := argVal("connId")
-		sqlText := argVal("sql")
-		if connID == "" || sqlText == "" {
-			return nil, true, fmt.Errorf("connId and sql arguments are required")
-		}
-		text := fmt.Sprintf(
-			"Analyze this slow SQL query on connection %q using read-only db_explain (do not pass analyze=true on prod without explicit confirmProd=true) and db_table_schema. Identify full scans, missing indexes, join amplification, and safe optimizations:\n\n%s",
-			store.Redact(connID),
-			store.Redact(sqlText),
-		)
-		return map[string]any{
-			"description": "Analyze a slow SQL query using db_explain and schema inspection under Safe Mode.",
-			"messages": []map[string]any{
-				{"role": "user", "content": map[string]any{"type": "text", "text": text}},
-			},
-		}, true, nil
-
-	default:
-		return nil, false, nil
-	}
 }

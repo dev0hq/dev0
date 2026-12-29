@@ -21,6 +21,7 @@ func TestInProcessMCPHubV4StreamableHTTPSessionsAndModes(t *testing.T) {
 	_ = p.EnsureDirs()
 	cfg := config.Defaults(p)
 	cfg.MCP.Enabled = true
+	cfg.Daemon.OwnMCP = false
 	db, err := store.Open(p.Database)
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +141,85 @@ func TestInProcessMCPHubV4StreamableHTTPSessionsAndModes(t *testing.T) {
 		t.Fatalf("expected legacy 2024-11-05 negotiated, got %s", string(legBody))
 	}
 
-	// 7. Helper check.
+	// 7. Accept q= quality weight negotiation + Last-Event-ID replay + resources/subscribe filtering.
+	qReq, _ := http.NewRequest(http.MethodPost, st.URL, strings.NewReader(`{"jsonrpc":"2.0","id":6,"method":"tools/list"}`))
+	qReq.Header.Set("Authorization", "Bearer "+token)
+	qReq.Header.Set("Accept", "text/event-stream;q=0.5, application/json;q=0.9")
+	qResp, err := http.DefaultClient.Do(qReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(qResp.Body)
+	_ = qResp.Body.Close()
+	if strings.Contains(qResp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("expected JSON when application/json has higher q=, got ct=%q", qResp.Header.Get("Content-Type"))
+	}
+
+	subInit, _ := http.NewRequest(http.MethodPost, st.URL, strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`))
+	subInit.Header.Set("Authorization", "Bearer "+token)
+	subInitResp, err := http.DefaultClient.Do(subInit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(subInitResp.Body)
+	_ = subInitResp.Body.Close()
+	subSess := subInitResp.Header.Get(MCPSessionHeader)
+
+	badSub, _ := http.NewRequest(http.MethodPost, st.URL, strings.NewReader(`{"jsonrpc":"2.0","id":8,"method":"resources/subscribe","params":{"uri":"dev0://nonexistent"}}`))
+	badSub.Header.Set("Authorization", "Bearer "+token)
+	badSub.Header.Set(MCPSessionHeader, subSess)
+	badSubResp, err := http.DefaultClient.Do(badSub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badSubBody, _ := io.ReadAll(badSubResp.Body)
+	_ = badSubResp.Body.Close()
+	if !strings.Contains(string(badSubBody), "-32002") {
+		t.Fatalf("expected -32002 for unknown resource subscribe, got %s", string(badSubBody))
+	}
+
+	okSub, _ := http.NewRequest(http.MethodPost, st.URL, strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"resources/subscribe","params":{"uri":"dev0://sites"}}`))
+	okSub.Header.Set("Authorization", "Bearer "+token)
+	okSub.Header.Set(MCPSessionHeader, subSess)
+	okSubResp, err := http.DefaultClient.Do(okSub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(okSubResp.Body)
+	_ = okSubResp.Body.Close()
+
+	// Replay from Last-Event-ID: 1 must include event 2 (dev0://services was filtered out for subSess, emit dev0://sites).
+	a.NotifyMCPResourcesUpdated("dev0://sites")
+	repCtx, repCancel := context.WithCancel(context.Background())
+	defer repCancel()
+	repReq, _ := http.NewRequestWithContext(repCtx, http.MethodGet, st.URL, nil)
+	repReq.Header.Set("Authorization", "Bearer "+token)
+	repReq.Header.Set(MCPSessionHeader, subSess)
+	repReq.Header.Set("Accept", "text/event-stream")
+	repReq.Header.Set("Last-Event-ID", "1")
+	repResp, err := http.DefaultClient.Do(repReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = repResp.Body.Close() }()
+	repSc := bufio.NewScanner(repResp.Body)
+	var repBlock []string
+	for repSc.Scan() {
+		line := strings.TrimSpace(repSc.Text())
+		if line == "" {
+			if len(repBlock) > 0 {
+				break
+			}
+			continue
+		}
+		repBlock = append(repBlock, line)
+	}
+	repJoined := strings.Join(repBlock, "\n")
+	if !strings.Contains(repJoined, "event: message") || !strings.Contains(repJoined, "id: ") || !strings.Contains(repJoined, "dev0://sites") {
+		t.Fatalf("expected replayed event: message with id and dev0://sites, got %q", repJoined)
+	}
+
+	// 8. Helper check.
 	if DaemonOwnDataPlane(config.DaemonConfig{Enabled: false, OwnDataPlane: true}) {
 		t.Fatal("DaemonOwnDataPlane must be false when daemon disabled")
 	}

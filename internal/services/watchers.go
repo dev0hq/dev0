@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -86,7 +87,7 @@ func (m *Manager) StartWatcher(site, name, command, workDir string) (WatcherStat
 		return WatcherStatus{}, err
 	}
 
-	cmd := exec.Command(systemCmdExe(), systemCmdFlag(), command)
+	cmd := exec.CommandContext(context.Background(), systemCmdExe(), systemCmdFlag(), command)
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	m.mu.RLock()
 	binFn := m.runtimeBinDirs

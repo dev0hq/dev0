@@ -87,9 +87,10 @@ type managedPlugin struct {
 
 // Supervisor launches, isolates, queries, and stops Tier B stdio JSON-RPC plugins.
 type Supervisor struct {
-	cfg     SupervisorConfig
-	mu      sync.Mutex
-	plugins map[string]*managedPlugin
+	cfg      SupervisorConfig
+	mu       sync.Mutex
+	plugins  map[string]*managedPlugin
+	starting map[string]struct{}
 }
 
 // NewSupervisor creates a plugin Supervisor with safe defaults.
@@ -107,8 +108,9 @@ func NewSupervisor(cfg SupervisorConfig) *Supervisor {
 		cfg.MaxStderrBytes = defaultMaxStderrBytes
 	}
 	return &Supervisor{
-		cfg:     cfg,
-		plugins: make(map[string]*managedPlugin),
+		cfg:      cfg,
+		plugins:  make(map[string]*managedPlugin),
+		starting: make(map[string]struct{}),
 	}
 }
 
@@ -124,6 +126,13 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 	plugin.EntryPath = entryPath
 
 	s.mu.Lock()
+	if s.starting == nil {
+		s.starting = make(map[string]struct{})
+	}
+	if _, busy := s.starting[plugin.Manifest.ID]; busy {
+		s.mu.Unlock()
+		return PluginStatus{}, fmt.Errorf("plugin %q is already starting", plugin.Manifest.ID)
+	}
 	if existing, ok := s.plugins[plugin.Manifest.ID]; ok {
 		existing.mu.Lock()
 		running := existing.state == StateRunning
@@ -133,7 +142,13 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 			return PluginStatus{}, fmt.Errorf("plugin %q is already running", plugin.Manifest.ID)
 		}
 	}
+	s.starting[plugin.Manifest.ID] = struct{}{}
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.starting, plugin.Manifest.ID)
+		s.mu.Unlock()
+	}()
 
 	if ctx == nil {
 		ctx = context.Background()
@@ -142,7 +157,8 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 		return PluginStatus{}, err
 	}
 
-	cmd := exec.Command(entryPath)
+	// Background context: plugin process is long-lived and must outlive the Start RPC context.
+	cmd := exec.CommandContext(context.Background(), entryPath)
 	cmd.Dir = plugin.Dir
 	cmd.Env = minimalPluginEnv()
 
@@ -219,11 +235,11 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 		negTimeout = 2 * time.Second
 	}
 	negCtx, negCancel := context.WithTimeout(ctx, negTimeout)
-	protoVer, features, negErr := s.NegotiateProtocolV7(negCtx, mp.plugin.Manifest.ID)
+	protoVer, features, negErr := s.NegotiateProtocolV8(negCtx, mp.plugin.Manifest.ID)
 	negCancel()
 	if negErr != nil {
 		if s.cfg.OnLog != nil {
-			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v7 negotiation failed (stopping plugin): %s", s.cfg.Redact(negErr.Error())))
+			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v8 negotiation failed (stopping plugin): %s", s.cfg.Redact(negErr.Error())))
 		}
 		_ = s.stopManaged(mp)
 		s.mu.Lock()
@@ -312,8 +328,8 @@ func (s *Supervisor) handleInboundNotification(mp *managedPlugin, method string,
 			return
 		}
 		mp.mu.Lock()
-		if mp.protocolVersion < ProtocolVersionV5 {
-			mp.protocolVersion = ProtocolVersionV5
+		if mp.protocolVersion < ProtocolVersionV6 {
+			mp.protocolVersion = ProtocolVersionV6
 		}
 		tabCopy := spec
 		mp.latestTab = &tabCopy

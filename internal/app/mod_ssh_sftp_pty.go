@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/ssh"
@@ -95,7 +97,71 @@ func (api *SSHAPI) SFTPChmod(hostID, path string, mode uint32) error {
 	return wrapTOFU(mgr.SFTPChmod(hostID, path, mode))
 }
 
+func validateDownloadDestPath(localPath string) (string, error) {
+	trimmed := strings.TrimSpace(localPath)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\x00\r\n") || isUNCOrDevicePath(trimmed) {
+		return "", fmt.Errorf("invalid download destination path")
+	}
+	cleanLocal := filepath.Clean(trimmed)
+	base := filepath.Base(cleanLocal)
+	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, `:*?"<>|`) {
+		return "", fmt.Errorf("invalid download filename %q", base)
+	}
+	dir := filepath.Dir(cleanLocal)
+	// Use os.Stat (not rejectSymlink) so user-selected Windows OneDrive Known Folders,
+	// Cloud Files mounts, and NTFS junctions work cleanly.
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		return "", fmt.Errorf("download destination folder is not accessible: %w", err)
+	}
+	if !dirInfo.IsDir() {
+		return "", fmt.Errorf("download destination parent is not a directory")
+	}
+	if info, lerr := os.Lstat(cleanLocal); lerr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing to overwrite symlink %q", base)
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("download destination %q is a directory", base)
+		}
+	}
+	return cleanLocal, nil
+}
+
+func emitSFTPProgress(deps Deps, ev ssh.SFTPTransferProgress) {
+	Publish(deps.Bus, "ssh:sftp-progress", ev)
+	if deps.EventsEmit != nil {
+		deps.EventsEmit("ssh:sftp-progress", ev)
+	}
+}
+
+func makeSFTPProgressEmitter(deps Deps, base ssh.SFTPTransferProgress, start time.Time) func(done, total int64) {
+	return func(done, total int64) {
+		ev := base
+		ev.Status = "running"
+		ev.BytesDone = done
+		ev.TotalBytes = total
+		if total > 0 {
+			pct := float64(done) * 100 / float64(total)
+			if pct > 100 {
+				pct = 100
+			}
+			ev.Percent = pct
+		}
+		elapsed := time.Since(start).Seconds()
+		if elapsed > 0 && done > 0 {
+			ev.BytesPerSecond = int64(float64(done) / elapsed)
+		}
+		emitSFTPProgress(deps, ev)
+	}
+}
+
 func (api *SSHAPI) SFTPUploadFile(hostID, localPath, remotePath string) error {
+	return api.SFTPUploadFileWithID("", hostID, localPath, remotePath)
+}
+
+// SFTPUploadFileWithID uploads a local regular file while emitting ssh:sftp-progress events.
+func (api *SSHAPI) SFTPUploadFileWithID(transferID, hostID, localPath, remotePath string) error {
 	mgr, deps, err := api.m.state()
 	if err != nil {
 		return err
@@ -107,27 +173,124 @@ func (api *SSHAPI) SFTPUploadFile(hostID, localPath, remotePath string) error {
 	if err != nil {
 		return err
 	}
-	return wrapTOFU(mgr.SFTPUploadLocalFile(hostID, cleanLocal, remotePath))
+	id := strings.TrimSpace(transferID)
+	if id == "" {
+		id = fmt.Sprintf("sftp-up-%d", time.Now().UnixNano())
+	}
+	baseCtx := deps.StopCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(baseCtx)
+	api.m.registerSFTPCancel(id, cancel)
+	defer api.m.unregisterSFTPCancel(id)
+
+	var totalHint int64
+	if info, serr := os.Stat(cleanLocal); serr == nil {
+		totalHint = info.Size()
+	}
+	base := ssh.SFTPTransferProgress{
+		TransferID: id,
+		HostID:     hostID,
+		Direction:  "upload",
+		RemotePath: remotePath,
+		LocalPath:  cleanLocal,
+		FileName:   filepath.Base(cleanLocal),
+		TotalBytes: totalHint,
+		Status:     "starting",
+	}
+	start := time.Now()
+	emitSFTPProgress(deps, base)
+
+	written, uerr := mgr.SFTPUploadLocalFileWithProgress(ctx, hostID, cleanLocal, remotePath, makeSFTPProgressEmitter(deps, base, start))
+	if uerr != nil {
+		final := base
+		if errors.Is(uerr, context.Canceled) {
+			final.Status = "cancelled"
+		} else {
+			final.Status = "error"
+			final.Error = wrapTOFU(uerr).Error()
+		}
+		emitSFTPProgress(deps, final)
+		return wrapTOFU(uerr)
+	}
+	doneEv := base
+	doneEv.Status = "completed"
+	doneEv.BytesDone = written
+	doneEv.TotalBytes = written
+	doneEv.Percent = 100
+	if elapsed := time.Since(start).Seconds(); elapsed > 0 && written > 0 {
+		doneEv.BytesPerSecond = int64(float64(written) / elapsed)
+	}
+	emitSFTPProgress(deps, doneEv)
+	return nil
 }
 
 func (api *SSHAPI) SFTPDownloadFile(hostID, remotePath, localPath string) error {
-	mgr, _, err := api.m.state()
+	return api.SFTPDownloadFileWithID("", hostID, remotePath, localPath)
+}
+
+// SFTPDownloadFileWithID downloads a remote file while emitting ssh:sftp-progress events.
+func (api *SSHAPI) SFTPDownloadFileWithID(transferID, hostID, remotePath, localPath string) error {
+	mgr, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(localPath) == "" || isUNCOrDevicePath(localPath) {
-		return fmt.Errorf("invalid download destination path")
-	}
-	cleanLocal := filepath.Clean(localPath)
-	if err := rejectSymlink(filepath.Dir(cleanLocal)); err != nil {
+	cleanLocal, err := validateDownloadDestPath(localPath)
+	if err != nil {
 		return err
 	}
-	if _, lerr := os.Lstat(cleanLocal); lerr == nil {
-		if err := rejectSymlink(cleanLocal); err != nil {
-			return err
-		}
+	id := strings.TrimSpace(transferID)
+	if id == "" {
+		id = fmt.Sprintf("sftp-dl-%d", time.Now().UnixNano())
 	}
-	return wrapTOFU(mgr.SFTPDownloadToLocalFile(hostID, remotePath, cleanLocal))
+	baseCtx := deps.StopCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(baseCtx)
+	api.m.registerSFTPCancel(id, cancel)
+	defer api.m.unregisterSFTPCancel(id)
+
+	base := ssh.SFTPTransferProgress{
+		TransferID: id,
+		HostID:     hostID,
+		Direction:  "download",
+		RemotePath: remotePath,
+		LocalPath:  cleanLocal,
+		FileName:   filepath.Base(cleanLocal),
+		Status:     "starting",
+	}
+	start := time.Now()
+	emitSFTPProgress(deps, base)
+
+	written, derr := mgr.SFTPDownloadToLocalFileWithProgress(ctx, hostID, remotePath, cleanLocal, makeSFTPProgressEmitter(deps, base, start))
+	if derr != nil {
+		final := base
+		if errors.Is(derr, context.Canceled) {
+			final.Status = "cancelled"
+		} else {
+			final.Status = "error"
+			final.Error = wrapTOFU(derr).Error()
+		}
+		emitSFTPProgress(deps, final)
+		return wrapTOFU(derr)
+	}
+	doneEv := base
+	doneEv.Status = "completed"
+	doneEv.BytesDone = written
+	doneEv.TotalBytes = written
+	doneEv.Percent = 100
+	if elapsed := time.Since(start).Seconds(); elapsed > 0 && written > 0 {
+		doneEv.BytesPerSecond = int64(float64(written) / elapsed)
+	}
+	emitSFTPProgress(deps, doneEv)
+	return nil
+}
+
+// CancelSFTPTransfer cancels an in-flight SFTP download or upload by transfer ID.
+func (api *SSHAPI) CancelSFTPTransfer(transferID string) bool {
+	return api.m.cancelSFTPTransfer(strings.TrimSpace(transferID))
 }
 
 func (api *SSHAPI) ListSnippets() ([]store.Snippet, error) {

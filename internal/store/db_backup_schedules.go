@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -60,7 +61,7 @@ func (d *DB) MigrateDBBackupSchedules() error {
 		updated_at TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS idx_db_backup_schedules_conn ON db_backup_schedules(connection_id);`
-		_, err := d.sql.Exec(ddl)
+		_, err := d.sql.ExecContext(context.Background(), ddl)
 		return err
 	})
 }
@@ -131,7 +132,7 @@ func (d *DB) SaveDBBackupSchedule(s DBBackupSchedule) error {
 	if s.Enabled {
 		en = 1
 	}
-	_, err := d.sql.Exec(`
+	_, err := d.sql.ExecContext(context.Background(), `
 		INSERT INTO db_backup_schedules (
 			id, connection_id, label, cron, backup_dir, retention,
 			passphrase_ref, enabled, last_run_at, last_status, last_error,
@@ -160,7 +161,7 @@ func (d *DB) GetDBBackupSchedule(id string) (DBBackupSchedule, bool, error) {
 	}
 	var s DBBackupSchedule
 	var en int
-	err := d.sql.QueryRow(`
+	err := d.sql.QueryRowContext(context.Background(), `
 		SELECT id, connection_id, label, cron, backup_dir, retention,
 		       passphrase_ref, enabled, last_run_at, last_status, last_error,
 		       last_backup, created_at, updated_at
@@ -190,13 +191,13 @@ func (d *DB) ListDBBackupSchedules(connID string) ([]DBBackupSchedule, error) {
 		err  error
 	)
 	if trimmed == "" {
-		rows, err = d.sql.Query(`
+		rows, err = d.sql.QueryContext(context.Background(), `
 			SELECT id, connection_id, label, cron, backup_dir, retention,
 			       passphrase_ref, enabled, last_run_at, last_status, last_error,
 			       last_backup, created_at, updated_at
 			FROM db_backup_schedules ORDER BY label, id`)
 	} else {
-		rows, err = d.sql.Query(`
+		rows, err = d.sql.QueryContext(context.Background(), `
 			SELECT id, connection_id, label, cron, backup_dir, retention,
 			       passphrase_ref, enabled, last_run_at, last_status, last_error,
 			       last_backup, created_at, updated_at
@@ -233,7 +234,7 @@ func (d *DB) RecordDBBackupScheduleRun(id, status, lastErr, lastBackup, runAt st
 	if strings.TrimSpace(lastBackup) != "" {
 		backupBase = filepath.Base(strings.TrimSpace(lastBackup))
 	}
-	_, err := d.sql.Exec(`
+	_, err := d.sql.ExecContext(context.Background(), `
 		UPDATE db_backup_schedules
 		SET last_run_at = ?, last_status = ?, last_error = ?, last_backup = ?, updated_at = ?
 		WHERE id = ?`,
@@ -252,6 +253,6 @@ func (d *DB) DeleteDBBackupSchedule(id string) error {
 	if err := d.MigrateDBBackupSchedules(); err != nil {
 		return err
 	}
-	_, err := d.sql.Exec(`DELETE FROM db_backup_schedules WHERE id = ?`, strings.TrimSpace(id))
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM db_backup_schedules WHERE id = ?`, strings.TrimSpace(id))
 	return err
 }

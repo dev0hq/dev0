@@ -51,7 +51,7 @@ func (api *DBAPI) ListSavedQueries(connID string) ([]SavedQuery, error) {
 		query = `SELECT id, folder, title, conn_id, sql_text, updated_at FROM saved_queries WHERE conn_id = ? OR conn_id = '' ORDER BY folder, title, id`
 		args = []any{trimmed}
 	}
-	rows, err := deps.DB.SQL().Query(query, args...)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func (api *DBAPI) SaveQuery(q SavedQuery) (SavedQuery, error) {
 		q.ID = id
 	}
 	q.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO saved_queries (id, folder, title, conn_id, sql_text, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
@@ -116,7 +116,7 @@ func (api *DBAPI) DeleteSavedQuery(id string) error {
 	if trimmed == "" {
 		return fmt.Errorf("saved query id is required")
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM saved_queries WHERE id = ?`, trimmed)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM saved_queries WHERE id = ?`, trimmed)
 	return err
 }
 

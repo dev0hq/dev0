@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -312,7 +313,7 @@ func (api *RemotesAPI) ListRemotes() ([]remote.Devbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := sqlDB.Query(
+	rows, err := sqlDB.QueryContext(context.Background(),
 		`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json, updated_at, schema_version, ssh_host_fingerprint
 		 FROM remote_devboxes ORDER BY name, id`,
 	)
@@ -378,7 +379,7 @@ func (api *RemotesAPI) SaveRemote(box remote.Devbox) (remote.Devbox, error) {
 	if err != nil {
 		return remote.Devbox{}, err
 	}
-	_, err = sqlDB.Exec(
+	_, err = sqlDB.ExecContext(context.Background(),
 		`INSERT INTO remote_devboxes (id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json, updated_at, schema_version, ssh_host_fingerprint)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
@@ -410,10 +411,10 @@ func (api *RemotesAPI) DeleteRemote(id string) error {
 	if cleanID == "" || remote.HasControlChars(cleanID) {
 		return fmt.Errorf("invalid devbox id %q", id)
 	}
-	if _, err := sqlDB.Exec(`DELETE FROM trusted_remotes WHERE id = ?`, cleanID); err != nil {
+	if _, err := sqlDB.ExecContext(context.Background(), `DELETE FROM trusted_remotes WHERE id = ?`, cleanID); err != nil {
 		return err
 	}
-	if _, err := sqlDB.Exec(`DELETE FROM remote_devboxes WHERE id = ?`, cleanID); err != nil {
+	if _, err := sqlDB.ExecContext(context.Background(), `DELETE FROM remote_devboxes WHERE id = ?`, cleanID); err != nil {
 		return err
 	}
 	return nil

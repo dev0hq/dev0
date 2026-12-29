@@ -152,7 +152,7 @@
     <div class="editor-controls">
       {#if editIsMultiline}
         <textarea
-          use:autofocusNode
+          {@attach autofocusNode}
           class="ui-textarea mono flex-1 editor-ta"
           aria-label={`New value for ${activeTable}.${editCell.col}`}
           disabled={editCell.isNull}
@@ -166,7 +166,7 @@
           }}></textarea>
       {:else}
         <input
-          use:autofocusNode
+          {@attach autofocusNode}
           class="ui-input mono flex-1"
           aria-label={`New value for ${activeTable}.${editCell.col}`}
           disabled={editCell.isNull}

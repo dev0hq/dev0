@@ -60,13 +60,12 @@
   {:else}
     {#each rows as row, idx (row.key)}
       {#if idx === 0 || rows[idx - 1].group !== row.group}
-        <div class="group-head" class:group-sep={idx > 0}>{row.group}</div>
+        <div class={['group-head', { 'group-sep': Boolean(idx > 0) }]}>{row.group}</div>
       {/if}
       <button
         bind:this={itemEls[idx]}
         id={`cmd-opt-${idx}`}
-        class="item"
-        class:sel={idx === activeIdx}
+        class={['item', { sel: Boolean(idx === activeIdx) }]}
         role="option"
         aria-selected={idx === activeIdx}
         disabled={wsBusy}

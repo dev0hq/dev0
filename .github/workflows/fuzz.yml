@@ -71,7 +71,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run Go fuzz shard ${{ matrix.shard }} (15 targets, 30s each)
+      - name: Run Go fuzz shard ${{ matrix.shard }} (18 targets, 30s each)
         env:
           SHARD: ${{ matrix.shard }}
         run: |
@@ -94,6 +94,9 @@ jobs:
                 "./internal/httpclient:FuzzGRPCProtoWire"
                 "./internal/db:FuzzDecryptBackupStreamV2"
                 "./internal/redisx:FuzzRedisSnapshotDiff"
+                "./internal/mailpit:FuzzSMTPFallback"
+                "./internal/config:FuzzConfigSchemaV8"
+                "./internal/db:FuzzParquetReader"
               )
               ;;
             1)
@@ -113,6 +116,9 @@ jobs:
                 "./internal/daemon:FuzzDaemonIPCv8"
                 "./internal/plugins:FuzzPluginDBStreamV6"
                 "./internal/config:FuzzWorkspaceManifestV7"
+                "./internal/db:FuzzFileAnalytics"
+                "./internal/config:FuzzWorkspaceManifestV8"
+                "./internal/db:FuzzCDCEventParser"
               )
               ;;
             2)
@@ -132,6 +138,9 @@ jobs:
                 "./internal/httpclient:FuzzParseSetCookieHeaders"
                 "./internal/httpclient:FuzzParseGraphQLWSFrame"
                 "./internal/downloader:FuzzRuntimeFeedAndZipPath"
+                "./internal/db:FuzzPlanDrift"
+                "./internal/plugins:FuzzPluginProtocolV7"
+                "./internal/app:FuzzMCPv4Streamable"
               )
               ;;
             3)
@@ -151,6 +160,9 @@ jobs:
                 "./internal/db:FuzzDiffExplainPlans"
                 "./internal/logs:FuzzLogExportSanitize"
                 "./internal/db:FuzzSQLLexerDialect"
+                "./internal/httpclient:FuzzGRPCProtoSchema"
+                "./internal/db:FuzzSQLReadOnlyAllowlist"
+                "./internal/app:FuzzCoUpdateManifest"
               )
               ;;
             *)

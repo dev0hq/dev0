@@ -539,6 +539,7 @@ func parseSemverParts(v string) [3]int {
 		}
 		n, err := strconv.Atoi(s)
 		if err == nil {
+			// #nosec G602 -- Guarded by i >= 3 break above (parts is [3]int).
 			parts[i] = n
 		}
 	}

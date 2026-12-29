@@ -9,6 +9,18 @@
   const sites = $derived(ctx.getData<Site[]>('sites', []));
   const watchers = $derived(ctx.getData<WatcherStatus[]>('watchers', []));
   const shareTunnels = $derived(ctx.getData<ShareTunnelInfo[]>('shareTunnels', []));
+  const hasStartingTunnel = $derived(shareTunnels.some((t) => t.status === 'starting'));
+
+  $effect(() => {
+    if (!hasStartingTunnel) return;
+    const timer = window.setInterval(() => {
+      void sitesApi
+        .listShareTunnels()
+        .then((list) => ctx.setData('shareTunnels', list))
+        .catch((err) => ctx.pushLog('share', 'warn', String(err)));
+    }, 1500);
+    return () => window.clearInterval(timer);
+  });
 
   async function refreshAll() {
     await Promise.all([

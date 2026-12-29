@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"archive/zip"
+	"context"
 	// #nosec G505 -- WordPress.org downloads API publishes SHA-1 archive checksums.
 	"crypto/sha1"
 	"encoding/hex"
@@ -43,7 +44,11 @@ func downloadWPArchive(client *http.Client, zipURL, sha1URL string) (string, err
 	}
 	var expectedSHA1 string
 	if sha1URL != "" {
-		sResp, err := client.Get(sha1URL)
+		sReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, sha1URL, nil)
+		if err != nil {
+			return "", fmt.Errorf("fetch wordpress sha1: %w", err)
+		}
+		sResp, err := client.Do(sReq)
 		if err != nil {
 			return "", fmt.Errorf("fetch wordpress sha1: %w", err)
 		}
@@ -75,7 +80,11 @@ func downloadWPArchive(client *http.Client, zipURL, sha1URL string) (string, err
 		expectedSHA1 = cand
 	}
 
-	resp, err := client.Get(zipURL)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, zipURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}

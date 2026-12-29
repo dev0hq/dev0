@@ -47,7 +47,7 @@
 <div class="term-tabbar">
   <div class="term-tabs" role="tablist" aria-label="Local terminal tabs">
     {#each tabs as tab, idx (tab.id)}
-      <div class="term-tab-wrap" class:active={tab.id === activeTabId}>
+      <div class={['term-tab-wrap', { active: Boolean(tab.id === activeTabId) }]}>
         {#if renamingTabId === tab.id}
           <input
             id="term-rename-{tab.id}"

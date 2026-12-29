@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -74,14 +75,14 @@ func (m *RedisModule) recordConsoleHistory(deps Deps, connID, commandLine string
 		okInt = 1
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := deps.DB.SQL().Exec(
+	_, err := deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO redis_console_history (connection_id, command_text, ok, executed_at) VALUES (?, ?, ?, ?)`,
 		cid, redacted, okInt, now,
 	)
 	if err != nil {
 		return
 	}
-	_, _ = deps.DB.SQL().Exec(
+	_, _ = deps.DB.SQL().ExecContext(context.Background(),
 		`DELETE FROM redis_console_history
 		 WHERE connection_id = ?
 		   AND id NOT IN (SELECT id FROM redis_console_history WHERE connection_id = ? ORDER BY id DESC LIMIT ?)`,
@@ -195,7 +196,7 @@ func (api *RedisAPI) RedisConsoleHistory(connID string, limit int) ([]RedisConso
 	if limit <= 0 || limit > maxRedisConsoleHistoryEntries {
 		limit = maxRedisConsoleHistoryEntries
 	}
-	rows, err := deps.DB.SQL().Query(
+	rows, err := deps.DB.SQL().QueryContext(context.Background(),
 		`SELECT id, connection_id, command_text, ok, executed_at
 		 FROM redis_console_history
 		 WHERE connection_id = ?
@@ -233,7 +234,7 @@ func (api *RedisAPI) ClearRedisConsoleHistory(connID string) error {
 	if cid == "" {
 		return nil
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM redis_console_history WHERE connection_id = ?`, cid)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM redis_console_history WHERE connection_id = ?`, cid)
 	return err
 }
 

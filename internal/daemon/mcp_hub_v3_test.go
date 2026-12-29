@@ -189,22 +189,43 @@ waitReq2:
 		t.Fatalf("expected fail-closed abort on last approver disconnect, got=%s called=%d", abortResp, backend.called)
 	}
 
-	// Verify /mcp/events SSE notification fan-out.
+	// Verify legacy /mcp/events SSE endpoint is retired (410 Gone) and unified GET /mcp delivers notifications.
+	retiredReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, st.URL+"/events", nil)
+	retiredReq.Header.Set("Authorization", "Bearer "+token)
+	retiredResp, err := http.DefaultClient.Do(retiredReq)
+	if err != nil {
+		t.Fatalf("GET /mcp/events: %v", err)
+	}
+	_ = retiredResp.Body.Close()
+	if retiredResp.StatusCode != http.StatusGone {
+		t.Fatalf("expected 410 Gone for retired /mcp/events, got %d", retiredResp.StatusCode)
+	}
+
 	sseCtx, sseCancel := context.WithCancel(context.Background())
 	defer sseCancel()
-	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, st.URL+"/events", nil)
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, st.URL, nil)
 	sseReq.Header.Set("Authorization", "Bearer "+token)
+	sseReq.Header.Set("Accept", "text/event-stream")
 	sseResp, err := http.DefaultClient.Do(sseReq)
 	if err != nil || sseResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /mcp/events failed: resp=%v err=%v", sseResp, err)
+		t.Fatalf("GET /mcp SSE failed: resp=%v err=%v", sseResp, err)
 	}
 	defer func() { _ = sseResp.Body.Close() }()
 	if n, err := hub.Notify(MCPNotifyToolsListChanged, nil); err != nil || n != 1 {
 		t.Fatalf("Notify got n=%d err=%v", n, err)
 	}
 	sc := bufio.NewScanner(sseResp.Body)
-	if !sc.Scan() || !strings.Contains(sc.Text(), MCPNotifyToolsListChanged) {
-		t.Fatalf("expected tools/list_changed SSE frame, got %q", sc.Text())
+	var sseLines []string
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			break
+		}
+		sseLines = append(sseLines, line)
+	}
+	joined := strings.Join(sseLines, "\n")
+	if !strings.Contains(joined, "event: message") || !strings.Contains(joined, "id: ") || !strings.Contains(joined, MCPNotifyToolsListChanged) {
+		t.Fatalf("expected event: message + id + tools/list_changed SSE frame, got %q", joined)
 	}
 }
 

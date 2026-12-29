@@ -6,7 +6,7 @@
   import { copyText, loadPref, savePref } from '../lib/ui';
   import { makeWindowInstanceTag, shouldHandleWindowEvent } from '../lib/window';
   import { sshApi } from '../modules/ssh/api';
-  import type { SSHHost, SSHTunnelStatus } from '../lib/types';
+  import type { SFTPTransferProgress, SSHHost, SSHTunnelStatus } from '../lib/types';
   import SshDrawerHost from './ssh/SshDrawerHost.svelte';
   import SshModalsHost from './ssh/SshModalsHost.svelte';
   import SshSessionSidebar from './ssh/SshSessionSidebar.svelte';
@@ -204,9 +204,14 @@
   let offCtxAction: (() => void) | null = null;
   let offTunnelsChanged: (() => void) | null = null;
   let offHostState: (() => void) | null = null;
+  let offSftpProgress: (() => void) | null = null;
   onMount(() => {
     void res.refresh(true, false);
     if (isDesktop) {
+      offSftpProgress = Events.On('ssh:sftp-progress', (event) => {
+        const ev = event.data as SFTPTransferProgress | undefined;
+        if (ev) sftp.handleTransferProgress(ev);
+      });
       offTunnelsChanged = Events.On('ssh:tunnels-changed', (event) => {
         const list = Array.isArray(event.data) ? (event.data as SSHTunnelStatus[]) : null;
         if (list) res.setTunnelsFromEvent(list);
@@ -246,6 +251,8 @@
     offTunnelsChanged = null;
     offHostState?.();
     offHostState = null;
+    offSftpProgress?.();
+    offSftpProgress = null;
   });
 </script>
 

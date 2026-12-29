@@ -81,7 +81,73 @@ func (f *fakeAppPTYBackend) CloseAll() {
 	}
 }
 
-func TestMCPDaemonV3FailClosedAndSSENotifications(t *testing.T) {
+type stubAppMCPBackend struct{}
+
+func (b *stubAppMCPBackend) Version() string { return "9.2.0-test" }
+func (b *stubAppMCPBackend) ListTools() []daemon.MCPToolSpec {
+	return []daemon.MCPToolSpec{{Name: "service_restart", Mutating: true, InputSchema: map[string]any{"type": "object"}}}
+}
+func (b *stubAppMCPBackend) CallTool(_ context.Context, _ string, _ map[string]any) (any, error) {
+	return map[string]any{"ok": true}, nil
+}
+func (b *stubAppMCPBackend) ListResources() []daemon.MCPResourceSpec {
+	return []daemon.MCPResourceSpec{{URI: "dev0://topology", Name: "Topology", MimeType: "application/json"}}
+}
+func (b *stubAppMCPBackend) ReadResource(_ context.Context, uri string) (any, error) {
+	return map[string]any{"uri": uri}, nil
+}
+func (b *stubAppMCPBackend) ListPrompts() []daemon.MCPPromptSpec { return nil }
+func (b *stubAppMCPBackend) GetPrompt(string, map[string]string) (map[string]any, error) {
+	return nil, errors.New("not found")
+}
+func (b *stubAppMCPBackend) IsProdCall(string, json.RawMessage) bool { return false }
+func (b *stubAppMCPBackend) Audit(string, string, string, string)    {}
+
+func TestMCPDaemonHubFailClosedAndSSENotifications(t *testing.T) {
+	ep := testTopEndpoint(t)
+	ln, err := daemon.Listen(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := daemon.NewServer(daemon.ServerConfig{Version: "9.2.0-test", Endpoint: ep})
+	hub := daemon.NewMCPHubV3(daemon.MCPHubV3Config{
+		Owned:     true,
+		Mode:      daemon.MCPModeInteractiveWrite,
+		Backend:   &stubAppMCPBackend{},
+		IPCServer: srv,
+		Redact:    store.Redact,
+	})
+	if err := srv.Register("mcp.hub.start", func(_ context.Context, params json.RawMessage) (any, error) {
+		var req struct {
+			Mode string `json:"mode"`
+			Port int    `json:"port"`
+		}
+		_ = json.Unmarshal(params, &req)
+		st, tok, sErr := hub.Start(req.Mode, req.Port)
+		if sErr != nil {
+			return nil, sErr
+		}
+		return map[string]any{"status": st, "token": tok}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Register("mcp.hub.stop", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return hub.Status(), hub.Stop()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.RegisterIPCv7Handlers(srv, daemon.IPCv7Deps{MCP: hub}); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.RegisterIPCv8Handlers(srv, daemon.IPCv8Deps{MCP: hub}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
+
 	p, err := config.ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
 	if err != nil {
 		t.Fatal(err)
@@ -89,6 +155,8 @@ func TestMCPDaemonV3FailClosedAndSSENotifications(t *testing.T) {
 	_ = p.EnsureDirs()
 	cfg := config.Defaults(p)
 	cfg.MCP.Enabled = true
+	cfg.Daemon.Enabled = true
+	cfg.Daemon.OwnMCP = true
 	db, err := store.Open(p.Database)
 	if err != nil {
 		t.Fatal(err)
@@ -100,31 +168,16 @@ func TestMCPDaemonV3FailClosedAndSSENotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { a.host.CloseAll() })
+	a.mcpHub().daemonEndpoint = ep
 
-	var deniedAudits []MCPAuditEntry
-	ctrl := NewMCPDaemonV3(MCPDaemonV3Config{
-		Owned: true,
-		Mode:  MCPModeInteractiveWrite,
-		App:   a,
-		AuditLogFn: func(e MCPAuditEntry) {
-			deniedAudits = append(deniedAudits, e)
-		},
-	})
-	st, token, err := ctrl.Start(MCPModeInteractiveWrite, 0)
+	// Start via App API which routes transparently to dev0d IPC mcp.hub.start when ownMCP=true.
+	st, token, err := a.StartMCPLoopbackServer(MCPModeInteractiveWrite)
 	if err != nil || !st.Running || token == "" || st.ApproverConnected {
-		t.Fatalf("ctrl.Start got st=%+v tokenLen=%d err=%v", st, len(token), err)
+		t.Fatalf("StartMCPLoopbackServer via daemon got st=%+v tokenLen=%d err=%v", st, len(token), err)
 	}
-	t.Cleanup(func() { _ = ctrl.Stop() })
+	t.Cleanup(func() { _ = a.StopMCPLoopbackServer() })
 
 	// Mutating call MUST fail closed with ErrMCPNoGUIApprover when no GUI approver is attached.
-	if err := ctrl.RequireGUIApprover("service_restart"); !errors.Is(err, ErrMCPNoGUIApprover) {
-		t.Fatalf("expected ErrMCPNoGUIApprover, got %v", err)
-	}
-	if len(deniedAudits) != 1 || deniedAudits[0].Status != "denied" {
-		t.Fatalf("expected denied audit entry, got %+v", deniedAudits)
-	}
-
-	// Verify HTTP POST /mcp also returns ErrMCPNoGUIApprover in interactive-write with no approver.
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"service_restart","arguments":{"serviceId":"nginx"}}}`
 	req, _ := http.NewRequest(http.MethodPost, st.URL, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -140,49 +193,48 @@ func TestMCPDaemonV3FailClosedAndSSENotifications(t *testing.T) {
 		t.Fatalf("expected ErrMCPNoGUIApprover over HTTP /mcp, got %s", buf.String())
 	}
 
-	// Register then unregister approver; fail-closed must resume immediately when count drops to 0.
-	if n, err := ctrl.RegisterApprover("win-main"); err != nil || n != 1 || !ctrl.HasApprover() {
-		t.Fatalf("RegisterApprover got n=%d err=%v", n, err)
-	}
-	if n := ctrl.UnregisterApprover("win-main"); n != 0 || ctrl.HasApprover() {
-		t.Fatalf("UnregisterApprover got n=%d", n)
-	}
-	if err := ctrl.RequireGUIApprover("db_write_query"); !errors.Is(err, ErrMCPNoGUIApprover) {
-		t.Fatalf("expected fail-closed after unregister, got %v", err)
+	// Verify GetMCPHubStatus routes to daemon.
+	liveSt := a.GetMCPHubStatus()
+	if !liveSt.Running || liveSt.URL != st.URL {
+		t.Fatalf("expected GetMCPHubStatus to mirror daemon hub, got %+v", liveSt)
 	}
 
-	// Subscribe to SSE /mcp/events and verify both MCP v3 notifications arrive.
+	// Subscribe to unified Streamable HTTP GET /mcp and verify both MCP notifications arrive with event: message and id:.
 	sseCtx, sseCancel := context.WithCancel(context.Background())
 	defer sseCancel()
-	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, st.URL+"/events", nil)
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, st.URL, nil)
 	sseReq.Header.Set("Authorization", "Bearer "+token)
+	sseReq.Header.Set("Accept", "text/event-stream")
 	sseResp, err := http.DefaultClient.Do(sseReq)
 	if err != nil || sseResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /mcp/events failed: resp=%v err=%v", sseResp, err)
+		t.Fatalf("GET /mcp SSE failed: resp=%v err=%v", sseResp, err)
 	}
 	defer func() { _ = sseResp.Body.Close() }()
 
-	if n, err := ctrl.Notify(MCPNotifyToolsListChanged, nil); err != nil || n != 1 {
+	if n, err := hub.Notify(MCPNotifyToolsListChanged, nil); err != nil || n != 1 {
 		t.Fatalf("Notify tools/list_changed got n=%d err=%v", n, err)
 	}
-	if n, err := ctrl.Notify(MCPNotifyResourcesUpdated, json.RawMessage(`{"uri":"dev0://topology"}`)); err != nil || n != 1 {
+	if n, err := hub.Notify(MCPNotifyResourcesUpdated, json.RawMessage(`{"uri":"dev0://topology"}`)); err != nil || n != 1 {
 		t.Fatalf("Notify resources/updated got n=%d err=%v", n, err)
 	}
 
 	scanner := bufio.NewScanner(sseResp.Body)
-	var lines []string
+	var dataLines []string
+	var idLines []string
 	deadline := time.Now().Add(2 * time.Second)
-	for len(lines) < 2 && time.Now().Before(deadline) {
+	for len(dataLines) < 2 && time.Now().Before(deadline) {
 		if !scanner.Scan() {
 			break
 		}
 		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(line, "data: ") {
-			lines = append(lines, strings.TrimPrefix(line, "data: "))
+		if strings.HasPrefix(line, "id: ") {
+			idLines = append(idLines, line)
+		} else if strings.HasPrefix(line, "data: ") {
+			dataLines = append(dataLines, strings.TrimPrefix(line, "data: "))
 		}
 	}
-	if len(lines) != 2 || !strings.Contains(lines[0], MCPNotifyToolsListChanged) || !strings.Contains(lines[1], MCPNotifyResourcesUpdated) {
-		t.Fatalf("unexpected SSE notifications: %v", lines)
+	if len(dataLines) != 2 || len(idLines) != 2 || !strings.Contains(dataLines[0], MCPNotifyToolsListChanged) || !strings.Contains(dataLines[1], MCPNotifyResourcesUpdated) {
+		t.Fatalf("unexpected SSE notifications: data=%v ids=%v", dataLines, idLines)
 	}
 }
 

@@ -126,7 +126,8 @@ func RegisterPTYHandlers(srv *Server, mux *PTYMux) error {
 				return nil
 			case chunk, ok := <-ch:
 				if !ok {
-					return send(nil, true)
+					ev, _ := mux.ExitEvent(id)
+					return send(ev, true)
 				}
 				if err := send(PTYDataEvent{ID: id, DataBase64: base64.StdEncoding.EncodeToString(chunk)}, false); err != nil {
 					return err
@@ -182,17 +183,14 @@ func (c *Client) KillPTY(ctx context.Context, id string) error {
 	return c.Call(ctx, "pty.kill", map[string]string{"id": id}, nil)
 }
 
-// StreamPTY opens a multiplexed IPC v7 `pty.stream` for session id. Callers must close
-// both the returned MuxStream and MuxConn when detaching.
+// StreamPTY opens a credit-bounded multiplexed IPC v8 `pty.stream` for session id using
+// DefaultStreamInitialCredits. Callers must replenish credits via MuxStream.GrantCredits
+// while consuming long streams and close both the returned MuxStream and MuxConn when detaching.
 func (c *Client) StreamPTY(ctx context.Context, p PTYAttachParams) (*MuxConn, *MuxStream, error) {
-	muxConn, err := c.DialMux(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	st, err := muxConn.OpenStream(ctx, "pty.stream", p)
-	if err != nil {
-		_ = muxConn.Close()
-		return nil, nil, err
-	}
-	return muxConn, st, nil
+	return c.StreamPTYWithCredits(ctx, p, DefaultStreamInitialCredits)
+}
+
+// StreamPTYWithCredits opens a multiplexed IPC v8 `pty.stream` with explicit flow-control credits.
+func (c *Client) StreamPTYWithCredits(ctx context.Context, p PTYAttachParams, initialCredits int) (*MuxConn, *MuxStream, error) {
+	return c.OpenCreditStream(ctx, "pty.stream", p, initialCredits)
 }

@@ -1,14 +1,18 @@
 <script lang="ts">
   import { UiButton, UiDropdownMenu, type UiMenuItem } from '../ui';
+  import type { SMTPFallbackStatus } from '../../modules/services/api';
 
   interface Props {
     isLoopback: boolean;
+    fallbackStatus: SMTPFallbackStatus;
+    fallbackBusy: boolean;
     totalCount: number;
     unreadCount: number;
     autoPoll: boolean;
     busy: boolean;
     canAudit: boolean;
     inboxMenuItems: UiMenuItem[];
+    onToggleFallback: () => void;
     onAudit: () => void;
     onRefresh: () => void;
     onClose: () => void;
@@ -16,12 +20,15 @@
 
   let {
     isLoopback,
+    fallbackStatus,
+    fallbackBusy,
     totalCount,
     unreadCount,
     autoPoll,
     busy,
     canAudit,
     inboxMenuItems,
+    onToggleFallback,
     onAudit,
     onRefresh,
     onClose,
@@ -31,7 +38,13 @@
 <div class="mhead">
   <div class="head-left">
     <strong class="modal-title">Mailpit inbox</strong>
-    <span class="mono muted port-label">{isLoopback ? '127.0.0.1:8025' : 'Remote Mailpit'}</span>
+    <span class="mono muted port-label">
+      {fallbackStatus.running
+        ? `SMTP fallback ${fallbackStatus.addr || `127.0.0.1:${fallbackStatus.port}`}`
+        : isLoopback
+          ? '127.0.0.1:8025'
+          : 'Remote Mailpit'}
+    </span>
     {#if totalCount > 0}
       <span class="badge off">{unreadCount} unread / {totalCount}</span>
     {/if}
@@ -40,6 +53,18 @@
     {/if}
   </div>
   <div class="row-gap-sm">
+    <UiButton
+      size="sm"
+      variant={fallbackStatus.running ? 'default' : 'ghost'}
+      loading={fallbackBusy}
+      disabled={fallbackBusy}
+      title={fallbackStatus.running
+        ? 'Stop built-in pure-Go SMTP capture server'
+        : 'Start built-in zero-binary SMTP capture on 127.0.0.1:1025'}
+      onclick={onToggleFallback}
+    >
+      {fallbackStatus.running ? 'Stop SMTP' : 'Start SMTP'}
+    </UiButton>
     {#if canAudit}
       <UiButton size="sm" variant="ghost" onclick={onAudit}>Audit HTML</UiButton>
     {/if}

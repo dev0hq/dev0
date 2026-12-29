@@ -201,6 +201,20 @@ export function ExportRequestTraceBundle(traceID: string): $CancellablePromise<s
 }
 
 /**
+ * ExportRequestTraceChrome serializes a redacted, size-bounded Chrome Trace Event JSON document for traceID.
+ */
+export function ExportRequestTraceChrome(traceID: string): $CancellablePromise<string> {
+    return $Call.ByID(4148565026, traceID);
+}
+
+/**
+ * ExportRequestTraceOTLP serializes a redacted, size-bounded OpenTelemetry OTLP/JSON document for traceID.
+ */
+export function ExportRequestTraceOTLP(traceID: string): $CancellablePromise<string> {
+    return $Call.ByID(1765989879, traceID);
+}
+
+/**
  * ExtractHTTPResponseVars evaluates jsonpath, header, and regex extractors against an HTTP response.
  */
 export function ExtractHTTPResponseVars(status: number, headers: { [_ in string]?: string }, body: string, rules: httpclient$0.ResponseExtractorRule[]): $CancellablePromise<{ [_ in string]?: string }> {

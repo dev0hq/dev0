@@ -503,7 +503,14 @@ func (api *DBAPI) PreviewDBImportFile(filePath, format string) (db.ImportPreview
 	if _, _, err := api.m.state(); err != nil {
 		return db.ImportPreview{}, err
 	}
-	clean, err := canonicalPath(filePath)
+	rawAbs, err := filepath.Abs(strings.TrimSpace(filePath))
+	if err != nil {
+		return db.ImportPreview{}, err
+	}
+	if err := rejectSymlink(rawAbs); err != nil {
+		return db.ImportPreview{}, err
+	}
+	clean, err := canonicalPath(rawAbs)
 	if err != nil {
 		return db.ImportPreview{}, err
 	}
@@ -518,7 +525,14 @@ func (api *DBAPI) ImportDBTableData(req db.ImportDataRequest) (db.ImportDataResu
 	if err != nil {
 		return db.ImportDataResult{}, err
 	}
-	clean, err := canonicalPath(req.FilePath)
+	rawAbs, err := filepath.Abs(strings.TrimSpace(req.FilePath))
+	if err != nil {
+		return db.ImportDataResult{}, err
+	}
+	if err := rejectSymlink(rawAbs); err != nil {
+		return db.ImportDataResult{}, err
+	}
+	clean, err := canonicalPath(rawAbs)
 	if err != nil {
 		return db.ImportDataResult{}, err
 	}
@@ -527,7 +541,11 @@ func (api *DBAPI) ImportDBTableData(req db.ImportDataRequest) (db.ImportDataResu
 	if err != nil {
 		return db.ImportDataResult{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	parentCtx := deps.StopCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 2*time.Minute)
 	defer cancel()
 	res, err := sqlMgr.ImportDataFile(ctx, c, pw, req)
 	if err == nil {

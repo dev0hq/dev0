@@ -130,7 +130,8 @@ func (m *Manager) StartTunnel(id, hostID string, localPort int, remoteAddr strin
 	_ = m.StopTunnel(id)
 
 	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
-	ln, err := net.Listen("tcp", localAddr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", localAddr)
 	if err != nil {
 		return TunnelStatus{}, err
 	}
@@ -200,13 +201,7 @@ func (m *Manager) StartTunnel(id, hostID string, localPort int, remoteAddr strin
 					at.removeConn(rc)
 					_ = rc.Close()
 				}()
-				done := make(chan struct{}, 2)
-				go func() { _, _ = io.Copy(rc, lc); done <- struct{}{} }()
-				go func() { _, _ = io.Copy(lc, rc); done <- struct{}{} }()
-				select {
-				case <-done:
-				case <-at.ctx.Done():
-				}
+				bridgeTunnelConns(at.ctx, lc, rc)
 			}(localConn)
 		}
 	}()
@@ -301,13 +296,7 @@ func (m *Manager) StartRemoteTunnel(id, hostID string, remotePort int, localAddr
 					at.removeConn(lc)
 					_ = lc.Close()
 				}()
-				done := make(chan struct{}, 2)
-				go func() { _, _ = io.Copy(lc, rc); done <- struct{}{} }()
-				go func() { _, _ = io.Copy(rc, lc); done <- struct{}{} }()
-				select {
-				case <-done:
-				case <-at.ctx.Done():
-				}
+				bridgeTunnelConns(at.ctx, rc, lc)
 			}(remoteConn)
 		}
 	}()
@@ -322,7 +311,8 @@ func (m *Manager) StartSOCKSTunnel(id, hostID string, localPort int) (TunnelStat
 	_ = m.StopTunnel(id)
 
 	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
-	ln, err := net.Listen("tcp", localAddr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", localAddr)
 	if err != nil {
 		return TunnelStatus{}, err
 	}
@@ -400,17 +390,43 @@ func (m *Manager) StartSOCKSTunnel(id, hostID string, localPort int) (TunnelStat
 				if _, err := c.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); err != nil {
 					return
 				}
-				done := make(chan struct{}, 2)
-				go func() { _, _ = io.Copy(rc, c); done <- struct{}{} }()
-				go func() { _, _ = io.Copy(c, rc); done <- struct{}{} }()
-				select {
-				case <-done:
-				case <-at.ctx.Done():
-				}
+				bridgeTunnelConns(at.ctx, c, rc)
 			}(lc)
 		}
 	}()
 	return at.status, nil
+}
+
+func bridgeTunnelConns(ctx context.Context, a, b net.Conn) {
+	halfClose := func(c net.Conn) {
+		if hw, ok := c.(interface{ CloseWrite() error }); ok {
+			_ = hw.CloseWrite()
+		}
+	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(b, a)
+		halfClose(b)
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(a, b)
+		halfClose(a)
+	}()
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		_ = a.Close()
+		_ = b.Close()
+		<-done
+	}
 }
 
 func negotiateSOCKS5(c net.Conn) (string, bool) {

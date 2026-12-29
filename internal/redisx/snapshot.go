@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -94,7 +95,7 @@ func redactSnapshotPreview(key, val string) (preview, hash string, redacted bool
 	if scrubbed != val {
 		redacted = true
 	}
-	sum := sha256.Sum256([]byte(val))
+	sum := sha256.Sum256([]byte(scrubbed))
 	hash = hex.EncodeToString(sum[:8])
 	if len(scrubbed) > maxSnapshotPreview {
 		scrubbed = scrubbed[:maxSnapshotPreview] + "…"
@@ -347,26 +348,71 @@ func (c *Client) CaptureKeyspaceSnapshot(ctx context.Context, conn store.DBConne
 	}, nil
 }
 
+func isDarwinSystemRootSymlink(p string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	if p != "/var" && p != "/tmp" && p != "/etc" {
+		return false
+	}
+	target, err := os.Readlink(p)
+	if err != nil {
+		return false
+	}
+	return strings.TrimPrefix(filepath.Clean(target), "/") == "private"+p
+}
+
+func validateSnapshotPath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\x00\r\n") {
+		return "", fmt.Errorf("invalid snapshot file path")
+	}
+	if strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, `//`) {
+		return "", fmt.Errorf("refusing UNC snapshot path")
+	}
+	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", fmt.Errorf("refusing path traversal in snapshot path")
+		}
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid snapshot file path: %w", err)
+	}
+	cleanAbs := filepath.Clean(abs)
+	cur := cleanAbs
+	for {
+		if info, lerr := os.Lstat(cur); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			if cur == cleanAbs || !isDarwinSystemRootSymlink(cur) {
+				return "", fmt.Errorf("refusing symlink snapshot path %q", cur)
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return cleanAbs, nil
+}
+
 // WriteKeyspaceSnapshotFile atomically writes a redacted JSONL snapshot with 0600 permissions.
 func WriteKeyspaceSnapshotFile(path, jsonl string) error {
-	clean := filepath.Clean(strings.TrimSpace(path))
-	if clean == "" || clean == "." || strings.ContainsRune(clean, '\x00') {
-		return fmt.Errorf("invalid snapshot file path")
+	clean, err := validateSnapshotPath(path)
+	if err != nil {
+		return err
 	}
 	if len(jsonl) > maxSnapshotBytes {
 		return fmt.Errorf("snapshot exceeds max size (%d bytes)", maxSnapshotBytes)
-	}
-	if info, err := os.Lstat(clean); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing symlink snapshot path %q", clean)
 	}
 	return fsutil.WriteAtomicTemp(filepath.Dir(clean), ".dev0-rsnap-*", clean, []byte(jsonl), 0o600)
 }
 
 // ReadKeyspaceSnapshotFile reads a JSONL snapshot file safely with symlink refusal and size cap.
 func ReadKeyspaceSnapshotFile(path string) (string, error) {
-	clean := filepath.Clean(strings.TrimSpace(path))
-	if clean == "" || clean == "." || strings.ContainsRune(clean, '\x00') {
-		return "", fmt.Errorf("invalid snapshot file path")
+	clean, err := validateSnapshotPath(path)
+	if err != nil {
+		return "", err
 	}
 	info, err := os.Lstat(clean)
 	if err != nil {
@@ -535,6 +581,7 @@ func (c *Client) StartClusterShardMonitor(ctx context.Context, connID string, co
 		Addr:         want,
 		Username:     strings.TrimSpace(conn.Username),
 		Password:     password,
+		PoolSize:     1,
 		DialTimeout:  5 * time.Second,
 		ReadTimeout:  -1,
 		WriteTimeout: 5 * time.Second,
@@ -554,6 +601,16 @@ func (c *Client) StartClusterShardMonitor(ctx context.Context, connID string, co
 		opts.TLSConfig = resolveRedisTLS(conn, want, false)
 	}
 	single := redis.NewClient(opts)
+	pingCtx, pingCancel := context.WithTimeout(monCtx, 5*time.Second)
+	pingErr := single.Ping(pingCtx).Err()
+	pingCancel()
+	if pingErr != nil {
+		_ = single.Close()
+		cancel()
+		cleanupKey()
+		close(sess.done)
+		return fmt.Errorf("shard monitor handshake failed: %w", pingErr)
+	}
 	ch := make(chan string, monitorChannelCap)
 	cmd := single.Monitor(monCtx, ch)
 	cmd.Start()

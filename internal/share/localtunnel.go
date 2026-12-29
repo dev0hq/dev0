@@ -10,8 +10,9 @@ import (
 
 func init() {
 	_ = RegisterProvider(ProviderSpec{
-		Name:       "localtunnel",
-		BinaryName: "lt",
+		Name:        "localtunnel",
+		BinaryName:  "lt",
+		InstallHint: "npm install -g localtunnel",
 		BuildArgs: func(localURL string) []string {
 			args, err := buildLocaltunnelArgs(localURL, StartOptions{})
 			if err != nil {
@@ -54,6 +55,9 @@ func buildLocaltunnelArgs(localURL string, opts StartOptions) ([]string, error) 
 			return nil, fmt.Errorf("localtunnel host must not start with '-'")
 		}
 		args = append(args, "--local-host", host)
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		args = append(args, "--local-https", "--allow-invalid-cert")
 	}
 	if opts.Subdomain != "" {
 		args = append(args, "--subdomain", opts.Subdomain)

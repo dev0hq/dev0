@@ -1,6 +1,7 @@
 package mailpit
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	stdhtml "html"
@@ -55,7 +56,11 @@ func GetHeaders(baseURL, id string) (map[string][]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := mailpitClient.Get(base + "/api/v1/message/" + url.PathEscape(msgID) + "/headers")
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, base+"/api/v1/message/"+url.PathEscape(msgID)+"/headers", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := mailpitClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +96,11 @@ func DownloadAttachment(baseURL, msgID, partID string) ([]byte, string, error) {
 		return nil, "", err
 	}
 	endpoint := base + "/api/v1/message/" + url.PathEscape(cleanMsg) + "/part/" + url.PathEscape(cleanPart)
-	resp, err := mailpitAttachmentClient.Get(endpoint)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := mailpitAttachmentClient.Do(req)
 	if err != nil {
 		return nil, "", err
 	}

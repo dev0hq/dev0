@@ -70,7 +70,7 @@
     {:else if ready && shellCtx}
       <main class="main">
         {#if popoutModuleId !== 'mailpit' && loadedViews[popoutModuleId]}
-          {@const PopView = loadedViews[popoutModuleId]}
+          {const PopView = $derived(loadedViews[popoutModuleId])}
           <PopView ctx={shellCtx} />
         {/if}
       </main>
@@ -78,7 +78,7 @@
     {#if shellCtx}
       {#each allModals as modal (modal.id)}
         {#if openModals[modal.id] && loadedModals[modal.id]}
-          {@const ModalComp = loadedModals[modal.id]}
+          {const ModalComp = $derived(loadedModals[modal.id])}
           <ModalComp
             ctx={shellCtx}
             onClose={() => (popoutModuleId === 'mailpit' ? onCloseWindow() : onCloseModal(modal.id))}

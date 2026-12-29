@@ -182,10 +182,9 @@ func checkConnectionLockConflicts(locks []ConnectionLockEntry, now time.Time) er
 	return nil
 }
 
-// SetState validates and applies a partial update to WindowSyncHub v2 state.
-func (h *WindowSyncHub) SetState(patch WindowStatePatch) (WindowState, error) {
+func (h *WindowSyncHub) setStateWithPrev(patch WindowStatePatch) (WindowState, WindowState, error) {
 	if hasControlChars(patch.UpdatedBy) {
-		return WindowState{}, errors.New("window state updatedBy contains control characters")
+		return WindowState{}, WindowState{}, errors.New("window state updatedBy contains control characters")
 	}
 	now := time.Now().UTC()
 	var (
@@ -194,29 +193,30 @@ func (h *WindowSyncHub) SetState(patch WindowStatePatch) (WindowState, error) {
 		err   error
 	)
 	if patch.ActiveWorkspace != nil && hasControlChars(*patch.ActiveWorkspace) {
-		return WindowState{}, errors.New("activeWorkspace contains control characters")
+		return WindowState{}, WindowState{}, errors.New("activeWorkspace contains control characters")
 	}
 	if patch.ActiveOverlay != nil && hasControlChars(*patch.ActiveOverlay) {
-		return WindowState{}, errors.New("activeOverlay contains control characters")
+		return WindowState{}, WindowState{}, errors.New("activeOverlay contains control characters")
 	}
 	if patch.DetachedPanes != nil {
 		panes, err = validateDetachedPanes(*patch.DetachedPanes)
 		if err != nil {
-			return WindowState{}, err
+			return WindowState{}, WindowState{}, err
 		}
 	}
 	if patch.ConnectionLocks != nil {
 		locks, err = validateConnectionLocks(*patch.ConnectionLocks)
 		if err != nil {
-			return WindowState{}, err
+			return WindowState{}, WindowState{}, err
 		}
 		if err := checkConnectionLockConflicts(locks, now); err != nil {
-			return WindowState{}, err
+			return WindowState{}, WindowState{}, err
 		}
 	}
 
 	st := h.stateStore()
 	st.mu.Lock()
+	prev := cloneWindowState(st.state)
 	if patch.ActiveWorkspace != nil {
 		st.state.ActiveWorkspace = strings.TrimSpace(*patch.ActiveWorkspace)
 	}
@@ -234,7 +234,13 @@ func (h *WindowSyncHub) SetState(patch WindowStatePatch) (WindowState, error) {
 	st.state.UpdatedBy = strings.TrimSpace(patch.UpdatedBy)
 	out := cloneWindowState(st.state)
 	st.mu.Unlock()
-	return out, nil
+	return prev, out, nil
+}
+
+// SetState validates and applies a partial update to WindowSyncHub v2 state.
+func (h *WindowSyncHub) SetState(patch WindowStatePatch) (WindowState, error) {
+	_, out, err := h.setStateWithPrev(patch)
+	return out, err
 }
 
 // AcquireConnectionLock records connection presence for windowID with a default lease TTL,
@@ -244,8 +250,7 @@ func (h *WindowSyncHub) AcquireConnectionLock(entry ConnectionLockEntry) error {
 	return err
 }
 
-// ReleaseConnectionLock removes a window's lock entry for connID.
-func (h *WindowSyncHub) ReleaseConnectionLock(connID, windowID string) bool {
+func (h *WindowSyncHub) releaseConnectionLockWithPrev(connID, windowID string) (WindowState, WindowState, bool) {
 	cid := strings.TrimSpace(connID)
 	wid := strings.TrimSpace(windowID)
 	st := h.stateStore()
@@ -254,14 +259,21 @@ func (h *WindowSyncHub) ReleaseConnectionLock(connID, windowID string) bool {
 
 	for i, existing := range st.state.ConnectionLocks {
 		if existing.ConnID == cid && existing.WindowID == wid {
+			prev := cloneWindowState(st.state)
 			st.state.ConnectionLocks = append(st.state.ConnectionLocks[:i], st.state.ConnectionLocks[i+1:]...)
 			st.state.Version++
 			st.state.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 			st.state.UpdatedBy = wid
-			return true
+			return prev, cloneWindowState(st.state), true
 		}
 	}
-	return false
+	return WindowState{}, WindowState{}, false
+}
+
+// ReleaseConnectionLock removes a window's lock entry for connID.
+func (h *WindowSyncHub) ReleaseConnectionLock(connID, windowID string) bool {
+	_, _, ok := h.releaseConnectionLockWithPrev(connID, windowID)
+	return ok
 }
 
 // RegisterWindowLockHandlers registers window.lock.acquire and window.lock.release on s so
@@ -282,14 +294,12 @@ func RegisterWindowLockHandlers(s *Server, hub *WindowSyncHub) error {
 		if entry.LeaseTTLSeconds > 0 {
 			ttl = time.Duration(entry.LeaseTTLSeconds) * time.Second
 		}
-		prev := hub.GetState()
-		acquired, err := hub.AcquireConnectionLockWithLease(entry, ttl)
+		prev, acquired, cur, err := hub.acquireConnectionLockWithLeaseAndPrev(entry, ttl)
 		if err != nil {
 			return nil, err
 		}
-		cur := hub.GetState()
 		if _, pubErr := s.PublishStrict("window.state", cur); pubErr != nil {
-			hub.rollbackState(prev, cur.Version)
+			hub.rollbackState(prev, prev.Version+1)
 			return nil, pubErr
 		}
 		return map[string]any{
@@ -310,12 +320,10 @@ func RegisterWindowLockHandlers(s *Server, hub *WindowSyncHub) error {
 		if len(params) == 0 || json.Unmarshal(params, &req) != nil || strings.TrimSpace(req.ConnID) == "" || strings.TrimSpace(req.WindowID) == "" {
 			return nil, errors.New("connId and windowId are required")
 		}
-		prev := hub.GetState()
-		released := hub.ReleaseConnectionLock(req.ConnID, req.WindowID)
+		prev, cur, released := hub.releaseConnectionLockWithPrev(req.ConnID, req.WindowID)
 		if released {
-			cur := hub.GetState()
 			if _, pubErr := s.PublishStrict("window.state", cur); pubErr != nil {
-				hub.rollbackState(prev, cur.Version)
+				hub.rollbackState(prev, prev.Version+1)
 				return nil, pubErr
 			}
 		}

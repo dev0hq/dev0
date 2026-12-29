@@ -23,6 +23,8 @@
   let cloneDb = $state(false);
   let dbConnId = $state('');
   let enableTls = $state(true);
+  let skipTemplate = $state(false);
+  let runHooks = $state(false);
   let redisPrefix = $state('');
   let dbConnections = $state.raw<DBConnection[]>([]);
   let loadingConns = $state(false);
@@ -64,6 +66,8 @@
         cloneDb = false;
         dbConnId = '';
         enableTls = site?.tlsEnabled ?? true;
+        skipTemplate = false;
+        runHooks = false;
         redisPrefix = '';
         errMsg = '';
         busy = false;
@@ -89,6 +93,8 @@
         dbConnId: cloneDb && dbConnId ? dbConnId : undefined,
         enableTls,
         redisPrefix: redisPrefix.trim() || undefined,
+        runHooks,
+        skipTemplate,
       });
       onLog('worktree', 'ok', `Provisioned ${stack.domain}${stack.clonedDb ? ` (DB: ${stack.clonedDb})` : ''}`);
       onProvisioned?.(stack);
@@ -163,6 +169,16 @@
       <label class="wt-check">
         <input type="checkbox" disabled={busy} bind:checked={cloneDb} />
         <span>Clone isolated database for this branch (non-prod only)</span>
+      </label>
+
+      <label class="wt-check">
+        <input type="checkbox" disabled={busy} bind:checked={skipTemplate} />
+        <span>Skip <code>.dev0.json</code> worktree template defaults</span>
+      </label>
+
+      <label class="wt-check">
+        <input type="checkbox" disabled={busy || skipTemplate} bind:checked={runHooks} />
+        <span>Run trusted <code>postCreate</code> template hooks</span>
       </label>
     </div>
 

@@ -23,21 +23,21 @@ func TestSchemaV8DefaultsAndRoundTrip(t *testing.T) {
 	}
 
 	def := Defaults(p)
-	if def.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 8 {
-		t.Fatalf("expected CurrentSchemaVersion=8, got %d (const=%d)", def.SchemaVersion, CurrentSchemaVersion)
+	if def.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 9 {
+		t.Fatalf("expected CurrentSchemaVersion=9, got %d (const=%d)", def.SchemaVersion, CurrentSchemaVersion)
 	}
 	if def.Proxy.Engine != "native" {
 		t.Fatalf("expected proxy.engine=native, got %q", def.Proxy.Engine)
 	}
-	if def.Daemon.OwnDataPlane {
-		t.Fatal("expected daemon.ownDataPlane to default false")
+	if !def.Daemon.OwnDataPlane || !def.Daemon.OwnMCP {
+		t.Fatalf("expected daemon.ownDataPlane=true and daemon.ownMCP=true on fresh install, got %+v", def.Daemon)
 	}
 
 	def.Daemon.OwnDataPlane = true
 	def.MCP.Enabled = true
 	def.Proxy.Engine = "caddy"
 	if err := Save(p, def); err != nil {
-		t.Fatalf("Save v8: %v", err)
+		t.Fatalf("Save v9: %v", err)
 	}
 
 	raw, err := os.ReadFile(p.ConfigFile)
@@ -45,7 +45,7 @@ func TestSchemaV8DefaultsAndRoundTrip(t *testing.T) {
 		t.Fatalf("read config: %v", err)
 	}
 	if strings.Contains(string(raw), `"mcpEnabled"`) || strings.Contains(string(raw), `"webServer"`) {
-		t.Fatalf("v8 config must not emit flat mcpEnabled/webServer mirrors:\n%s", string(raw))
+		t.Fatalf("v9 config must not emit flat mcpEnabled/webServer mirrors:\n%s", string(raw))
 	}
 	if !strings.Contains(string(raw), `"ownDataPlane": true`) {
 		t.Fatalf("expected ownDataPlane: true on disk:\n%s", string(raw))
@@ -53,35 +53,35 @@ func TestSchemaV8DefaultsAndRoundTrip(t *testing.T) {
 
 	loaded, err := Load(p)
 	if err != nil {
-		t.Fatalf("Load v8: %v", err)
+		t.Fatalf("Load v9: %v", err)
 	}
-	if loaded.SchemaVersion != 8 || !loaded.Daemon.OwnDataPlane || !loaded.MCP.Enabled || loaded.Proxy.Engine != "caddy" {
-		t.Fatalf("unexpected loaded v8 config: ver=%d ownDataPlane=%v mcp=%v engine=%q",
+	if loaded.SchemaVersion != 9 || !loaded.Daemon.OwnDataPlane || !loaded.MCP.Enabled || loaded.Proxy.Engine != "caddy" {
+		t.Fatalf("unexpected loaded v9 config: ver=%d ownDataPlane=%v mcp=%v engine=%q",
 			loaded.SchemaVersion, loaded.Daemon.OwnDataPlane, loaded.MCP.Enabled, loaded.Proxy.Engine)
 	}
 
 	rep, err := ValidateFile(p)
-	if err != nil || !rep.Valid || rep.NeedsMigrate || rep.SchemaVersion != 8 {
-		t.Fatalf("ValidateFile v8 failed: rep=%+v err=%v", rep, err)
+	if err != nil || !rep.Valid || rep.NeedsMigrate || rep.SchemaVersion != 9 {
+		t.Fatalf("ValidateFile v9 failed: rep=%+v err=%v", rep, err)
 	}
 }
 
-func TestSchemaV8MigratesV5V6V7AndRejectsBelowV5(t *testing.T) {
-	for _, oldVer := range []int{0, 1, 2, 3, 4} {
+func TestSchemaV8MigratesV6V7V8AndRejectsBelowV6(t *testing.T) {
+	for _, oldVer := range []int{0, 1, 2, 3, 4, 5} {
 		dir := t.TempDir()
 		p := Paths{BaseDir: dir, ConfigFile: filepath.Join(dir, "config.json"), ServicesDir: filepath.Join(dir, "services.d"), LogsDir: filepath.Join(dir, "logs"), RuntimesDir: filepath.Join(dir, "runtimes"), BackupsDir: filepath.Join(dir, "backups"), CertsDir: filepath.Join(dir, "certs")}
 		if err := os.WriteFile(p.ConfigFile, []byte(`{"schemaVersion":`+string(rune('0'+oldVer))+`}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v8.x") {
-			t.Fatalf("v%d Load expected upgrade-via-v8.x error, got %v", oldVer, err)
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+			t.Fatalf("v%d Load expected upgrade-via-v9.x error, got %v", oldVer, err)
 		}
-		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(err.Error(), "upgrade via v8.x") {
-			t.Fatalf("v%d ValidateFile expected upgrade-via-v8.x error, got rep=%+v err=%v", oldVer, rep, err)
+		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(err.Error(), "upgrade via v9.x") {
+			t.Fatalf("v%d ValidateFile expected upgrade-via-v9.x error, got rep=%+v err=%v", oldVer, rep, err)
 		}
 	}
 
-	for _, srcVer := range []int{5, 6, 7} {
+	for _, srcVer := range []int{6, 7, 8} {
 		dir := t.TempDir()
 		p := Paths{BaseDir: dir, ConfigFile: filepath.Join(dir, "config.json"), ServicesDir: filepath.Join(dir, "services.d"), LogsDir: filepath.Join(dir, "logs"), RuntimesDir: filepath.Join(dir, "runtimes"), BackupsDir: filepath.Join(dir, "backups"), CertsDir: filepath.Join(dir, "certs")}
 		raw := map[string]any{
@@ -106,7 +106,7 @@ func TestSchemaV8MigratesV5V6V7AndRejectsBelowV5(t *testing.T) {
 		if err != nil {
 			t.Fatalf("v%d Load migrate: %v", srcVer, err)
 		}
-		if cfg.SchemaVersion != 8 || cfg.Proxy.Engine != "nginx" || !cfg.MCP.Enabled || cfg.Daemon.AutoStart || cfg.Daemon.OwnDataPlane {
+		if cfg.SchemaVersion != 9 || cfg.Proxy.Engine != "nginx" || !cfg.MCP.Enabled || cfg.Daemon.AutoStart {
 			t.Fatalf("v%d migration mismatch: %+v", srcVer, cfg)
 		}
 

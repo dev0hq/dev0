@@ -271,7 +271,7 @@
               {#if step.assertions && step.assertions.length > 0}
                 <div class="step-asserts">
                   {#each step.assertions as ar (ar.ruleId)}
-                    <div class="assert-line mono" class:fail={!ar.passed}>
+                    <div class={['assert-line mono', { fail: Boolean(!ar.passed) }]}>
                       <span>{ar.passed ? '✓' : '✗'}</span>
                       <span>{ar.message}</span>
                     </div>

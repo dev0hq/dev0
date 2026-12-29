@@ -191,7 +191,7 @@
       {#each SQL_TOGGLES as item (item.key)}
         <label class="chk-item">
           <input type="checkbox" disabled={exporting} bind:checked={flags[item.key]} />
-          <span class:mono={item.mono}>{item.label}</span>
+          <span class={{ mono: Boolean(item.mono) }}>{item.label}</span>
         </label>
       {/each}
       <label class="chk-item">
@@ -273,7 +273,7 @@
 
     {#if exporting || progress}
       <div class="prog-box stack-sm" role="status" aria-live="polite">
-        <div class="prog-track"><div class="prog-fill" class:indeterminate={!progress?.done}></div></div>
+        <div class="prog-track"><div class={['prog-fill', { indeterminate: Boolean(!progress?.done) }]}></div></div>
         <div class="prog-meta mono muted">
           {progress
             ? `${progress.rows.toLocaleString()} rows · ${formatBytes(progress.bytes)}${progress.done ? ' · Done' : ''}`

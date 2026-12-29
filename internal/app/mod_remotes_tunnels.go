@@ -45,6 +45,14 @@ func remoteTunnelID(devboxID string, localPort int) string {
 	return fmt.Sprintf("remote.%s.%d", strings.TrimSpace(devboxID), localPort)
 }
 
+func remoteTunnelIDForSpec(devboxID string, spec remote.TunnelSpec) string {
+	kind, err := remote.NormalizeTunnelKind(spec.Kind)
+	if err == nil && kind == "remote" {
+		return fmt.Sprintf("remote.%s.r.%d", strings.TrimSpace(devboxID), spec.RemotePort)
+	}
+	return remoteTunnelID(devboxID, spec.LocalPort)
+}
+
 func (m *RemotesModule) tunnelController(deps Deps) (RemoteTunnelController, error) {
 	m.mu.RLock()
 	ctrl := m.tunnelCtrl
@@ -133,7 +141,7 @@ func (api *RemotesAPI) StartRemoteTunnels(id string, confirmProd bool) ([]ssh.Tu
 			api.rollbackTunnels(ctrl, started)
 			return nil, fmt.Errorf("refusing non-loopback bind address %q", spec.BindAddr)
 		}
-		tid := remoteTunnelID(box.ID, spec.LocalPort)
+		tid := remoteTunnelIDForSpec(box.ID, spec)
 		remoteAddr := net.JoinHostPort(spec.RemoteHost, strconv.Itoa(spec.RemotePort))
 		var (
 			st   ssh.TunnelStatus
@@ -192,7 +200,7 @@ func (api *RemotesAPI) StopRemoteTunnels(id string) (int, error) {
 	// Also ensure declared tunnel IDs are stopped even if ListTunnels omitted them.
 	if box, lerr := loadRemoteDevbox(deps, cleanID); lerr == nil {
 		for _, spec := range box.Tunnels {
-			tid := remoteTunnelID(box.ID, spec.LocalPort)
+			tid := remoteTunnelIDForSpec(box.ID, spec)
 			if seen[tid] {
 				continue
 			}

@@ -1,19 +1,12 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiButton, UiDialog, UiDropdownMenu, UiFormField, type UiMenuItem } from '../../components/ui';
+  import { UiButton, UiDropdownMenu, type UiMenuItem } from '../../components/ui';
   import { isProdEnv } from '../../lib/prodEnv';
-  import type { SFTPEntry, SSHHost } from '../../lib/types';
+  import type { SFTPEntry, SFTPTransferProgress, SSHHost } from '../../lib/types';
   import { fileIconKind, formatSftpSize } from './sshDrawerHelpers';
   import { formatEntryOctalMode } from './sshSftpState.svelte';
-
-  type PromptKind = 'mkdir' | 'rename' | 'chmod';
-
-  interface PromptState {
-    kind: PromptKind;
-    entry: SFTPEntry | null;
-    value: string;
-    error: string;
-  }
+  import SshSftpPromptDialog, { type SftpPromptState } from './SshSftpPromptDialog.svelte';
+  import SshSftpTransferBar from './SshSftpTransferBar.svelte';
 
   interface Props {
     activeHost: SSHHost | null;
@@ -22,12 +15,17 @@
     sftpLoading: boolean;
     sftpBusy?: boolean;
     sftpError: string;
+    sftpTransfers?: SFTPTransferProgress[];
+    sftpErrorEntry?: SFTPEntry | null;
     onSftpDirChange: (v: string) => void;
     onSftpUp: () => void;
     onSftpLoad: () => void;
     onSftpOpen: (entry: SFTPEntry) => void;
     onSftpUpload: () => void;
     onSftpDownload: (entry: SFTPEntry) => void;
+    onSftpCancelTransfer?: (id: string) => void;
+    onSftpDismissTransfer?: (id: string) => void;
+    onSftpOpenTransferFolder?: (localPath: string) => void;
     onSftpMkdir: (name: string) => string | null;
     onSftpRename: (entry: SFTPEntry, nextName: string) => string | null;
     onSftpChmod: (entry: SFTPEntry, modeOctal: string) => string | null;
@@ -41,19 +39,24 @@
     sftpLoading,
     sftpBusy = false,
     sftpError,
+    sftpTransfers = [],
+    sftpErrorEntry = null,
     onSftpDirChange,
     onSftpUp,
     onSftpLoad,
     onSftpOpen,
     onSftpUpload,
     onSftpDownload,
+    onSftpCancelTransfer = () => {},
+    onSftpDismissTransfer = () => {},
+    onSftpOpenTransferFolder = () => {},
     onSftpMkdir,
     onSftpRename,
     onSftpChmod,
     onSftpDelete,
   }: Props = $props();
 
-  let prompt = $state<PromptState | null>(null);
+  let prompt = $state<SftpPromptState | null>(null);
 
   function openMkdirPrompt() {
     prompt = { kind: 'mkdir', entry: null, value: '', error: '' };
@@ -109,20 +112,6 @@
     );
     return items;
   }
-
-  const promptTitle = $derived.by(() => {
-    if (!prompt) return '';
-    if (prompt.kind === 'mkdir') return 'New remote folder';
-    if (prompt.kind === 'rename') return `Rename "${prompt.entry?.name ?? ''}"`;
-    return `Chmod "${prompt.entry?.name ?? ''}"`;
-  });
-
-  const promptLabel = $derived.by(() => {
-    if (!prompt) return '';
-    if (prompt.kind === 'mkdir') return 'Folder name';
-    if (prompt.kind === 'rename') return 'New name';
-    return 'Octal mode (e.g. 0644, 0755)';
-  });
 </script>
 
 <div class="wt-drawer-body">
@@ -161,10 +150,24 @@
     {/if}
   </div>
 
+  <SshSftpTransferBar
+    transfers={sftpTransfers}
+    onCancel={onSftpCancelTransfer}
+    onDismiss={onSftpDismissTransfer}
+    onOpenFolder={onSftpOpenTransferFolder}
+  />
+
   {#if sftpError}
     <div class="drawer-err" role="alert">
       <span class="truncate">{sftpError}</span>
-      <UiButton size="sm" variant="ghost" onclick={onSftpLoad}>Retry</UiButton>
+      <span class="row-gap-sm">
+        {#if sftpErrorEntry}
+          <UiButton size="sm" variant="ghost" icon="download" onclick={() => onSftpDownload(sftpErrorEntry)}>
+            Download
+          </UiButton>
+        {/if}
+        <UiButton size="sm" variant="ghost" onclick={onSftpLoad}>Retry</UiButton>
+      </span>
     </div>
   {/if}
 
@@ -182,7 +185,7 @@
       <div class="drawer-empty">Directory is empty.</div>
     {:else}
       {#each sftpEntries as e (e.path)}
-        {@const kind = fileIconKind(e)}
+        {const kind = $derived(fileIconKind(e))}
         <div class="sftp-item">
           <button
             class="sftp-row mono"
@@ -198,6 +201,17 @@
             <span class="muted sftp-size">{e.isDir ? '' : formatSftpSize(e.size)}</span>
           </button>
           <div class="sftp-row-menu">
+            {#if !e.isDir}
+              <button
+                class="btn-icon sm"
+                type="button"
+                title="Download {e.name}"
+                aria-label="Download {e.name}"
+                onclick={() => onSftpDownload(e)}
+              >
+                <Icon name="download" size={13} />
+              </button>
+            {/if}
             <UiDropdownMenu
               align="end"
               triggerClass="btn-icon sm"
@@ -213,34 +227,14 @@
   </div>
 </div>
 
-<UiDialog open={prompt !== null} title={promptTitle} width="400px" onClose={() => (prompt = null)}>
-  {#if prompt}
-    <form
-      class="sftp-prompt-form"
-      onsubmit={(e) => {
-        e.preventDefault();
-        submitPrompt();
-      }}
-    >
-      <UiFormField label={promptLabel} forId="sftp-prompt-input" error={prompt.error || undefined}>
-        <input
-          id="sftp-prompt-input"
-          class="ui-input mono w-full"
-          type="text"
-          spellcheck="false"
-          value={prompt.value}
-          oninput={(e) => {
-            if (prompt) prompt = { ...prompt, value: (e.currentTarget as HTMLInputElement).value, error: '' };
-          }}
-        />
-      </UiFormField>
-      <div class="sftp-prompt-actions">
-        <UiButton size="sm" variant="ghost" onclick={() => (prompt = null)}>Cancel</UiButton>
-        <UiButton type="submit" size="sm" variant="primary" disabled={!prompt.value.trim()}>Apply</UiButton>
-      </div>
-    </form>
-  {/if}
-</UiDialog>
+<SshSftpPromptDialog
+  {prompt}
+  onClose={() => (prompt = null)}
+  onChangeValue={(value) => {
+    if (prompt) prompt = { ...prompt, value, error: '' };
+  }}
+  onSubmit={submitPrompt}
+/>
 
 <style>
   .wt-drawer-body {
@@ -327,8 +321,11 @@
     color: var(--text);
   }
   .sftp-row-menu {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
     flex: none;
-    opacity: 0.35;
+    opacity: 0.45;
     transition: opacity 0.12s ease;
   }
   .sftp-item:hover .sftp-row-menu,
@@ -355,15 +352,5 @@
   }
   .fi-code {
     color: var(--teal);
-  }
-  .sftp-prompt-form {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .sftp-prompt-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
   }
 </style>

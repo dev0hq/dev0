@@ -34,3 +34,6 @@ jobs:
       - name: Run npm audit (docs)
         working-directory: docs
         run: npm audit --audit-level=high
+      - name: Run npm audit (e2e)
+        working-directory: e2e
+        run: npm audit --audit-level=high

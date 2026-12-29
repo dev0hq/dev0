@@ -102,7 +102,7 @@
   {#if selectedEdges.length > 0}
     <div class="topo-ins-links">
       {#each selectedEdges as e (e.id)}
-        {@const targetId = e.from === selectedNode.id ? e.to : e.from}
+        {const targetId = $derived(e.from === selectedNode.id ? e.to : e.from)}
         <button type="button" class="topo-link-chip" onclick={() => onSelectNode(targetId)}>
           <span class="muted">{e.from === selectedNode.id ? '→' : '←'}</span>
           <span class="mono">{nodeLabel(targetId)}</span>

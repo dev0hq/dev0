@@ -11,9 +11,9 @@
 </script>
 
 <span class="ui-status-wrap" title={title || label}>
-  <span class="status-dot {tone}" class:pulse aria-hidden="true"></span>
+  <span class={[`status-dot ${tone}`, { pulse: Boolean(pulse) }]} aria-hidden="true"></span>
   {#if label}
-    <span class="ui-status-label" class:mono>{label}</span>
+    <span class={['ui-status-label', { mono: Boolean(mono) }]}>{label}</span>
   {/if}
 </span>
 

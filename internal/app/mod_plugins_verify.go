@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
@@ -99,7 +100,7 @@ func getPluginApproval(db *store.DB, id string) (PluginApproval, bool, error) {
 	var a PluginApproval
 	var capsJSON string
 	var autoStartInt int
-	err := db.SQL().QueryRow(
+	err := db.SQL().QueryRowContext(context.Background(),
 		`SELECT id, sha256, capabilities_json, approved_at, COALESCE(auto_start, 0) FROM plugin_approvals WHERE id = ?`,
 		id,
 	).Scan(&a.ID, &a.SHA256, &capsJSON, &a.ApprovedAt, &autoStartInt)
@@ -121,7 +122,7 @@ func loadPluginApprovals(db *store.DB) (map[string]PluginApproval, error) {
 	if db == nil || db.SQL() == nil {
 		return out, nil
 	}
-	rows, err := db.SQL().Query(`SELECT id, sha256, capabilities_json, approved_at, COALESCE(auto_start, 0) FROM plugin_approvals`)
+	rows, err := db.SQL().QueryContext(context.Background(), `SELECT id, sha256, capabilities_json, approved_at, COALESCE(auto_start, 0) FROM plugin_approvals`)
 	if err != nil {
 		return nil, fmt.Errorf("list plugin approvals: %w", err)
 	}

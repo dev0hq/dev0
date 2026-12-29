@@ -274,7 +274,7 @@
     <div class="ws-section">
       <div class="ws-section-label">Stack &amp; Remote</div>
       {#if inspection.manifest?.remote}
-        {@const rem = inspection.manifest.remote}
+        {const rem = $derived(inspection.manifest.remote)}
         <div class="kv-row">
           <span class="muted">Remote devbox</span>
           <span class="mono truncate">
@@ -285,7 +285,7 @@
         </div>
       {/if}
       {#if inspection.manifest?.proxy}
-        {@const px = inspection.manifest.proxy}
+        {const px = $derived(inspection.manifest.proxy)}
         <div class="kv-row">
           <span class="muted">Proxy</span>
           <span class="mono">
@@ -296,7 +296,7 @@
         </div>
       {/if}
       {#if inspection.manifest?.database}
-        {@const db = inspection.manifest.database}
+        {const db = $derived(inspection.manifest.database)}
         <div class="kv-row">
           <span class="muted">Database</span>
           <span class="mono truncate">

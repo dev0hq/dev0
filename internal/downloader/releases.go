@@ -1,6 +1,7 @@
 package downloader
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -254,7 +255,7 @@ func validateGitHubAssetURL(rawURL string) error {
 }
 
 func fetchGitHubZip(client *http.Client, apiURL, serviceID, repo, matchSubstr, checksumAsset, pageURL string) (ReleaseAsset, error) {
-	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, apiURL, nil)
 	if err != nil {
 		return ReleaseAsset{}, err
 	}
@@ -356,7 +357,7 @@ func resolveGitHubVerifiedAsset(serviceID, repo, ext, matchSubstr, preferExact, 
 }
 
 func fetchGitHubVerifiedAsset(client *http.Client, apiURL, serviceID, repo, ext, matchSubstr, preferExact, checksumSuffix, pageURL string) (ReleaseAsset, error) {
-	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, apiURL, nil)
 	if err != nil {
 		return ReleaseAsset{}, err
 	}
@@ -444,7 +445,7 @@ func parseGitHubAssetDigest(digest string) string {
 }
 
 func fetchTextCapped(client *http.Client, rawURL string, maxBytes int64, userAgent string) (string, error) {
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -484,7 +485,7 @@ func resolveComposer(pageURL string) (ReleaseAsset, error) {
 }
 
 func fetchComposer(client *http.Client, versionsURL, baseURL, pageURL string) (ReleaseAsset, error) {
-	req, err := http.NewRequest(http.MethodGet, versionsURL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, versionsURL, nil)
 	if err != nil {
 		return ReleaseAsset{}, err
 	}
@@ -575,7 +576,7 @@ func fetchNodeForPlatform(client *http.Client, indexURL, baseURL, goos, goarch, 
 	if err != nil {
 		return ReleaseAsset{}, err
 	}
-	req, err := http.NewRequest(http.MethodGet, indexURL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, indexURL, nil)
 	if err != nil {
 		return ReleaseAsset{}, err
 	}

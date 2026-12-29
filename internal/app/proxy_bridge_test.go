@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/proxy"
 	"github.com/dev0hq/dev0/internal/vhosts"
 )
@@ -301,5 +302,51 @@ func TestNativeProxyBridgeSkipsWhenDaemonOwnsProxyAndStaticPHPPortZero(t *testin
 	mod.OnConfigChanged(offCfg, cfg)
 	if st := mod.api.GetNativeProxyStatus(); st.Running {
 		t.Fatalf("expected in-process proxy stopped when daemon.ownProxy=true again, got %+v", st)
+	}
+}
+
+func TestGetNativeProxyStatusQueriesDaemonWhenOwned(t *testing.T) {
+	origFn := queryDaemonProxyStatusFn
+	t.Cleanup(func() { queryDaemonProxyStatusFn = origFn })
+
+	cfg := config.Defaults(config.Paths{BaseDir: t.TempDir()})
+	cfg.BindAddress = "127.0.0.1"
+	cfg.Proxy.Engine = "native"
+	cfg.Proxy.FastCGIKeepAlive = true
+	cfg.Daemon.Enabled = true
+	cfg.Daemon.OwnProxy = true
+
+	mod := NewSitesModule()
+	if err := mod.Init(Deps{
+		Paths:  config.Paths{BaseDir: t.TempDir()},
+		Config: func() config.Config { return cfg },
+		Log:    func(_, _, _ string) {},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mod.Close() }()
+
+	queryDaemonProxyStatusFn = func(context.Context, string) (daemon.ProxyOwnerStatus, error) {
+		return daemon.ProxyOwnerStatus{
+			Owned:            true,
+			Running:          true,
+			HTTPPort:         8080,
+			HTTPSPort:        8443,
+			Routes:           5,
+			FastCGIKeepAlive: true,
+			HTTPOnlyFallback: true,
+		}, nil
+	}
+	st := mod.api.GetNativeProxyStatus()
+	if !st.Running || st.HTTPAddr != "127.0.0.1:8080" || st.HTTPSAddr != "127.0.0.1:8443" || st.RouteCount != 5 || !st.FastCGIKeepAlive || !st.HTTPOnlyFallback {
+		t.Fatalf("expected daemon proxy status reflected, got %+v", st)
+	}
+
+	queryDaemonProxyStatusFn = func(context.Context, string) (daemon.ProxyOwnerStatus, error) {
+		return daemon.ProxyOwnerStatus{}, io.EOF
+	}
+	errSt := mod.api.GetNativeProxyStatus()
+	if errSt.Running || errSt.LastError == "" {
+		t.Fatalf("expected offline daemon error surfaced, got %+v", errSt)
 	}
 }

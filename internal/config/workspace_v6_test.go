@@ -18,15 +18,16 @@ func TestWorkspaceManifestV6ParseMigrateAndValidation(t *testing.T) {
 		errContains string
 	}{
 		{
+			name:        "v5 rejected",
+			raw:         `{"schemaVersion":5,"name":"v5-app","overlays":{"staging":{"env":"staging"}}}`,
+			wantErr:     true,
+			errContains: "upgrade via v9.x",
+		},
+		{
 			name:        "v4 rejected",
 			raw:         `{"schemaVersion":4,"name":"v4-app","domain":"v4.test"}`,
 			wantErr:     true,
-			errContains: "upgrade via v8.x",
-		},
-		{
-			name:        "v5 auto-adapts",
-			raw:         `{"schemaVersion":5,"name":"v5-app","overlays":{"staging":{"env":"staging"}}}`,
-			wantMigrate: true,
+			errContains: "upgrade via v9.x",
 		},
 		{
 			name:        "v6 valid queriesDir and worktree template",
@@ -37,13 +38,13 @@ func TestWorkspaceManifestV6ParseMigrateAndValidation(t *testing.T) {
 			name:        "v3 rejected",
 			raw:         `{"schemaVersion":3,"name":"old"}`,
 			wantErr:     true,
-			errContains: "upgrade via v8.x",
+			errContains: "upgrade via v9.x",
 		},
 		{
 			name:        "v2 rejected",
 			raw:         `{"schemaVersion":2,"name":"old"}`,
 			wantErr:     true,
-			errContains: "upgrade via v8.x",
+			errContains: "upgrade via v9.x",
 		},
 		{
 			name:        "v7 rejected",
@@ -92,22 +93,14 @@ func TestWorkspaceManifestV6ParseMigrateAndValidation(t *testing.T) {
 		})
 	}
 
-	// File migration creates backup and upgrades v5 -> v6.
+	// File migration rejects v5 manifests (retired in v10.0.0).
 	dir := t.TempDir()
 	wsPath := filepath.Join(dir, WorkspaceManifestFilename)
 	if err := fsutil.WriteAtomicTemp(dir, "seed-*.tmp", wsPath, []byte(`{"schemaVersion":5,"name":"mig-v6","overlays":{"local":{"env":"local"}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := MigrateWorkspaceFileV6(dir); err != nil {
-		t.Fatalf("MigrateWorkspaceFileV6: %v", err)
-	}
-	baks, err := filepath.Glob(filepath.Join(dir, ".dev0.v5.*.bak.json"))
-	if err != nil || len(baks) != 1 {
-		t.Fatalf("expected 1 v5 backup, got %v err=%v", baks, err)
-	}
-	loaded, needMig, err := LoadWorkspaceManifestV6(dir)
-	if err != nil || needMig || loaded == nil || loaded.SchemaVersion != 6 || loaded.Name != "mig-v6" {
-		t.Fatalf("unexpected loaded v6 manifest: mf=%+v needMig=%v err=%v", loaded, needMig, err)
+	if err := MigrateWorkspaceFileV6(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+		t.Fatalf("expected MigrateWorkspaceFileV6 to reject v5, got %v", err)
 	}
 }
 

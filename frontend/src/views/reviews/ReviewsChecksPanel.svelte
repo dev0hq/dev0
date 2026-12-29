@@ -62,8 +62,8 @@
   {:else}
     <div class="chk-list">
       {#each summary.runs as run (run.id)}
-        {@const runAnns = annotationsFor(run.name)}
-        {@const isOpen = expandedRunId === run.id}
+        {const runAnns = $derived(annotationsFor(run.name))}
+        {const isOpen = $derived(expandedRunId === run.id)}
         <div class="chk-item">
           <div class="chk-row">
             <button

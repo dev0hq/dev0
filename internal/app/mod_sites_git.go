@@ -3,8 +3,12 @@ package app
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/gitlocal"
 	"github.com/dev0hq/dev0/internal/share"
 	"github.com/dev0hq/dev0/internal/store"
@@ -246,6 +250,61 @@ func (api *SitesAPI) HasTunnelToken(provider string) (bool, error) {
 	return strings.TrimSpace(val) != "", nil
 }
 
+// resolveShareDialTarget maps local .test URLs onto the configured loopback proxy address/port
+// for providers that accept an explicit Host header (cloudflared, ngrok), avoiding hosts-file and
+// non-default port failures while preserving host-header routing.
+func resolveShareDialTarget(cfg config.Config, provider, localURL string) (dialURL, hostHeader string) {
+	raw := strings.TrimSpace(localURL)
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw, ""
+	}
+	host := strings.ToLower(u.Hostname())
+	scheme := strings.ToLower(u.Scheme)
+	if host == "" || host == "127.0.0.1" || host == "::1" || host == "localhost" {
+		return raw, ""
+	}
+	hostHeader = host
+	explicitPort := u.Port()
+	port := 0
+	if explicitPort != "" {
+		if p, perr := strconv.Atoi(explicitPort); perr == nil && p > 0 && p <= 65535 {
+			port = p
+		}
+	}
+	if port == 0 {
+		if scheme == "https" {
+			port = cfg.Proxy.HTTPSPort
+			if port <= 0 {
+				port = 443
+			}
+		} else {
+			port = cfg.Proxy.HTTPPort
+			if port <= 0 {
+				port = 80
+			}
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "cloudflared", "ngrok":
+		bindAddr := strings.TrimSpace(cfg.BindAddress)
+		if bindAddr == "" {
+			bindAddr = "127.0.0.1"
+		}
+		return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(bindAddr, strconv.Itoa(port))), hostHeader
+	default:
+		defaultPort := 80
+		if scheme == "https" {
+			defaultPort = 443
+		}
+		if explicitPort == "" && port != defaultPort {
+			u.Host = net.JoinHostPort(host, strconv.Itoa(port))
+			return u.String(), hostHeader
+		}
+		return raw, hostHeader
+	}
+}
+
 // StartShareWithOptions starts a share tunnel with optional subdomain/domain, pulling any saved
 // auth token from SecretStore and passing it strictly via process environment variables.
 func (api *SitesAPI) StartShareWithOptions(req ShareTunnelRequest) (share.TunnelInfo, error) {
@@ -253,11 +312,13 @@ func (api *SitesAPI) StartShareWithOptions(req ShareTunnelRequest) (share.Tunnel
 	if err != nil {
 		return share.TunnelInfo{}, err
 	}
-	key, err := tunnelSecretKey(req.Provider)
+	cleanProvider := strings.ToLower(strings.TrimSpace(req.Provider))
+	key, err := tunnelSecretKey(cleanProvider)
 	if err != nil {
 		return share.TunnelInfo{}, err
 	}
-	tld := deps.Config().TLD
+	cfg := deps.Config()
+	tld := cfg.TLD
 	if err := share.ValidateLocalURL(req.LocalURL, tld); err != nil {
 		return share.TunnelInfo{}, err
 	}
@@ -269,25 +330,21 @@ func (api *SitesAPI) StartShareWithOptions(req ShareTunnelRequest) (share.Tunnel
 		}
 		token = val
 	}
+	dialURL, hostHeader := resolveShareDialTarget(cfg, cleanProvider, req.LocalURL)
 	info, err := sm.StartWithOptions(
 		req.Site,
-		strings.ToLower(strings.TrimSpace(req.Provider)),
-		req.LocalURL,
+		cleanProvider,
+		dialURL,
 		share.StartOptions{
-			Subdomain: req.Subdomain,
-			Domain:    req.Domain,
-			AuthToken: token,
+			Subdomain:  req.Subdomain,
+			Domain:     req.Domain,
+			HostHeader: hostHeader,
+			AuthToken:  token,
 		},
 		tld,
 	)
 	if err == nil {
-		deps.Log("share", "ok", fmt.Sprintf("started %s tunnel for %s", info.Provider, req.Site))
-		if deps.Notify != nil {
-			deps.Notify("dev0-alert", fmt.Sprintf("Share tunnel live: %s", req.Site), info.PublicURL)
-		}
-		if deps.OnServiceStateChanged != nil {
-			deps.OnServiceStateChanged()
-		}
+		deps.Log("share", "info", fmt.Sprintf("starting %s tunnel for %s (%s)", info.Provider, req.Site, dialURL))
 	}
 	return info, err
 }

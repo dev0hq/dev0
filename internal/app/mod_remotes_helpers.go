@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 
@@ -43,18 +44,19 @@ func (d *daemonRemoteTunnelController) StartTunnel(id, hostID string, localPort 
 }
 
 func (d *daemonRemoteTunnelController) StartTunnelWithMeta(id, hostID string, localPort int, remoteAddr string, meta RemoteTunnelMeta) (ssh.TunnelStatus, error) {
+	kind, err := remote.NormalizeTunnelKind(meta.Kind)
+	if err != nil {
+		return ssh.TunnelStatus{}, err
+	}
+	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
 	if d.useDaemon() {
 		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
 		defer cancel()
-		kind := strings.TrimSpace(meta.Kind)
-		if kind == "" {
-			kind = "local"
-		}
 		rec, err := UpDaemonTunnel(ctx, "", daemon.TunnelUpRequest{
 			ID:          id,
 			HostID:      hostID,
 			Kind:        kind,
-			LocalAddr:   "127.0.0.1:" + strconv.Itoa(localPort),
+			LocalAddr:   localAddr,
 			RemoteAddr:  remoteAddr,
 			Env:         meta.Env,
 			ConfirmProd: meta.ConfirmProd,
@@ -68,7 +70,18 @@ func (d *daemonRemoteTunnelController) StartTunnelWithMeta(id, hostID string, lo
 		}
 	}
 	if sm := d.sshFallback(); sm != nil {
-		return sm.StartTunnel(id, hostID, localPort, remoteAddr)
+		if kind == "local" {
+			return sm.StartTunnel(id, hostID, localPort, remoteAddr)
+		}
+		mgr, _, sErr := sm.state()
+		if sErr != nil {
+			return ssh.TunnelStatus{}, sErr
+		}
+		st, tErr := mgr.StartTunnelByKind(id, hostID, kind, localAddr, remoteAddr)
+		if tErr != nil {
+			return ssh.TunnelStatus{}, wrapTOFU(tErr)
+		}
+		return st, nil
 	}
 	return ssh.TunnelStatus{}, errors.New("SSH module unavailable for remote tunnels")
 }
@@ -122,7 +135,7 @@ type sqliteRemoteTrustBackend struct {
 
 func (b *sqliteRemoteTrustBackend) Get(id string) (remote.TrustRecord, bool, error) {
 	var rec remote.TrustRecord
-	err := b.db.QueryRow(
+	err := b.db.QueryRowContext(context.Background(),
 		`SELECT id, spec_sha256, approved_at FROM trusted_remotes WHERE id = ?`,
 		id,
 	).Scan(&rec.ID, &rec.SpecSHA256, &rec.ApprovedAt)
@@ -136,7 +149,7 @@ func (b *sqliteRemoteTrustBackend) Get(id string) (remote.TrustRecord, bool, err
 }
 
 func (b *sqliteRemoteTrustBackend) Put(rec remote.TrustRecord) error {
-	_, err := b.db.Exec(
+	_, err := b.db.ExecContext(context.Background(),
 		`INSERT INTO trusted_remotes (id, spec_sha256, approved_at)
 		 VALUES (?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET spec_sha256 = excluded.spec_sha256, approved_at = excluded.approved_at`,
@@ -146,7 +159,7 @@ func (b *sqliteRemoteTrustBackend) Put(rec remote.TrustRecord) error {
 }
 
 func (b *sqliteRemoteTrustBackend) Delete(id string) error {
-	_, err := b.db.Exec(`DELETE FROM trusted_remotes WHERE id = ?`, id)
+	_, err := b.db.ExecContext(context.Background(), `DELETE FROM trusted_remotes WHERE id = ?`, id)
 	return err
 }
 
@@ -168,7 +181,7 @@ func loadRemoteDevbox(deps Deps, id string) (remote.Devbox, error) {
 	}
 	var box remote.Devbox
 	var servicesJSON, tunnelsJSON string
-	err = sqlDB.QueryRow(
+	err = sqlDB.QueryRowContext(context.Background(),
 		`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json, updated_at, schema_version, ssh_host_fingerprint
 		 FROM remote_devboxes WHERE id = ?`,
 		cleanID,

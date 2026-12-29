@@ -2,13 +2,10 @@ package app
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
-	"github.com/dev0hq/dev0/internal/pty"
 )
 
 // DaemonOwnershipConfig mirrors the daemon runtime ownership toggles.
@@ -426,208 +423,61 @@ func ListDaemonDataPlaneStreams(ctx context.Context, endpoint, kindFilter string
 	return out, err
 }
 
-type daemonPTYAttach struct {
-	client   *daemon.Client
-	clientID string
-	conn     *daemon.MuxConn
-	stream   *daemon.MuxStream
-	cancel   context.CancelFunc
-	batch    *ptyBatchEmitter
-}
-
-func (m *TerminalModule) resolveDaemonPTYClient(deps Deps) (*daemon.Client, bool) {
-	m.mu.RLock()
-	ep := strings.TrimSpace(m.daemonEndpoint)
-	force := m.daemonPTYForce
-	m.mu.RUnlock()
-	enabled := DaemonOwnPTY(deps.GetConfig().Daemon)
-	if force != nil {
-		enabled = *force
-	}
-	if !enabled {
-		return nil, false
-	}
-	if ep == "" {
-		resolved, err := daemon.DefaultEndpoint()
-		if err != nil {
-			return nil, false
-		}
-		ep = resolved
-	}
-	return daemon.NewClient(ep, daemon.DefaultDialTimeout), true
-}
-
-func (m *TerminalModule) getRemotePTY(id string) *daemonPTYAttach {
-	m.mu.RLock()
-	r := m.remotePTYs[id]
-	m.mu.RUnlock()
-	return r
-}
-
-func detachDaemonPTYHandle(id string, r *daemonPTYAttach) {
-	if r == nil {
-		return
-	}
-	if r.cancel != nil {
-		r.cancel()
-	}
-	if r.stream != nil {
-		r.stream.Close()
-	}
-	if r.conn != nil {
-		_ = r.conn.Close()
-	}
-	if r.batch != nil {
-		r.batch.Close()
-	}
-	if r.client != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
-		_, _ = r.client.DetachPTY(ctx, daemon.PTYAttachParams{ID: id, ClientID: r.clientID})
-		cancel()
-	}
-}
-
-func attachDaemonPTY(m *TerminalModule, client *daemon.Client, deps Deps, sessionID, workDir, shell string, env []string, cols, rows int, batch *ptyBatchEmitter) error {
-	ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
-	defer cancel()
-	att, err := client.AttachPTY(ctx, daemon.PTYAttachParams{ID: sessionID, Cols: cols, Rows: rows})
+func daemonCall[T any](ctx context.Context, endpoint, method string, params any) (T, error) {
+	var out T
+	client, err := daemonIPCClient(endpoint)
 	if err != nil {
-		cfg := deps.GetConfig()
-		_, cErr := client.CreatePTY(ctx, daemon.PTYCreateParams{
-			ID:       sessionID,
-			Shell:    shell,
-			WorkDir:  workDir,
-			Overlay:  strings.TrimSpace(cfg.ActiveOverlay),
-			SafeMode: cfg.SafeModeDefault,
-			Cols:     cols,
-			Rows:     rows,
-			Env:      env,
-		})
-		if cErr != nil {
-			return cErr
-		}
-		att, err = client.AttachPTY(ctx, daemon.PTYAttachParams{ID: sessionID, Cols: cols, Rows: rows})
-		if err != nil {
-			_ = client.KillPTY(ctx, sessionID)
-			return err
-		}
+		return out, err
 	}
-	clientID := strings.TrimSpace(att.ClientID)
-	sCtx, sCancel := context.WithCancel(context.Background())
-	muxConn, muxStream, err := client.StreamPTY(sCtx, daemon.PTYAttachParams{ID: sessionID, ClientID: clientID, Cols: cols, Rows: rows})
+	err = client.Call(ctx, method, params, &out)
+	return out, err
+}
+
+func daemonCreditStream(ctx context.Context, endpoint, method string, params any, initialCredits int) (*daemon.MuxConn, *daemon.MuxStream, error) {
+	client, err := daemonIPCClient(endpoint)
 	if err != nil {
-		sCancel()
-		dCtx, dCancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
-		_, _ = client.DetachPTY(dCtx, daemon.PTYAttachParams{ID: sessionID, ClientID: clientID})
-		dCancel()
-		return err
+		return nil, nil, err
 	}
-	m.mu.Lock()
-	prev := m.remotePTYs[sessionID]
-	if m.remotePTYs == nil {
-		m.remotePTYs = make(map[string]*daemonPTYAttach)
-	}
-	m.remotePTYs[sessionID] = &daemonPTYAttach{
-		client:   client,
-		clientID: clientID,
-		conn:     muxConn,
-		stream:   muxStream,
-		cancel:   sCancel,
-		batch:    batch,
-	}
-	m.mu.Unlock()
-	if prev != nil {
-		detachDaemonPTYHandle(sessionID, prev)
-	}
-	go func() {
-		defer batch.Close()
-		for fr := range muxStream.Chunks() {
-			if len(fr.Params) > 0 {
-				var ev daemon.PTYDataEvent
-				if json.Unmarshal(fr.Params, &ev) == nil && ev.DataBase64 != "" {
-					if raw, dErr := base64.StdEncoding.DecodeString(ev.DataBase64); dErr == nil {
-						batch.PushBytes(raw)
-					}
-				}
-			}
-			if fr.EOF && deps.EventsEmit != nil {
-				deps.EventsEmit("pty:exit:"+sessionID, map[string]any{"code": 0, "err": ""})
-			}
-		}
-	}()
-	return nil
+	return client.OpenCreditStream(ctx, method, params, initialCredits)
 }
 
-func writeLocalOrDaemonPTY(m *TerminalModule, stream *pty.StreamManager, sessionID, data string) error {
-	if r := m.getRemotePTY(sessionID); r != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
-		defer cancel()
-		return r.client.WritePTY(ctx, sessionID, []byte(data))
-	}
-	return stream.Write(sessionID, data)
+// ExecDaemonSQLQuery executes a SQL query through dev0d's live DBPoolBroker v3 data plane.
+func ExecDaemonSQLQuery(ctx context.Context, endpoint string, req daemon.DataPlaneSQLQueryRequest) (daemon.DataPlaneSQLQueryResult, error) {
+	return daemonCall[daemon.DataPlaneSQLQueryResult](ctx, endpoint, "dataplane.sql.query", req)
 }
 
-func resizeLocalOrDaemonPTY(m *TerminalModule, stream *pty.StreamManager, sessionID string, cols, rows int) error {
-	if r := m.getRemotePTY(sessionID); r != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
-		defer cancel()
-		return r.client.ResizePTY(ctx, sessionID, cols, rows)
-	}
-	return stream.Resize(sessionID, cols, rows)
+// StreamDaemonSQLQuery opens a credit-bounded IPC v8 `dataplane.sql.stream`.
+func StreamDaemonSQLQuery(ctx context.Context, endpoint string, req daemon.DataPlaneSQLQueryRequest, initialCredits int) (*daemon.MuxConn, *daemon.MuxStream, error) {
+	return daemonCreditStream(ctx, endpoint, "dataplane.sql.stream", req, initialCredits)
 }
 
-func closeLocalOrDetachDaemonPTY(m *TerminalModule, sessionID string) {
-	m.mu.Lock()
-	r := m.remotePTYs[sessionID]
-	delete(m.remotePTYs, sessionID)
-	m.mu.Unlock()
-	if r != nil {
-		// Detach only so daemon-owned PTY tabs survive GUI close/reload/window swaps.
-		detachDaemonPTYHandle(sessionID, r)
-		return
-	}
-	if _, stream, _, err := m.state(); err == nil {
-		stream.Close(sessionID)
-	}
+// ExecDaemonRedisCommand executes a Safe-Mode-validated Redis command inside dev0d.
+func ExecDaemonRedisCommand(ctx context.Context, endpoint string, req daemon.DataPlaneRedisExecRequest) (daemon.DataPlaneRedisExecResult, error) {
+	return daemonCall[daemon.DataPlaneRedisExecResult](ctx, endpoint, "dataplane.redis.exec", req)
 }
 
-func killLocalOrDaemonPTY(m *TerminalModule, sessionID string) error {
-	_, stream, deps, err := m.state()
-	if err != nil {
-		return err
-	}
-	m.mu.Lock()
-	r := m.remotePTYs[sessionID]
-	delete(m.remotePTYs, sessionID)
-	m.mu.Unlock()
-	if r != nil {
-		detachDaemonPTYHandle(sessionID, r)
-		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
-		defer cancel()
-		return r.client.KillPTY(ctx, sessionID)
-	}
-	if client, ok := m.resolveDaemonPTYClient(deps); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
-		kErr := client.KillPTY(ctx, sessionID)
-		cancel()
-		if kErr == nil {
-			return nil
-		}
-	}
-	stream.Close(sessionID)
-	return nil
+// StreamDaemonRedisMonitor opens a credit-bounded IPC v8 `dataplane.redis.monitor` stream.
+func StreamDaemonRedisMonitor(ctx context.Context, endpoint string, req daemon.DataPlaneRedisMonitorRequest, initialCredits int) (*daemon.MuxConn, *daemon.MuxStream, error) {
+	return daemonCreditStream(ctx, endpoint, "dataplane.redis.monitor", req, initialCredits)
 }
 
-func listDaemonPTYsForModule(m *TerminalModule) ([]daemon.PTYSessionInfo, error) {
-	_, _, deps, err := m.state()
-	if err != nil {
-		return nil, err
-	}
-	client, ok := m.resolveDaemonPTYClient(deps)
-	if !ok {
-		return []daemon.PTYSessionInfo{}, nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
-	defer cancel()
-	return client.ListPTYs(ctx)
+// StreamDaemonRedisPubSub opens a credit-bounded IPC v8 `dataplane.redis.pubsub` stream.
+func StreamDaemonRedisPubSub(ctx context.Context, endpoint string, req daemon.DataPlaneRedisPubSubRequest, initialCredits int) (*daemon.MuxConn, *daemon.MuxStream, error) {
+	return daemonCreditStream(ctx, endpoint, "dataplane.redis.pubsub", req, initialCredits)
+}
+
+// CancelDaemonDataPlaneStream cancels an active DB/Redis stream inside dev0d.
+func CancelDaemonDataPlaneStream(ctx context.Context, endpoint, streamID string) (bool, error) {
+	ack, err := daemonCall[struct {
+		Removed bool `json:"removed"`
+	}](ctx, endpoint, "dataplane.stream.cancel", map[string]string{"streamId": strings.TrimSpace(streamID)})
+	return ack.Removed, err
+}
+
+// EvictDaemonDataPlanePool evicts a live DB/Redis pool hosted by dev0d's DataPlaneBroker.
+func EvictDaemonDataPlanePool(ctx context.Context, endpoint, poolID string, force bool) (bool, error) {
+	ack, err := daemonCall[struct {
+		Evicted bool `json:"evicted"`
+	}](ctx, endpoint, "dataplane.pool.evict", map[string]any{"poolId": strings.TrimSpace(poolID), "force": force})
+	return ack.Evicted, err
 }

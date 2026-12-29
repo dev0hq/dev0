@@ -37,10 +37,12 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 	if err := validateID(streamID); err != nil {
 		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInvalidParams, err.Error()), frameVer))
 	}
-	var fc *StreamFlowController
-	if params.InitialCredits > 0 {
-		fc = NewStreamFlowController(params.InitialCredits)
+	if params.InitialCredits < 0 {
+		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInvalidParams, "initialCredits must be >= 0"), frameVer))
 	}
+	// IPC v9 enforces mandatory per-stream credit flow control on all multiplexed streams.
+	// When omitted (0), default to DefaultStreamInitialCredits.
+	fc := NewStreamFlowController(params.InitialCredits)
 	sCtx, sCancel := context.WithCancel(ctx)
 	cc.streamsMu.Lock()
 	if prev, exists := cc.streams[streamID]; exists {
@@ -53,17 +55,11 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 	if cc.streamCredits == nil {
 		cc.streamCredits = make(map[string]*StreamFlowController)
 	}
-	if fc != nil {
-		cc.streamCredits[streamID] = fc
-	} else {
-		delete(cc.streamCredits, streamID)
-	}
+	cc.streamCredits[streamID] = fc
 	cc.streamsMu.Unlock()
 
 	cleanupStream := func() {
-		if fc != nil {
-			fc.Close()
-		}
+		fc.Close()
 		sCancel()
 		cc.streamsMu.Lock()
 		delete(cc.streams, streamID)
@@ -74,9 +70,7 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 	ackPayload := map[string]any{
 		"streamId": streamID,
 		"method":   method,
-	}
-	if fc != nil {
-		ackPayload["credits"] = fc.Available()
+		"credits":  fc.Available(),
 	}
 	resp, rErr := NewResponse(frame.ID, ackPayload)
 	if rErr != nil {
@@ -98,7 +92,7 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 			sendMu  sync.Mutex
 		)
 		send := func(payload any, eof bool) error {
-			if !eof && fc != nil {
+			if !eof {
 				if err := fc.Acquire(sCtx); err != nil {
 					return err
 				}

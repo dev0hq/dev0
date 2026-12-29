@@ -94,7 +94,15 @@ func newLocalAwareDialContext(host string, timeout, keepAlive time.Duration) fun
 				return nil, fmt.Errorf("refusing non-loopback IP %s for *.test host %s", ipAddr.IP, addrHost)
 			}
 		}
-		return dialer.DialContext(dctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		var lastErr error
+		for _, ipAddr := range ips {
+			conn, dialErr := dialer.DialContext(dctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
 	}
 }
 
@@ -218,11 +226,34 @@ func StreamSSE(ctx context.Context, rawURL string, headers map[string]string, on
 		dataBuf.Reset()
 	}
 
+	readSSELine := func() (string, error) {
+		var lineBuf []byte
+		for {
+			frag, err := br.ReadSlice('\n')
+			if len(lineBuf)+len(frag) > maxRealtimeMessageBytes {
+				return "", fmt.Errorf("SSE line exceeds %d byte cap", maxRealtimeMessageBytes)
+			}
+			if err == nil {
+				if len(lineBuf) == 0 {
+					return string(frag), nil
+				}
+				lineBuf = append(lineBuf, frag...)
+				return string(lineBuf), nil
+			}
+			if errors.Is(err, bufio.ErrBufferFull) {
+				lineBuf = append(lineBuf, frag...)
+				continue
+			}
+			lineBuf = append(lineBuf, frag...)
+			return string(lineBuf), err
+		}
+	}
+
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		line, rerr := br.ReadString('\n')
+		line, rerr := readSSELine()
 		if len(line) > 0 {
 			line = strings.TrimRight(line, "\r\n")
 			if line == "" {

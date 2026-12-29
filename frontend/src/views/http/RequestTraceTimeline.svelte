@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { RequestTraceDetail } from '../../modules/http/api';
+  import { httpApi, type RequestTraceDetail } from '../../modules/http/api';
 
   interface RedisActivityLike {
     id: string;
@@ -25,8 +25,44 @@
 
   let { detail }: Props = $props();
   let filterKind = $state<'all' | 'http' | 'sql' | 'redis' | 'log' | 'mail'>('all');
+  let remoteTimeline = $state.raw<{ traceId: string; totalMs: number; rows: SpanRow[] } | null>(null);
+  let loadErr = $state('');
+  let fetchSeq = 0;
+
+  $effect(() => {
+    const traceId = detail.summary.id;
+    if (!traceId) {
+      remoteTimeline = null;
+      return;
+    }
+    const seq = ++fetchSeq;
+    loadErr = '';
+    void httpApi
+      .getRequestTraceTimeline(traceId)
+      .then((res) => {
+        if (seq !== fetchSeq) return;
+        const rows: SpanRow[] = (res.spans ?? []).map((s) => ({
+          id: s.id,
+          kind: (['http', 'sql', 'redis', 'log', 'mail'].includes(s.kind) ? s.kind : 'log') as SpanRow['kind'],
+          label: s.label,
+          offsetMs: s.offsetMs,
+          durationMs: s.durationMs,
+          meta: s.meta,
+          isError: Boolean(s.isError),
+        }));
+        remoteTimeline = { traceId, totalMs: Math.max(1, res.totalMs || 1), rows };
+      })
+      .catch((err) => {
+        if (seq !== fetchSeq) return;
+        remoteTimeline = null;
+        loadErr = String(err);
+      });
+  });
 
   const timeline = $derived.by(() => {
+    if (remoteTimeline && remoteTimeline.traceId === detail.summary.id) {
+      return { totalMs: remoteTimeline.totalMs, rows: remoteTimeline.rows };
+    }
     const baseStart = detail.summary.startedAtMs || 0;
     const reqDur = Math.max(1, detail.summary.durationMs || 0);
     let maxEnd = reqDur;
@@ -126,12 +162,18 @@
 <div class="tl-root" aria-label="Unified request-to-data trace timeline">
   <div class="tl-filters">
     {#each ['all', 'http', 'sql', 'redis', 'log', 'mail'] as const as kind (kind)}
-      {@const count = kind === 'all' ? timeline.rows.length : countKind(kind)}
-      <button type="button" class="tl-pill mono" class:active={filterKind === kind} onclick={() => (filterKind = kind)}>
+      {const count = $derived(kind === 'all' ? timeline.rows.length : countKind(kind))}
+      <button
+        type="button"
+        class={['tl-pill mono', { active: Boolean(filterKind === kind) }]}
+        onclick={() => (filterKind = kind)}
+      >
         {kind.toUpperCase()} ({count})
       </button>
     {/each}
-    <span class="tl-total mono muted">{Math.round(timeline.totalMs)} ms span</span>
+    <span class="tl-total mono muted" title={loadErr || undefined}>
+      {Math.round(timeline.totalMs)} ms span{loadErr ? ' (local)' : ''}
+    </span>
   </div>
 
   <div class="tl-axis mono muted">
@@ -142,8 +184,8 @@
 
   <div class="tl-rows">
     {#each visibleRows as row (row.id)}
-      {@const bar = barRect(row.offsetMs, row.durationMs, timeline.totalMs)}
-      <div class="tl-row" class:tl-err={row.isError}>
+      {const bar = $derived(barRect(row.offsetMs, row.durationMs, timeline.totalMs))}
+      <div class={['tl-row', { 'tl-err': Boolean(row.isError) }]}>
         <div class="tl-label-col">
           <span class="tl-kind mono kind-{row.kind}">{row.kind.toUpperCase()}</span>
           <span class="tl-label truncate" title={row.label}>{row.label}</span>
@@ -159,8 +201,7 @@
               width={bar.w}
               height="7"
               rx="1"
-              class="svg-bar bar-{row.kind}"
-              class:bar-err={row.isError}
+              class={[`svg-bar bar-${row.kind}`, { 'bar-err': Boolean(row.isError) }]}
             />
           </svg>
         </div>

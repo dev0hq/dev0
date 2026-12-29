@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"database/sql"
@@ -232,5 +233,121 @@ func TestExportSQLAdvancedValidation(t *testing.T) {
 	}
 	if got := normalizeInsertBatchSize(5000); got != 1000 {
 		t.Fatalf("expected clamped max batch size 1000, got %d", got)
+	}
+}
+
+func TestExportEncryptedSQLStreamZeroPlaintextAndRoundTrip(t *testing.T) {
+	mgr, conn, dir := seedDumpSQLite(t, 250)
+	const sentinel = "DEV0_PLANTED_PLAINTEXT_SENTINEL_9f3a7b"
+	if _, err := mgr.RunQuery("sentinel", conn, "", `INSERT INTO tags (id, label) VALUES (99, '`+sentinel+`')`, false, 10, 0); err != nil {
+		t.Fatalf("insert sentinel: %v", err)
+	}
+
+	bakDir := filepath.Join(dir, "enc-only")
+	if err := os.MkdirAll(bakDir, 0o700); err != nil {
+		t.Fatalf("mkdir bakDir: %v", err)
+	}
+	outPath := filepath.Join(bakDir, "stream.sql.gz.enc")
+	const pass = "zero-disk-plaintext-secret!"
+
+	var sawProgress bool
+	res, err := mgr.ExportEncryptedSQLStream(context.Background(), conn, "", SQLExportOptions{
+		IncludeDropTable:   true,
+		IncludeCreateTable: true,
+		IncludeData:        true,
+		InsertBatchSize:    50,
+		OutPath:            outPath,
+	}, pass, func(p ExportProgress) {
+		sawProgress = true
+		if p.Format != "sql.gz.enc" || p.OutPath != outPath {
+			t.Errorf("unexpected progress metadata: %+v", p)
+		}
+		if p.Done {
+			return
+		}
+		entries, rerr := os.ReadDir(bakDir)
+		if rerr != nil {
+			t.Errorf("readdir during stream: %v", rerr)
+			return
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if strings.HasSuffix(name, ".sql") || strings.HasSuffix(name, ".sql.gz") || strings.Contains(name, "stage") {
+				t.Errorf("plaintext temp file detected during streaming backup: %s", name)
+			}
+			if data, derr := os.ReadFile(filepath.Join(bakDir, name)); derr == nil {
+				if bytes.Contains(data, []byte(sentinel)) {
+					t.Errorf("plaintext sentinel leaked to disk file %s during backup", name)
+				}
+			}
+		}
+	})
+	if err != nil {
+		t.Fatalf("ExportEncryptedSQLStream: %v", err)
+	}
+	if !sawProgress || res.Format != "sql.gz.enc" || res.Rows != 253 || res.Bytes <= 0 {
+		t.Fatalf("unexpected encrypted export result: %+v (sawProgress=%v)", res, sawProgress)
+	}
+
+	// Verify only the final encrypted archive exists and contains no plaintext sentinel.
+	entries, err := os.ReadDir(bakDir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "stream.sql.gz.enc" {
+		t.Fatalf("expected only stream.sql.gz.enc in bakDir, got %+v (err=%v)", entries, err)
+	}
+	encRaw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read enc: %v", err)
+	}
+	if bytes.Contains(encRaw, []byte(sentinel)) {
+		t.Fatal("plaintext sentinel found in encrypted archive")
+	}
+	hdr, err := DetectEncryptedBackupFormat(outPath)
+	if err != nil || hdr.Format != encStreamMagic {
+		t.Fatalf("expected DEV0ENC2 header, got %+v err=%v", hdr, err)
+	}
+
+	// Decrypt + gunzip + compare against direct ExportSQLAdvancedWriter output.
+	var plainGZ bytes.Buffer
+	if _, err := ReadEncryptedBackupStreamFile(outPath, &plainGZ, pass); err != nil {
+		t.Fatalf("ReadEncryptedBackupStreamFile: %v", err)
+	}
+	gzr, err := gzip.NewReader(&plainGZ)
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	defer func() { _ = gzr.Close() }()
+	restoredSQL, err := io.ReadAll(gzr)
+	if err != nil {
+		t.Fatalf("read gunzipped SQL: %v", err)
+	}
+	if !strings.Contains(string(restoredSQL), sentinel) {
+		t.Fatal("decrypted SQL missing planted sentinel")
+	}
+
+	// Restore into a fresh SQLite DB via ImportSQLReader and confirm row counts and sentinel match.
+	dstConn := store.DBConnection{ID: "dump-dst", Label: "DumpDst", Engine: "sqlite", FilePath: filepath.Join(dir, "dst.sqlite")}
+	if _, err := mgr.ImportSQLReader(dstConn, "", "stream.sql.gz.enc", bytes.NewReader(restoredSQL)); err != nil {
+		t.Fatalf("ImportSQLReader: %v", err)
+	}
+	qres, err := mgr.RunQuery("check", dstConn, "", `SELECT label FROM tags WHERE id = 99`, true, 10, 0)
+	if err != nil || len(qres.Rows) != 1 || qres.Rows[0][0] != sentinel {
+		t.Fatalf("expected sentinel row after round-trip, got res=%+v err=%v", qres, err)
+	}
+
+	// Invalid table or empty passphrase fails cleanly leaving zero temp files.
+	if _, err := mgr.ExportEncryptedSQLStream(context.Background(), conn, "", SQLExportOptions{
+		Tables:  []string{"bad; DROP TABLE x"},
+		OutPath: filepath.Join(bakDir, "fail.sql.gz.enc"),
+	}, pass, nil); err == nil {
+		t.Fatal("expected error for invalid table name")
+	}
+	if _, err := mgr.ExportEncryptedSQLStream(context.Background(), conn, "", SQLExportOptions{
+		OutPath: filepath.Join(bakDir, "fail2.sql.gz.enc"),
+	}, "", nil); err == nil {
+		t.Fatal("expected error for empty passphrase")
+	}
+	entries, err = os.ReadDir(bakDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected no leftover temp files after errors, got %+v (err=%v)", entries, err)
 	}
 }

@@ -252,7 +252,9 @@
               {#each slowlog as entry (entry.id)}
                 <tr>
                   <td class="mono muted">#{entry.id}</td>
-                  <td class="mono" class:slow-hi={entry.durationUs >= 10000}>{formatDurationUs(entry.durationUs)}</td>
+                  <td class={['mono', { 'slow-hi': Boolean(entry.durationUs >= 10000) }]}>
+                    {formatDurationUs(entry.durationUs)}
+                  </td>
                   <td class="mono muted">{entry.timestamp}</td>
                   <td class="mono rs-cmd">{(entry.args ?? []).join(' ')}</td>
                 </tr>

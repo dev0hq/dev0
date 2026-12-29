@@ -1,6 +1,6 @@
 # Packs & Plugins (`packs.d/` and `plugins.d/`)
 
-`dev0` uses a two-tier extension model (`internal/plugins`, `internal/app/mod_plugins*.go`) so community stacks and extra databases stay out of core with least-privilege isolation. In **`v9.0.0`**, Tier B plugins speak **Plugin Protocol v7** (`MinPluginProtocolVersion = 5`; legacy **`v4` retired**) with `db.query.stream.cancel` + flow-control credits, Ed25519-signed registries required by default, bidirectional JSON-RPC 2.0, and real OS sandbox caps (POSIX `SYS_PRLIMIT64` + Windows `CREATE_SUSPENDED` JobObject).
+`dev0` uses a two-tier extension model (`internal/plugins`, `internal/app/mod_plugins*.go`) so community stacks and extra databases stay out of core with least-privilege isolation. In **`v10.0.0`**, Tier B plugins speak **Plugin Protocol v8** (`MinPluginProtocolVersion = 6`; legacy **`v5` retired**, `ErrPluginProtocolV5Retired`) with `db.query.stream.cancel` + flow-control credits, mandatory Ed25519 or TOFU-pinned registries (unpinned self-signed fallback removed), bidirectional JSON-RPC 2.0, and cross-OS sandbox enforcement including macOS (`setrlimit` / process-group watchdog) and Windows `CREATE_SUSPENDED` JobObjects. Schema: [`/schemas/plugin.v8.schema.json`](/schemas/plugin.v8.schema.json).
 
 ::: info Core stays lean
 Extra engines such as **MongoDB** stay out-of-core as optional presets (`services.d/mongodb.json`) or external plugins (`dev0-plugin-mongodb`) rather than bloating the core binary.
@@ -21,7 +21,7 @@ Tier A packs contain **zero executable code**. Drop a `*.json` file into `%AppDa
 
 ---
 
-## Tier B — Out-of-Process Plugins (`%AppData%\dev0\plugins.d\`, Protocol v6)
+## Tier B — Out-of-Process Plugins (`%AppData%\dev0\plugins.d\`, Protocol v8)
 
 Tier B plugins run as **isolated child processes** supervised over newline-delimited **stdio JSON-RPC 2.0** (never in-process Go plugins or DLL injection).
 
@@ -54,11 +54,11 @@ Tier B plugins run as **isolated child processes** supervised over newline-delim
 | `log:parser` | Structured log parsing via `log.parse` (max `1000` lines / `16 KiB` per line) — Protocol v5 |
 | `db:driver:stream` | Incremental streaming DB query frames (`db.query.stream.chunk` / `db.query.stream.end`, Safe Mode enforced) — Protocol v6 |
 
-### What's New in Plugin Protocol v6 (`v8.0.0`)
+### What's New in Plugin Protocol v8 (`v10.0.0`)
 
-1. **Negotiated Protocol v6 (`MinPluginProtocolVersion = 4`, v3 retired):** `internal/plugins/protocol_v6.go` negotiates `protocolVersion: 6` with `v6` / `v5` / `v4` fallback; legacy **Protocol v3 is rejected cleanly**.
-2. **Incremental Streaming Frames (No 1 MiB Cap):** Replaces single-shot `db.query.stream` `{chunks:[...]}` with newline-delimited `db.query.stream.chunk` and `db.query.stream.end` notifications (bounded per-frame + total row/timeout safety caps, zero OOM).
-3. **Inherited Capabilities & Security Foundations:** `log:parser` (`log.parse`), `ui:tab`, `formatter:sql` / `formatter:redis`, `mcp:tool`, bidirectional JSON-RPC 2.0, Ed25519-signed remote registry verification (`registry_sig.go`), OS sandbox resource caps (`sandbox_windows.go` / `sandbox_other.go`), and fail-closed `plugin_approvals` SHA-256 + capability pinning.
+1. **Negotiated Protocol v8 (`MinPluginProtocolVersion = 6`, v5 retired):** Rejects Protocol `v5` and older (`ErrPluginProtocolV5Retired`) and negotiates `v6`–`v8` (`protocolVersion` enum `[6, 7, 8]` in [`/schemas/plugin.v8.schema.json`](/schemas/plugin.v8.schema.json)).
+2. **Mandatory Ed25519 or TOFU-Pinned Registries:** Removes the unpinned self-signed registry fallback completely; remote plugin registries must verify against a pinned Ed25519 key or approved TOFU key.
+3. **Cross-OS Sandbox & Streaming Foundations:** Adds macOS `setrlimit`/process-group watchdog enforcement alongside POSIX `SYS_PRLIMIT64` and Windows `CREATE_SUSPENDED` JobObjects, keeping `db.query.stream.{chunk,end,cancel,credit}`, `log:parser`, `ui:tab`, `formatter:sql`/`formatter:redis`, `mcp:tool`, and fail-closed `plugin_approvals` SHA-256 + capability pinning.
 
 For full wire contracts and starters, see the [Plugin Authoring Guide](/guide/plugin-authoring).
 

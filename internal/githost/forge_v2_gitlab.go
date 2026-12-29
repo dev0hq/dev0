@@ -16,17 +16,17 @@ import (
 func (g *gitlabProvider) ListPullRequestsCursor(ctx context.Context, acct store.GitAccount, token, scope, cursor string, limit int) (CursorPage, error) {
 	limit = normalizeCursorLimit(limit)
 	page := parsePageCursor(cursor)
-	items, err := g.ListPRsPage(ctx, acct, token, scope, page)
+	items, nextPage, err := g.ListPRsPageWithLimit(ctx, acct, token, scope, page, limit)
 	if err != nil {
 		return CursorPage{}, err
 	}
 	if items == nil {
 		items = []PullRequest{}
 	}
-	hasMore := len(items) >= limit
+	hasMore := nextPage != ""
 	nextCursor := ""
 	if hasMore {
-		nextCursor = formatPageCursor(page + 1)
+		nextCursor = nextPage
 	}
 	return CursorPage{Items: items, NextCursor: nextCursor, HasMore: hasMore}, nil
 }

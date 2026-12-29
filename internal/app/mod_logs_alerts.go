@@ -1,12 +1,14 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/logs"
@@ -55,7 +57,45 @@ type LogAlertMatch struct {
 var (
 	logAlertCooldownMu sync.Mutex
 	logAlertLastFired  = make(map[string]time.Time)
+
+	logAlertRegexMu    sync.RWMutex
+	logAlertRegexGen   atomic.Uint64
+	logAlertRegexCache = make(map[string]*regexp.Regexp)
 )
+
+func compiledAlertRegex(pattern string) (*regexp.Regexp, error) {
+	logAlertRegexMu.RLock()
+	re, ok := logAlertRegexCache[pattern]
+	logAlertRegexMu.RUnlock()
+	if ok {
+		return re, nil
+	}
+	re, err := regexp.Compile("(?i)" + pattern)
+	if err != nil {
+		return nil, err
+	}
+	logAlertRegexMu.Lock()
+	logAlertRegexCache[pattern] = re
+	logAlertRegexMu.Unlock()
+	return re, nil
+}
+
+func precompileAlertRules(gen uint64, rules []LogAlertRule) {
+	next := make(map[string]*regexp.Regexp, len(rules))
+	for _, r := range rules {
+		if !r.Enabled || r.Pattern == "" {
+			continue
+		}
+		if re, err := regexp.Compile("(?i)" + r.Pattern); err == nil {
+			next[r.Pattern] = re
+		}
+	}
+	logAlertRegexMu.Lock()
+	if gen >= logAlertRegexGen.Load() {
+		logAlertRegexCache = next
+	}
+	logAlertRegexMu.Unlock()
+}
 
 func ensureLogAlertRulesTable(db *store.DB) error {
 	if db == nil || db.SQL() == nil {
@@ -96,7 +136,7 @@ func (api *LogsAPI) ListLogAlertRules() ([]LogAlertRule, error) {
 	if err := ensureLogAlertRulesTable(deps.DB); err != nil {
 		return nil, err
 	}
-	rows, err := deps.DB.SQL().Query(
+	rows, err := deps.DB.SQL().QueryContext(context.Background(),
 		`SELECT id, name, source, min_level, pattern, enabled, cooldown_sec, created_at
 		 FROM log_alert_rules ORDER BY name ASC, id ASC`,
 	)
@@ -163,7 +203,7 @@ func (api *LogsAPI) SaveLogAlertRule(rule LogAlertRule) (LogAlertRule, error) {
 	rule.ID = strings.TrimSpace(rule.ID)
 	if rule.ID == "" {
 		var count int
-		_ = deps.DB.SQL().QueryRow(`SELECT COUNT(*) FROM log_alert_rules`).Scan(&count)
+		_ = deps.DB.SQL().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM log_alert_rules`).Scan(&count)
 		if count >= maxLogAlertRules {
 			return LogAlertRule{}, fmt.Errorf("maximum of %d log alert rules reached", maxLogAlertRules)
 		}
@@ -178,7 +218,7 @@ func (api *LogsAPI) SaveLogAlertRule(rule LogAlertRule) (LogAlertRule, error) {
 		enabledInt = 1
 	}
 	rule.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO log_alert_rules (id, name, source, min_level, pattern, enabled, cooldown_sec, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
@@ -210,7 +250,7 @@ func (api *LogsAPI) DeleteLogAlertRule(id string) error {
 		return err
 	}
 	clean := strings.TrimSpace(id)
-	_, err = deps.DB.SQL().Exec(`DELETE FROM log_alert_rules WHERE id = ?`, clean)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM log_alert_rules WHERE id = ?`, clean)
 	logAlertCooldownMu.Lock()
 	delete(logAlertLastFired, clean)
 	logAlertCooldownMu.Unlock()
@@ -225,7 +265,7 @@ func (m *LogsModule) reloadAlertRules(db *store.DB) {
 	if err := ensureLogAlertRulesTable(db); err != nil {
 		return
 	}
-	rows, err := db.SQL().Query(
+	rows, err := db.SQL().QueryContext(context.Background(),
 		`SELECT id, name, source, min_level, pattern, enabled, cooldown_sec, created_at
 		 FROM log_alert_rules WHERE enabled = 1 ORDER BY name ASC, id ASC`,
 	)
@@ -249,6 +289,8 @@ func (m *LogsModule) reloadAlertRules(db *store.DB) {
 	m.mu.Lock()
 	m.alertRules = rules
 	m.mu.Unlock()
+	gen := logAlertRegexGen.Add(1)
+	go precompileAlertRules(gen, rules)
 }
 
 func (m *LogsModule) evalLiveAlert(entry logs.Entry) {
@@ -302,7 +344,7 @@ func matchLogAlertRules(rules []LogAlertRule, entries []logs.Entry, now time.Tim
 		if !rule.Enabled {
 			continue
 		}
-		re, err := regexp.Compile("(?i)" + rule.Pattern)
+		re, err := compiledAlertRegex(rule.Pattern)
 		if err != nil {
 			continue
 		}

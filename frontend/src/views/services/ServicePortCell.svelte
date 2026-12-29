@@ -55,8 +55,7 @@
     {#snippet trigger({ props })}
       <button
         {...props}
-        class="mono port-link"
-        class:editing={portEditId === svc.id}
+        class={['mono port-link', { editing: Boolean(portEditId === svc.id) }]}
         type="button"
         disabled={busy !== ''}
         title="Change port"

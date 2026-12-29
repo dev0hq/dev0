@@ -1,6 +1,7 @@
 package mailpit
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -156,7 +157,11 @@ func SearchMessages(baseURL, query string, start, limit int) (MessagePage, error
 	if q := strings.TrimSpace(query); q != "" {
 		endpoint = fmt.Sprintf("%s/api/v1/search?query=%s&start=%d&limit=%d", base, url.QueryEscape(q), start, limit)
 	}
-	resp, err := mailpitClient.Get(endpoint)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, endpoint, nil)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	resp, err := mailpitClient.Do(req)
 	if err != nil {
 		return MessagePage{}, fmt.Errorf("mailpit unreachable: %w", err)
 	}
@@ -238,7 +243,11 @@ func GetMessage(baseURL, id string) (MessageDetail, error) {
 	if strings.ContainsAny(trimmedID, `/\?#`) || strings.Contains(trimmedID, "..") {
 		return MessageDetail{}, fmt.Errorf("invalid message id %q", id)
 	}
-	resp, err := mailpitClient.Get(fmt.Sprintf("%s/api/v1/message/%s", base, url.PathEscape(trimmedID)))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("%s/api/v1/message/%s", base, url.PathEscape(trimmedID)), nil)
+	if err != nil {
+		return MessageDetail{}, err
+	}
+	resp, err := mailpitClient.Do(req)
 	if err != nil {
 		return MessageDetail{}, err
 	}
@@ -301,7 +310,11 @@ func GetRawMessage(baseURL, id string) (string, error) {
 	if trimmedID == "" || strings.ContainsAny(trimmedID, `/\?#`) || strings.Contains(trimmedID, "..") {
 		return "", fmt.Errorf("invalid message id %q", id)
 	}
-	resp, err := mailpitClient.Get(fmt.Sprintf("%s/api/v1/message/%s/raw", base, url.PathEscape(trimmedID)))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("%s/api/v1/message/%s/raw", base, url.PathEscape(trimmedID)), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := mailpitClient.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -330,7 +343,7 @@ func MarkMessageRead(baseURL, id string, read bool) error {
 		return fmt.Errorf("invalid message id %q", id)
 	}
 	payload, _ := json.Marshal(map[string]any{"read": read, "ids": []string{trimmedID}})
-	req, err := http.NewRequest(http.MethodPut, base+"/api/v1/messages", strings.NewReader(string(payload)))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, base+"/api/v1/messages", strings.NewReader(string(payload)))
 	if err != nil {
 		return err
 	}
@@ -353,7 +366,7 @@ func MarkAllRead(baseURL string) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPut, base+"/api/v1/messages", strings.NewReader(`{"read":true}`))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, base+"/api/v1/messages", strings.NewReader(`{"read":true}`))
 	if err != nil {
 		return err
 	}
@@ -384,7 +397,7 @@ func DeleteMessage(baseURL, id string) error {
 		return fmt.Errorf("invalid message id %q", id)
 	}
 	body := strings.NewReader(fmt.Sprintf(`{"ids":[%q]}`, trimmedID))
-	req, err := http.NewRequest(http.MethodDelete, base+"/api/v1/messages", body)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, base+"/api/v1/messages", body)
 	if err != nil {
 		return err
 	}
@@ -407,7 +420,7 @@ func DeleteAll(baseURL string) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodDelete, base+"/api/v1/messages", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, base+"/api/v1/messages", nil)
 	if err != nil {
 		return err
 	}
@@ -441,7 +454,11 @@ func UnreadCountForAddr(bindAddr string, port int) int {
 	if port > 65535 {
 		return 0
 	}
-	resp, err := mailpitUnreadClient.Get(fmt.Sprintf("http://%s/api/v1/messages?limit=1", net.JoinHostPort(host, strconv.Itoa(port))))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("http://%s/api/v1/messages?limit=1", net.JoinHostPort(host, strconv.Itoa(port))), nil)
+	if err != nil {
+		return 0
+	}
+	resp, err := mailpitUnreadClient.Do(req)
 	if err != nil {
 		return 0
 	}
@@ -464,7 +481,11 @@ func ListTags(baseURL string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := mailpitClient.Get(base + "/api/v1/tags")
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, base+"/api/v1/tags", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := mailpitClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("mailpit unreachable: %w", err)
 	}
@@ -527,7 +548,7 @@ func DeleteBySearch(baseURL, query string, confirmRemote bool) (int, error) {
 		return 0, nil
 	}
 	// Prefer Mailpit's native DELETE /api/v1/search; fall back to bounded DELETE /api/v1/messages with IDs.
-	req, err := http.NewRequest(http.MethodDelete, base+"/api/v1/search?query="+url.QueryEscape(q), nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, base+"/api/v1/search?query="+url.QueryEscape(q), nil)
 	if err != nil {
 		return 0, err
 	}
@@ -550,7 +571,7 @@ func DeleteBySearch(baseURL, query string, confirmRemote bool) (int, error) {
 		}
 	}
 	payload, _ := json.Marshal(map[string]any{"ids": ids})
-	fallbackReq, err := http.NewRequest(http.MethodDelete, base+"/api/v1/messages", strings.NewReader(string(payload)))
+	fallbackReq, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, base+"/api/v1/messages", strings.NewReader(string(payload)))
 	if err != nil {
 		return 0, err
 	}

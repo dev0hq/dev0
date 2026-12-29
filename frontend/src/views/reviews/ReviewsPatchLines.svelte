@@ -146,9 +146,9 @@
 
 <div class="patch-lines mono" role="region" aria-label={`Patch lines for ${path}`}>
   {#each parsedLines as l (l.idx)}
-    {@const anchor = anchorForLine(l)}
-    {@const lineComments = anchor ? (commentsByAnchor.get(anchor.key) ?? []) : []}
-    {@const lineAnnotations = l.newLine !== null ? (annotationsByLine.get(l.newLine) ?? []) : []}
+    {const anchor = $derived(anchorForLine(l))}
+    {const lineComments = $derived(anchor ? (commentsByAnchor.get(anchor.key) ?? []) : [])}
+    {const lineAnnotations = $derived(l.newLine !== null ? (annotationsByLine.get(l.newLine) ?? []) : [])}
     <div class="pl-row pl-{l.kind}">
       <span class="pl-gutter">
         {#if canInlineComment && anchor}
@@ -186,8 +186,8 @@
     {#if lineComments.length > 0}
       <div class="pl-thread">
         {#each lineComments as c (c.id)}
-          {@const tid = c.threadId || ''}
-          {@const isResolved = Boolean(tid && tid in resolvedIds ? resolvedIds[tid] : c.resolved)}
+          {const tid = $derived(c.threadId || '')}
+          {const isResolved = $derived(Boolean(tid && tid in resolvedIds ? resolvedIds[tid] : c.resolved))}
           <div class="pl-comment">
             <div class="pl-comment-head">
               <strong>@{c.author || 'reviewer'}</strong>

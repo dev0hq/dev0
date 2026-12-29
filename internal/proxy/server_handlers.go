@@ -163,6 +163,10 @@ func (s *Server) servePHP(w http.ResponseWriter, r *http.Request, route Route) {
 		http.Error(w, "php route missing document root", http.StatusBadGateway)
 		return
 	}
+	if isBlockedDotPath(r.URL.Path) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	// Serve non-PHP static assets directly from DocRoot.
 	if !looksLikePHPRequest(r.URL.Path) {
 		target, err := ResolveStaticPath(route.DocRoot, r.URL.Path)
@@ -216,7 +220,28 @@ func (s *Server) servePHP(w http.ResponseWriter, r *http.Request, route Route) {
 	}
 }
 
+func isBlockedDotPath(urlPath string) bool {
+	cleaned := path.Clean("/" + urlPath)
+	segs := strings.Split(strings.TrimPrefix(cleaned, "/"), "/")
+	for i, seg := range segs {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if strings.HasPrefix(seg, ".") {
+			if i == 0 && strings.EqualFold(seg, ".well-known") {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, docRoot string) {
+	if isBlockedDotPath(r.URL.Path) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	target, err := ResolveStaticPath(docRoot, r.URL.Path)
 	if err != nil {
 		switch {

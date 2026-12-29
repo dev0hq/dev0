@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -153,8 +154,9 @@ func allocatePoolWorkerPorts(bindAddr string, count int, reserved map[int]bool) 
 			_ = ln.Close()
 		}
 	}()
+	var lc net.ListenConfig
 	for len(ports) < count {
-		ln, err := net.Listen("tcp", net.JoinHostPort(bindAddr, "0"))
+		ln, err := lc.Listen(context.Background(), "tcp", net.JoinHostPort(bindAddr, "0"))
 		if err != nil {
 			return nil, fmt.Errorf("allocate worker port: %w", err)
 		}
@@ -201,9 +203,10 @@ func (dr idleDeadlineReader) Read(p []byte) (int, error) {
 func forwardPoolConn(client net.Conn, bindAddr string, workerPorts []int, startIdx int) {
 	defer func() { _ = client.Close() }()
 	var backend net.Conn
+	d := net.Dialer{Timeout: 2 * time.Second}
 	for i := 0; i < len(workerPorts); i++ {
 		addr := net.JoinHostPort(bindAddr, strconv.Itoa(workerPorts[(startIdx+i)%len(workerPorts)]))
-		if conn, err := net.DialTimeout("tcp", addr, 2*time.Second); err == nil {
+		if conn, err := d.DialContext(context.Background(), "tcp", addr); err == nil {
 			backend = conn
 			break
 		}
@@ -317,7 +320,7 @@ func (m *Manager) startPoolWorkerCmd(key, cleanExe, bindAddr string, workerPort 
 			_ = lf.Close()
 		}
 	}()
-	c := exec.Command(cleanExe, "-b", net.JoinHostPort(bindAddr, strconv.Itoa(workerPort)))
+	c := exec.CommandContext(context.Background(), cleanExe, "-b", net.JoinHostPort(bindAddr, strconv.Itoa(workerPort)))
 	winproc.ConfigureHiddenProcessGroup(c)
 	c.Dir = filepath.Dir(cleanExe)
 	c.Env = phpPoolEnvWithWorkers(os.Environ(), 1)

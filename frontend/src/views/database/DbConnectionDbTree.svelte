@@ -97,10 +97,10 @@
     <div class="kid-note muted">No databases found</div>
   {:else}
     {#each visibleDbs as db (db.name)}
-      {@const act = conn.id === selectedId && activeDatabase === db.name}
-      {@const pin = Boolean(pinnedDatabases[`${conn.id}:${db.name}`])}
-      {@const items = dbMenu(db)}
-      <div class="list-row db-row" class:sel-row={act} class:is-sys={db.isSystem}>
+      {const act = $derived(conn.id === selectedId && activeDatabase === db.name)}
+      {const pin = $derived(Boolean(pinnedDatabases[`${conn.id}:${db.name}`]))}
+      {const items = $derived(dbMenu(db))}
+      <div class={['list-row db-row', { 'sel-row': Boolean(act), 'is-sys': Boolean(db.isSystem) }]}>
         <button
           class="list-row-main db-btn"
           type="button"
@@ -112,11 +112,10 @@
           {#if db.tableCount > 0}<span class="mono tag muted">{db.tableCount}t</span>{/if}
           {#if db.sizeBytes > 0}<span class="mono tag muted">{fmtSize(db.sizeBytes)}</span>{/if}
         </button>
-        <div class="row-hover-actions" class:pin-on={pin}>
+        <div class={['row-hover-actions', { 'pin-on': Boolean(pin) }]}>
           {#if onTogglePinDatabase}
             <button
-              class="btn-icon sm"
-              class:pinned={pin}
+              class={['btn-icon sm', { pinned: Boolean(pin) }]}
               type="button"
               aria-pressed={pin}
               title={`${pin ? 'Unpin' : 'Pin'} ${db.name}`}

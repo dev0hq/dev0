@@ -43,6 +43,9 @@ export interface GRPCUnaryRequest {
   metadata?: Record<string, string>;
   payloadFmt?: 'json' | 'base64' | 'hex' | '';
   payload?: string;
+  protoSchema?: string;
+  inputType?: string;
+  outputType?: string;
 }
 
 export interface GRPCWireField {
@@ -68,6 +71,7 @@ export interface GRPCUnaryResponse {
   payloadBase64?: string;
   payloadBytes: number;
   decodedFields?: GRPCWireField[];
+  decodedJson?: Record<string, unknown>;
   durationMs: number;
   truncated?: boolean;
   warnings?: string[];
@@ -155,6 +159,7 @@ export function parseGRPCMetadata(raw: string): Record<string, string> {
 }
 
 export function streamResultToResponse(sres: GRPCStreamResult): GRPCUnaryResponse {
+  const last = sres.frames.length > 0 ? sres.frames[sres.frames.length - 1] : undefined;
   return {
     target: sres.target,
     fullMethod: sres.fullMethod,
@@ -166,6 +171,8 @@ export function streamResultToResponse(sres: GRPCStreamResult): GRPCUnaryRespons
     trailers: sres.trailers,
     payloadBase64: JSON.stringify(sres.frames, null, 2),
     payloadBytes: sres.totalBytes,
+    decodedFields: last?.decodedFields,
+    decodedJson: last?.decodedJson,
     durationMs: sres.durationMs,
     truncated: sres.truncated,
     warnings: sres.warnings,

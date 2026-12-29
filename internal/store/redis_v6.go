@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -15,7 +16,7 @@ func (d *DB) ensureRedisFolderColumn() error {
 		if err := d.MigrateRedisConnections(); err != nil {
 			return err
 		}
-		rows, err := d.sql.Query(`PRAGMA table_info(redis_connections)`)
+		rows, err := d.sql.QueryContext(context.Background(), `PRAGMA table_info(redis_connections)`)
 		if err != nil {
 			return err
 		}
@@ -62,7 +63,7 @@ func (d *DB) SetRedisConnectionFolder(id, folder string) error {
 	if err := d.ensureRedisFolderColumn(); err != nil {
 		return err
 	}
-	res, err := d.sql.Exec(`UPDATE redis_connections SET folder = ? WHERE id = ?`, strings.TrimSpace(folder), cid)
+	res, err := d.sql.ExecContext(context.Background(), `UPDATE redis_connections SET folder = ? WHERE id = ?`, strings.TrimSpace(folder), cid)
 	if err != nil {
 		return err
 	}
@@ -79,7 +80,7 @@ func (d *DB) ListRedisConnectionFolders() (map[string]string, error) {
 	if err := d.ensureRedisFolderColumn(); err != nil {
 		return nil, err
 	}
-	rows, err := d.sql.Query(`SELECT id, folder FROM redis_connections ORDER BY id`)
+	rows, err := d.sql.QueryContext(context.Background(), `SELECT id, folder FROM redis_connections ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}

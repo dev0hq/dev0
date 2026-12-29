@@ -73,12 +73,12 @@
 </script>
 
 {#if traceOpen && traceComp}
-  {@const TraceDrawer = traceComp}
+  {const TraceDrawer = $derived(traceComp)}
   <TraceDrawer open={traceOpen} initialTraceId={traceId} onClose={() => (traceOpen = false)} {onLog} />
 {/if}
 
 {#if pluginOpen && pluginComp && pluginPayload}
-  {@const PluginTab = pluginComp}
+  {const PluginTab = $derived(pluginComp)}
   <UiDialog
     open={pluginOpen}
     onClose={() => (pluginOpen = false)}

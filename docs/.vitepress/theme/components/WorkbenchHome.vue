@@ -84,12 +84,12 @@ const moduleRows = [
   {
     name: 'Sites & Workspaces',
     summary:
-      'Zero-config .test discovery, ephemeral branch worktree stacks (<branch>.<site>.test + cloned non-prod DB), .dev0.json v8 templates & overlays, .dev0.bundle team bundles, .dev0.vault secrets, TLS certs, and tunnels.',
+      'Zero-config .test discovery, ephemeral branch worktree stacks (<branch>.<site>.test + cloned non-prod DB), .dev0.json v9 templates & per-workspace activeOverlay, .dev0.bundle team bundles, .dev0.vault secrets, TLS certs, and tunnels.',
   },
   {
     name: 'Databases (HeidiSQL Workbench)',
     summary:
-      'MySQL/MariaDB, PostgreSQL, MSSQL, and SQLite 8-tab workbench with folder grouping, inline SSH tunnels, FK autocomplete, visual multi-engine EXPLAIN & plan diff, repo SQL (.dev0/queries), streaming Data Diff v2, SAVEPOINT tx controls, DEV0ENC2 backups, and Ctrl+P Quick Jump.',
+      'MySQL/MariaDB, PostgreSQL, MSSQL, and SQLite 8-tab workbench with folder grouping, inline SSH tunnels, FK autocomplete, visual multi-engine EXPLAIN & Plan Drift (--cli db plan-check), streaming Parquet/NDJSON analytics, pure-Go CDC, repo SQL (.dev0/queries), streaming Data Diff v2, SAVEPOINT tx controls, zero-plaintext DEV0ENC2 backups, and Ctrl+P Quick Jump.',
   },
   {
     name: 'Redis Studio v3',
@@ -104,17 +104,17 @@ const moduleRows = [
   {
     name: 'HTTP Studio v4',
     summary:
-      'OpenAPI 3, Postman v2.1, Insomnia v4 & HAR 1.2 import/export, keyring-backed Cookie Jar, multipart uploads, GraphQL WS subscriptions, pure-Go gRPC reflection/unary tester, Collection Runner history, and webhook catcher.',
+      'OpenAPI 3, Postman v2.1, Insomnia v4 & HAR 1.2 import/export, keyring-backed Cookie Jar, multipart uploads, GraphQL WS subscriptions, pure-Go gRPC v2 (.proto + live streams), Collection Runner history, and webhook catcher.',
   },
   {
     name: 'Logs, Trace & Multi-Window Sync',
     summary:
-      'Unified live log stream (Ctrl+` drawer) with adaptive backoff, regex alerts & redacted export, lazy Trace Waterfall drawer, persistent dev0d PTY tabs, and WindowSyncHub v3 lease-locked state sync.',
+      'Unified live log stream (Ctrl+` drawer) with adaptive backoff, regex alerts & redacted export, Timeline v2 (OTLP/Chrome-Trace), persistent dev0d PTY tabs (cap 32), and WindowSyncHub v3 lease-locked state sync.',
   },
   {
-    name: 'Reviews, MCP Hub v4 & Plugins v7',
+    name: 'Reviews, mcpcore Hub & Plugins v8',
     summary:
-      '6-forge PR/MR inbox with CI check annotations & draft reviews, opt-in MCP Hub v4 (Streamable HTTP 2025-03-26 & fail-closed daemon SSE), Plugin Protocol v7 streaming (db.query.stream.{chunk,end,cancel,credit}), Doctor diagnostics, and Mailpit v2.5 + SMTP fallback.',
+      '6-forge PR/MR inbox with CI check annotations & draft reviews, unified Wails-free mcpcore Hub (Streamable HTTP 2025-03-26/2025-06-18, Last-Event-ID, /mcp/events retired), Plugin Protocol v8 streaming (mandatory Ed25519/TOFU registries, macOS sandbox), Doctor diagnostics, and zero-binary SMTP fallback.',
   },
 ];
 
@@ -129,7 +129,7 @@ const configSnippets: Record<
     path: '<project>/.dev0.json',
     note: 'Commit alongside your app to define runtimes, domain, watchers, environment overlays, and extra log files.',
     code: `{
-  "schemaVersion": 8,
+  "schemaVersion": 9,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
@@ -166,13 +166,13 @@ const configSnippets: Record<
   global: {
     label: 'config.json',
     path: '%AppData%\\dev0\\config.json',
-    note: 'Generated automatically on first launch with schemaVersion 8, native proxy, dev0d IPC v8, ownership toggles, windowSync, and Safe Mode enabled.',
+    note: 'Generated automatically on first launch with schemaVersion 9, native proxy, dev0d IPC v9, ownDataPlane/ownMCP enabled, windowSync, and Safe Mode enabled.',
     code: `{
-  "schemaVersion": 8,
+  "schemaVersion": 9,
   "ui": { "theme": "system", "density": "comfortable", "fontSize": 14 },
   "network": { "wwwRoots": ["%UserProfile%\\\\www"], "tld": "test", "bindAddress": "127.0.0.1" },
   "safety": { "safeModeDefault": true },
-  "daemon": { "enabled": true, "autoStart": true, "idleTimeoutSec": 300, "ownProxy": false, "ownTunnels": false, "ownScheduler": false, "ownPTY": false, "ownMCP": false, "ownDataPlane": false },
+  "daemon": { "enabled": true, "autoStart": true, "idleTimeoutSec": 300, "ownProxy": false, "ownTunnels": false, "ownScheduler": false, "ownPTY": false, "ownMCP": true, "ownDataPlane": true },
   "proxy": { "engine": "native", "httpPort": 80, "httpsPort": 443 },
   "windowSync": { "enabled": true, "syncActiveWorkspace": true },
   "worktrees": { "autoCloneDb": false, "autoCleanup": true, "maxActive": 10 }
@@ -199,10 +199,10 @@ async function copySnippet() {
 }
 
 const metrics = [
-  { label: 'dev0.exe (v9.0.0)', value: '45.74 MiB', note: 'stripped (62.81 MiB unstripped) · budget ≤ 48 MB' },
-  { label: 'dev0d.exe (v9.0.0)', value: '22.91 MiB', note: 'stripped (32.70 MiB unstripped) · IPC v8 · budget ≤ 25 MB' },
-  { label: 'Eager index.js', value: '23.96 kB gz', note: '72.30 kB raw (23.72 kB opt) · budget ≤ 80 kB / ≤ 26 kB gz' },
-  { label: 'Fuzz targets & E2E', value: '60 / 18', note: '4-shard fuzz · 65 E2E tests · 156 unit tests' },
+  { label: 'dev0.exe (Wave 3)', value: '46.21 MiB', note: 'stripped (48,452,096 B) · budget ≤ 48 MiB' },
+  { label: 'dev0d.exe (Wave 3)', value: '23.25 MiB', note: 'stripped (24,374,272 B) · IPC v9 · budget ≤ 25 MiB' },
+  { label: 'Eager index.js', value: '23.91 kB gz', note: '73.29 kB raw · 0 Svelte warnings · budget ≤ 80 kB / ≤ 26 kB gz' },
+  { label: 'Fuzz targets & E2E', value: '72 / 24', note: '4×18 shard fuzz · 216/216 unit tests (38 files)' },
   { label: 'Idle PrivWS (v1.x ref)', value: '109.5 MB', note: 'Incl. 6 WebView2 procs (vs 6.6 MB Laragon Win32)' },
 ];
 </script>
@@ -239,14 +239,14 @@ const metrics = [
               GitHub &rarr;
             </a>
           </div>
-          <dl class="d0-hero-specs" aria-label="v9.0.0 engineering targets">
+          <dl class="d0-hero-specs" aria-label="v10.0.0 engineering targets">
             <div>
               <dt>IPC / Schema</dt>
-              <dd>v8 / v8</dd>
+              <dd>v9 / v9</dd>
             </div>
             <div>
               <dt>Plugin Proto</dt>
-              <dd>v7 stream</dd>
+              <dd>v8 stream</dd>
             </div>
             <div>
               <dt>Eager JS</dt>
@@ -254,7 +254,7 @@ const metrics = [
             </div>
             <div>
               <dt>Fuzz targets</dt>
-              <dd>60</dd>
+              <dd>72</dd>
             </div>
           </dl>
         </div>

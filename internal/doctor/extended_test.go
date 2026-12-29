@@ -277,7 +277,7 @@ func TestExtendedDoctorV9DeprecationsCheck(t *testing.T) {
 	if chk.Status != "warn" {
 		t.Fatalf("expected warn for v9 deprecations, got %+v", chk)
 	}
-	for _, code := range []string{"CONFIG_SCHEMA_V4_DEPRECATED", "CONFIG_FLAT_MCP_ENABLED_DEPRECATED", "DAEMON_IPC_V6_DEPRECATED", "PLUGIN_PROTOCOL_V4_DEPRECATED"} {
+	for _, code := range []string{"CONFIG_SCHEMA_V4_DEPRECATED", "CONFIG_FLAT_MCP_ENABLED_DEPRECATED", "DAEMON_IPC_V6_DEPRECATED", "PLUGIN_PROTOCOL_V5_DEPRECATED"} {
 		if !strings.Contains(chk.Detail, code) {
 			t.Fatalf("expected %s in detail %q", code, chk.Detail)
 		}

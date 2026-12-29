@@ -1,8 +1,11 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiAlertDialog, UiButton, UiEmptyState, UiStatusDot } from '../../components/ui';
+  import { UiButton, UiEmptyState, UiStatusDot } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
+  import type { DBConnection } from '../../lib/types';
+  import { databaseApi } from '../../modules/database/api';
   import { sitesApi, type WorktreeStack } from '../../modules/sites/api';
+  import SiteWorktreeTeardownDialog from './SiteWorktreeTeardownDialog.svelte';
   import { isSafeHostname } from './sitesViewHelpers';
 
   interface Props {
@@ -20,10 +23,7 @@
   let teardownTarget = $state<WorktreeStack | null>(null);
   let teardownMessage = $state('');
   let teardownHasPre = $state(false);
-  let forceTeardown = $state(false);
-  let runPreHooks = $state(false);
-  let busyId = $state('');
-  let errMsg = $state('');
+  let redisConnections = $state.raw<DBConnection[]>([]);
 
   const visibleStacks = $derived.by(() => {
     if (showAll || !selectedDomain) return stacks;
@@ -40,13 +40,25 @@
     void coreApi.openURL(url).catch((err) => onLog('worktree', 'err', String(err)));
   }
 
+  function resetTeardown() {
+    teardownTarget = null;
+  }
+
   async function openTeardown(stack: WorktreeStack) {
-    errMsg = '';
-    forceTeardown = false;
-    runPreHooks = false;
+    resetTeardown();
     teardownHasPre = false;
     teardownMessage = `Tear down "${stack.domain}"?`;
     teardownTarget = stack;
+    if (stack.redisPrefix) {
+      void databaseApi
+        .listDBConnections()
+        .then((list) => {
+          redisConnections = list.filter((c) => c.engine.toLowerCase() === 'redis');
+        })
+        .catch(() => {
+          redisConnections = [];
+        });
+    }
     try {
       const prompt = await sitesApi.getWorktreeTeardownPrompt(stack.id, false);
       if (teardownTarget?.id === stack.id) {
@@ -54,28 +66,7 @@
         teardownHasPre = Boolean(prompt.hasPreTeardown);
       }
     } catch {
-      // Fall back to default confirmation copy.
-    }
-  }
-
-  async function confirmTeardown() {
-    const tgt = teardownTarget;
-    if (!tgt || busyId) return;
-    busyId = tgt.id;
-    errMsg = '';
-    try {
-      await sitesApi.teardownWorktreeStackWithOptions(tgt.id, forceTeardown, false, runPreHooks, '');
-      onLog('worktree', 'ok', `Tore down worktree stack ${tgt.domain}`);
-      teardownTarget = null;
-      forceTeardown = false;
-      runPreHooks = false;
-      onRefresh();
-    } catch (err) {
-      const msg = String(err);
-      errMsg = msg;
-      onLog('worktree', 'err', `Teardown failed for ${tgt.domain}: ${msg}`);
-    } finally {
-      busyId = '';
+      /* default copy */
     }
   }
 </script>
@@ -117,7 +108,7 @@
   {:else}
     <div class="flat-list wt-list">
       {#each visibleStacks as stack (stack.id)}
-        {@const url = `${stack.tlsEnabled ? 'https' : 'http'}://${stack.domain}`}
+        {const url = $derived(`${stack.tlsEnabled ? 'https' : 'http'}://${stack.domain}`)}
         <div class="wt-row">
           <div class="wt-main min-w-0">
             <div class="wt-top">
@@ -168,7 +159,7 @@
               size="sm"
               variant="danger"
               icon="trash"
-              disabled={busyId === stack.id}
+              disabled={teardownTarget?.id === stack.id}
               onclick={() => void openTeardown(stack)}
             >
               Teardown
@@ -180,67 +171,18 @@
   {/if}
 </section>
 
-<UiAlertDialog
-  open={teardownTarget !== null}
-  title={`Teardown "${teardownTarget?.domain ?? ''}"?`}
-  description={teardownMessage ||
-    'This removes the linked Git worktree, leaf TLS certificate, registered site route, and metadata record.'}
-  dismissible={busyId === ''}
-  onClose={() => {
-    teardownTarget = null;
-    forceTeardown = false;
-    runPreHooks = false;
-    errMsg = '';
+<SiteWorktreeTeardownDialog
+  target={teardownTarget}
+  message={teardownMessage}
+  hasPre={teardownHasPre}
+  {redisConnections}
+  onClose={resetTeardown}
+  onDone={() => {
+    resetTeardown();
+    onRefresh();
   }}
->
-  {#snippet body()}
-    {#if teardownTarget}
-      <div class="wt-td-details mono">
-        <div><strong>Worktree:</strong> {teardownTarget.worktreePath}</div>
-        {#if teardownTarget.clonedDb}
-          <div class="wt-td-warn">
-            <strong>Cloned DB (will be dropped):</strong>
-            {teardownTarget.clonedDb}
-            {#if teardownTarget.dbEngine}({teardownTarget.dbEngine}){/if}
-          </div>
-        {/if}
-        {#if teardownTarget.redisPrefix}
-          <div><strong>Redis prefix:</strong> {teardownTarget.redisPrefix}</div>
-        {/if}
-      </div>
-    {/if}
-    {#if teardownHasPre}
-      <label class="wt-check">
-        <input type="checkbox" bind:checked={runPreHooks} />
-        <span>Run trusted <code>preTeardown</code> hooks before removal</span>
-      </label>
-    {/if}
-    <label class="wt-check">
-      <input type="checkbox" bind:checked={forceTeardown} />
-      <span>Force teardown (ignore dirty files or missing DB connection)</span>
-    </label>
-    {#if errMsg}
-      <div class="wt-err" role="alert">{errMsg}</div>
-    {/if}
-  {/snippet}
-  {#snippet actions()}
-    <UiButton
-      size="sm"
-      variant="ghost"
-      disabled={busyId !== ''}
-      onclick={() => {
-        teardownTarget = null;
-        forceTeardown = false;
-        errMsg = '';
-      }}
-    >
-      Cancel
-    </UiButton>
-    <UiButton size="sm" variant="danger" icon="trash" loading={busyId !== ''} onclick={() => void confirmTeardown()}>
-      Teardown stack
-    </UiButton>
-  {/snippet}
-</UiAlertDialog>
+  {onLog}
+/>
 
 <style>
   .wt-section {
@@ -328,40 +270,5 @@
     align-items: center;
     gap: 6px;
     flex: none;
-  }
-  .wt-td-details {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg-deep);
-    font-size: 0.7857rem;
-    color: var(--text-2);
-    overflow-wrap: anywhere;
-  }
-  .wt-td-warn {
-    color: var(--red);
-  }
-  .wt-check {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  .wt-check input[type='checkbox'] {
-    accent-color: var(--accent);
-  }
-  .wt-err {
-    padding: 8px 10px;
-    border: 1px solid var(--red-border);
-    border-radius: var(--radius-md);
-    background: var(--red-bg);
-    color: var(--red);
-    font-size: 0.8571rem;
-    overflow-wrap: anywhere;
   }
 </style>

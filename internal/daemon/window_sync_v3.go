@@ -104,9 +104,14 @@ func (h *WindowSyncHub) ListConnectionLocks(now time.Time) []ConnectionLockEntry
 // AcquireConnectionLockWithLease acquires (or renews for the same window) a connection lock
 // with a bounded TTL lease, automatically pruning expired locks first.
 func (h *WindowSyncHub) AcquireConnectionLockWithLease(entry ConnectionLockEntry, ttl time.Duration) (ConnectionLockEntry, error) {
+	_, rec, _, err := h.acquireConnectionLockWithLeaseAndPrev(entry, ttl)
+	return rec, err
+}
+
+func (h *WindowSyncHub) acquireConnectionLockWithLeaseAndPrev(entry ConnectionLockEntry, ttl time.Duration) (WindowState, ConnectionLockEntry, WindowState, error) {
 	validated, err := validateConnectionLocks([]ConnectionLockEntry{entry})
 	if err != nil {
-		return ConnectionLockEntry{}, err
+		return WindowState{}, ConnectionLockEntry{}, WindowState{}, err
 	}
 	rec := validated[0]
 	lease := clampWindowLockTTL(ttl)
@@ -119,6 +124,7 @@ func (h *WindowSyncHub) AcquireConnectionLockWithLease(entry ConnectionLockEntry
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	h.pruneExpiredLocksLocked(st, now)
+	prev := cloneWindowState(st.state)
 
 	for i, existing := range st.state.ConnectionLocks {
 		if existing.ConnID == rec.ConnID {
@@ -127,15 +133,15 @@ func (h *WindowSyncHub) AcquireConnectionLockWithLease(entry ConnectionLockEntry
 				st.state.Version++
 				st.state.UpdatedAt = now.Format(time.RFC3339Nano)
 				st.state.UpdatedBy = rec.WindowID
-				return rec, nil
+				return prev, rec, cloneWindowState(st.state), nil
 			}
 			if !existing.ReadOnly && !rec.ReadOnly {
-				return ConnectionLockEntry{}, fmt.Errorf("connection %q is already locked by window %q (expires %s)", rec.ConnID, existing.WindowID, existing.ExpiresAt)
+				return WindowState{}, ConnectionLockEntry{}, WindowState{}, fmt.Errorf("connection %q is already locked by window %q (expires %s)", rec.ConnID, existing.WindowID, existing.ExpiresAt)
 			}
 		}
 	}
 	if len(st.state.ConnectionLocks) >= maxConnectionLocks {
-		return ConnectionLockEntry{}, fmt.Errorf("too many connection locks (max %d)", maxConnectionLocks)
+		return WindowState{}, ConnectionLockEntry{}, WindowState{}, fmt.Errorf("too many connection locks (max %d)", maxConnectionLocks)
 	}
 	st.state.ConnectionLocks = append(st.state.ConnectionLocks, rec)
 	sort.Slice(st.state.ConnectionLocks, func(i, j int) bool {
@@ -147,16 +153,21 @@ func (h *WindowSyncHub) AcquireConnectionLockWithLease(entry ConnectionLockEntry
 	st.state.Version++
 	st.state.UpdatedAt = now.Format(time.RFC3339Nano)
 	st.state.UpdatedBy = rec.WindowID
-	return rec, nil
+	return prev, rec, cloneWindowState(st.state), nil
 }
 
 // HeartbeatConnectionLock extends the lease TTL of an existing live lock owned by windowID.
 // Returns ErrWindowLockNotFound if the lock does not exist or has already expired.
 func (h *WindowSyncHub) HeartbeatConnectionLock(connID, windowID string, ttl time.Duration) (ConnectionLockEntry, error) {
+	_, entry, _, err := h.heartbeatConnectionLockWithPrev(connID, windowID, ttl)
+	return entry, err
+}
+
+func (h *WindowSyncHub) heartbeatConnectionLockWithPrev(connID, windowID string, ttl time.Duration) (WindowState, ConnectionLockEntry, WindowState, error) {
 	cid := strings.TrimSpace(connID)
 	wid := strings.TrimSpace(windowID)
 	if cid == "" || wid == "" {
-		return ConnectionLockEntry{}, errors.New("connId and windowId are required")
+		return WindowState{}, ConnectionLockEntry{}, WindowState{}, errors.New("connId and windowId are required")
 	}
 	lease := clampWindowLockTTL(ttl)
 	now := time.Now().UTC()
@@ -165,6 +176,7 @@ func (h *WindowSyncHub) HeartbeatConnectionLock(connID, windowID string, ttl tim
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	h.pruneExpiredLocksLocked(st, now)
+	prev := cloneWindowState(st.state)
 
 	for i, existing := range st.state.ConnectionLocks {
 		if existing.ConnID == cid && existing.WindowID == wid {
@@ -174,10 +186,10 @@ func (h *WindowSyncHub) HeartbeatConnectionLock(connID, windowID string, ttl tim
 			st.state.Version++
 			st.state.UpdatedAt = now.Format(time.RFC3339Nano)
 			st.state.UpdatedBy = wid
-			return existing, nil
+			return prev, existing, cloneWindowState(st.state), nil
 		}
 	}
-	return ConnectionLockEntry{}, fmt.Errorf("%w: connId=%q windowId=%q", ErrWindowLockNotFound, cid, wid)
+	return WindowState{}, ConnectionLockEntry{}, WindowState{}, fmt.Errorf("%w: connId=%q windowId=%q", ErrWindowLockNotFound, cid, wid)
 }
 
 func (h *WindowSyncHub) rollbackState(prev WindowState, expectedVersion uint64) {
@@ -193,8 +205,7 @@ func (h *WindowSyncHub) rollbackState(prev WindowState, expectedVersion uint64) 
 // IPC subscribers via Server.PublishStrict, rolling back state on delivery/drop error
 // (if no newer concurrent update has superseded it).
 func (h *WindowSyncHub) PushState(s *Server, patch WindowStatePatch) (WindowState, int, error) {
-	prev := h.GetState()
-	state, err := h.SetState(patch)
+	prev, state, err := h.setStateWithPrev(patch)
 	if err != nil {
 		return WindowState{}, 0, err
 	}
@@ -203,7 +214,7 @@ func (h *WindowSyncHub) PushState(s *Server, patch WindowStatePatch) (WindowStat
 	}
 	delivered, pubErr := s.PublishStrict("window.state", state)
 	if pubErr != nil {
-		h.rollbackState(prev, state.Version)
+		h.rollbackState(prev, prev.Version+1)
 		return WindowState{}, delivered, pubErr
 	}
 	return state, delivered, nil
@@ -231,14 +242,12 @@ func RegisterWindowSyncV3Handlers(s *Server, hub *WindowSyncHub) error {
 		if req.LeaseTTLSeconds > 0 {
 			ttl = time.Duration(req.LeaseTTLSeconds) * time.Second
 		}
-		prev := hub.GetState()
-		entry, err := hub.HeartbeatConnectionLock(req.ConnID, req.WindowID, ttl)
+		prev, entry, cur, err := hub.heartbeatConnectionLockWithPrev(req.ConnID, req.WindowID, ttl)
 		if err != nil {
 			return nil, err
 		}
-		cur := hub.GetState()
 		if _, pubErr := s.PublishStrict("window.state", cur); pubErr != nil {
-			hub.rollbackState(prev, cur.Version)
+			hub.rollbackState(prev, prev.Version+1)
 			return nil, pubErr
 		}
 		return entry, nil

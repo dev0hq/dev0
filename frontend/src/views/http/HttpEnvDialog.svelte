@@ -163,8 +163,7 @@
           {#each environments as env (env.id)}
             <button
               type="button"
-              class="list-row env-item"
-              class:sel-row={selectedId === env.id}
+              class={['list-row env-item', { 'sel-row': Boolean(selectedId === env.id) }]}
               onclick={() => loadEnvIntoForm(env)}
             >
               <span class="truncate">{env.name}</span>
@@ -187,7 +186,7 @@
           </p>
           <div class="kv-list">
             {#each rows as row, idx (idx)}
-              {@const isSec = isSecretKeyName(row.key)}
+              {const isSec = $derived(isSecretKeyName(row.key))}
               <div class="kv-edit-row">
                 <input class="ui-input mono" placeholder="key" bind:value={row.key} />
                 <input

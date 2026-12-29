@@ -68,11 +68,18 @@ func TestPluginsUninstallRegistryDiffAndBookmarks(t *testing.T) {
 	binSum := sha256.Sum256(binBytes)
 	binHex := hex.EncodeToString(binSum[:])
 
+	regPub, regPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevRegKey := plugins.OfficialRegistryPublicKey
+	plugins.OfficialRegistryPublicKey = hex.EncodeToString(regPub)
+	t.Cleanup(func() { plugins.OfficialRegistryPublicKey = prevRegKey })
+
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/index.json":
-			_, priv, _ := ed25519.GenerateKey(rand.Reader)
 			signed, _ := plugins.SignRegistryIndex(plugins.RegistryIndex{
 				SchemaVersion: 1,
 				Name:          "Test Registry",
@@ -95,7 +102,7 @@ func TestPluginsUninstallRegistryDiffAndBookmarks(t *testing.T) {
 						SHA256:      packHex,
 					},
 				},
-			}, priv)
+			}, regPriv)
 			_ = json.NewEncoder(w).Encode(signed)
 		case "/upd-plug.exe":
 			_, _ = w.Write(binBytes)

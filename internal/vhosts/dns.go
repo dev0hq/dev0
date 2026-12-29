@@ -179,7 +179,8 @@ func (s *DNSServer) Start(ctx context.Context) error {
 		network = "udp6"
 	}
 	addr := net.JoinHostPort(validBind, strconv.Itoa(s.port))
-	conn, err := net.ListenPacket(network, addr)
+	var lc net.ListenConfig
+	conn, err := lc.ListenPacket(ctx, network, addr)
 	if err != nil {
 		s.mu.Unlock()
 		return fmt.Errorf("listen loopback DNS on %s: %w", addr, err)

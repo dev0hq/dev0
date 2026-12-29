@@ -181,7 +181,8 @@ func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinD
 }
 
 func startEphemeralSSHTunnel(ctx context.Context, dial DialFunc, sshHostID, remoteAddr string) (string, int, func(), error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", 0, nil, fmt.Errorf("listen ephemeral dump tunnel: %w", err)
 	}

@@ -34,8 +34,7 @@
       {#each visibleTabs as st, idx (st.id)}
         <button
           id="stab-{st.id}"
-          class="stab"
-          class:sel-row={tab === st.id}
+          class={['stab', { 'sel-row': Boolean(tab === st.id) }]}
           type="button"
           role="tab"
           tabindex={tab === st.id ? 0 : -1}

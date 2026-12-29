@@ -6,14 +6,15 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
- * AnalyticsSourceSpec describes a local CSV, JSONL, or Redis keyspace JSONL snapshot mounted as a temp SQLite table.
+ * AnalyticsSourceSpec describes a local CSV, JSONL, Redis keyspace JSONL snapshot, or uncompressed Parquet file
+ * mounted as a temp SQLite table.
  */
 export class AnalyticsSourceSpec {
     "table": string;
     "path": string;
 
     /**
-     * auto | csv | jsonl | redis_jsonl
+     * auto | csv | jsonl | redis_jsonl | parquet
      */
     "format"?: string;
 
@@ -120,6 +121,133 @@ export class BackupInfo {
     static createFrom($$source: any = {}): BackupInfo {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new BackupInfo($$parsedSource as Partial<BackupInfo>);
+    }
+}
+
+/**
+ * CDCEvent represents one normalized insert, update, delete, snapshot, or stream event.
+ */
+export class CDCEvent {
+    "id": string;
+    "seq": number;
+    "engine": string;
+    "table": string;
+
+    /**
+     * snapshot | insert | update | delete | stream
+     */
+    "op": string;
+    "pk"?: string;
+    "row"?: { [_ in string]?: any };
+    "before"?: { [_ in string]?: any };
+    "capturedAtMs": number;
+
+    /**
+     * sqlite_data_version | sql_poll | redis_stream
+     */
+    "source": string;
+
+    /** Creates a new CDCEvent instance. */
+    constructor($$source: Partial<CDCEvent> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("seq" in $$source)) {
+            this["seq"] = 0;
+        }
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("op" in $$source)) {
+            this["op"] = "";
+        }
+        if (!("capturedAtMs" in $$source)) {
+            this["capturedAtMs"] = 0;
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CDCEvent instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CDCEvent {
+        const $$createField6_0 = $$createType1;
+        const $$createField7_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("row" in $$parsedSource) {
+            $$parsedSource["row"] = $$createField6_0($$parsedSource["row"]);
+        }
+        if ("before" in $$parsedSource) {
+            $$parsedSource["before"] = $$createField7_0($$parsedSource["before"]);
+        }
+        return new CDCEvent($$parsedSource as Partial<CDCEvent>);
+    }
+}
+
+/**
+ * CDCStatus reports the current state and counters for a CDC feed.
+ */
+export class CDCStatus {
+    "sessionId": string;
+    "running": boolean;
+    "engine": string;
+    "table": string;
+    "source": string;
+    "lastVersion": number;
+    "lastCursor"?: string;
+    "eventCount": number;
+    "buffered": number;
+    "droppedCount": number;
+    "truncated"?: boolean;
+    "lastPollAtMs"?: number;
+    "lastError"?: string;
+
+    /** Creates a new CDCStatus instance. */
+    constructor($$source: Partial<CDCStatus> = {}) {
+        if (!("sessionId" in $$source)) {
+            this["sessionId"] = "";
+        }
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("lastVersion" in $$source)) {
+            this["lastVersion"] = 0;
+        }
+        if (!("eventCount" in $$source)) {
+            this["eventCount"] = 0;
+        }
+        if (!("buffered" in $$source)) {
+            this["buffered"] = 0;
+        }
+        if (!("droppedCount" in $$source)) {
+            this["droppedCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CDCStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CDCStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CDCStatus($$parsedSource as Partial<CDCStatus>);
     }
 }
 
@@ -1207,6 +1335,7 @@ export class FKLookupResult {
  * FileAnalyticsRequest runs a read-only SQL query over one or more local files inside an in-memory SQLite instance.
  */
 export class FileAnalyticsRequest {
+    "queryId"?: string;
     "sources": AnalyticsSourceSpec[];
     "sql": string;
     "maxRows"?: number;
@@ -1228,10 +1357,10 @@ export class FileAnalyticsRequest {
      * Creates a new FileAnalyticsRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): FileAnalyticsRequest {
-        const $$createField0_0 = $$createType19;
+        const $$createField1_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sources" in $$parsedSource) {
-            $$parsedSource["sources"] = $$createField0_0($$parsedSource["sources"]);
+            $$parsedSource["sources"] = $$createField1_0($$parsedSource["sources"]);
         }
         return new FileAnalyticsRequest($$parsedSource as Partial<FileAnalyticsRequest>);
     }
@@ -1530,6 +1659,11 @@ export class PlanDriftQueryAlert {
      * regression | improved | neutral
      */
     "verdict": string;
+
+    /**
+     * none | warn | critical
+     */
+    "severity"?: string;
     "summary": string;
     "diff": ExplainPlanDiff;
 
@@ -1558,10 +1692,10 @@ export class PlanDriftQueryAlert {
      * Creates a new PlanDriftQueryAlert instance from a string or object.
      */
     static createFrom($$source: any = {}): PlanDriftQueryAlert {
-        const $$createField4_0 = $$createType26;
+        const $$createField5_0 = $$createType26;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("diff" in $$parsedSource) {
-            $$parsedSource["diff"] = $$createField4_0($$parsedSource["diff"]);
+            $$parsedSource["diff"] = $$createField5_0($$parsedSource["diff"]);
         }
         return new PlanDriftQueryAlert($$parsedSource as Partial<PlanDriftQueryAlert>);
     }
@@ -1609,6 +1743,7 @@ export class PlanDriftQueryEntry {
 export class PlanDriftReport {
     "baselineId": string;
     "candidateId": string;
+    "engine"?: string;
     "comparedAt": string;
     "schemaChanged": boolean;
     "addedObjects"?: SchemaObjectFingerprint[];
@@ -1621,6 +1756,11 @@ export class PlanDriftReport {
      * regression | drift | clean
      */
     "verdict": string;
+
+    /**
+     * none | info | warn | critical
+     */
+    "severity"?: string;
     "summary": string;
 
     /** Creates a new PlanDriftReport instance. */
@@ -1651,36 +1791,41 @@ export class PlanDriftReport {
      * Creates a new PlanDriftReport instance from a string or object.
      */
     static createFrom($$source: any = {}): PlanDriftReport {
-        const $$createField4_0 = $$createType29;
         const $$createField5_0 = $$createType29;
         const $$createField6_0 = $$createType29;
-        const $$createField7_0 = $$createType31;
-        const $$createField8_0 = $$createType0;
+        const $$createField7_0 = $$createType29;
+        const $$createField8_0 = $$createType31;
+        const $$createField9_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("addedObjects" in $$parsedSource) {
-            $$parsedSource["addedObjects"] = $$createField4_0($$parsedSource["addedObjects"]);
+            $$parsedSource["addedObjects"] = $$createField5_0($$parsedSource["addedObjects"]);
         }
         if ("removedObjects" in $$parsedSource) {
-            $$parsedSource["removedObjects"] = $$createField5_0($$parsedSource["removedObjects"]);
+            $$parsedSource["removedObjects"] = $$createField6_0($$parsedSource["removedObjects"]);
         }
         if ("modifiedObjects" in $$parsedSource) {
-            $$parsedSource["modifiedObjects"] = $$createField6_0($$parsedSource["modifiedObjects"]);
+            $$parsedSource["modifiedObjects"] = $$createField7_0($$parsedSource["modifiedObjects"]);
         }
         if ("queryAlerts" in $$parsedSource) {
-            $$parsedSource["queryAlerts"] = $$createField7_0($$parsedSource["queryAlerts"]);
+            $$parsedSource["queryAlerts"] = $$createField8_0($$parsedSource["queryAlerts"]);
         }
         if ("regressionAlerts" in $$parsedSource) {
-            $$parsedSource["regressionAlerts"] = $$createField8_0($$parsedSource["regressionAlerts"]);
+            $$parsedSource["regressionAlerts"] = $$createField9_0($$parsedSource["regressionAlerts"]);
         }
         return new PlanDriftReport($$parsedSource as Partial<PlanDriftReport>);
     }
 }
 
 /**
- * PlanDriftSnapshot captures a SQLite schema fingerprint and optional tracked EXPLAIN plans.
+ * PlanDriftSnapshot captures a database schema fingerprint and optional tracked EXPLAIN plans.
  */
 export class PlanDriftSnapshot {
     "id": string;
+
+    /**
+     * sqlite | postgres | mysql | mariadb | mssql
+     */
+    "engine"?: string;
     "label"?: string;
     "capturedAt": string;
     "schemaHash": string;
@@ -1709,14 +1854,14 @@ export class PlanDriftSnapshot {
      * Creates a new PlanDriftSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): PlanDriftSnapshot {
-        const $$createField4_0 = $$createType29;
-        const $$createField5_0 = $$createType33;
+        const $$createField5_0 = $$createType29;
+        const $$createField6_0 = $$createType33;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("objects" in $$parsedSource) {
-            $$parsedSource["objects"] = $$createField4_0($$parsedSource["objects"]);
+            $$parsedSource["objects"] = $$createField5_0($$parsedSource["objects"]);
         }
         if ("queries" in $$parsedSource) {
-            $$parsedSource["queries"] = $$createField5_0($$parsedSource["queries"]);
+            $$parsedSource["queries"] = $$createField6_0($$parsedSource["queries"]);
         }
         return new PlanDriftSnapshot($$parsedSource as Partial<PlanDriftSnapshot>);
     }

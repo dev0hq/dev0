@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,7 +77,7 @@ func (m *SitesModule) OnConfigChanged(prev, next config.Config) {
 		return
 	}
 	if !deps.InProcess && (prev.Daemon != next.Daemon || prev.Proxy != next.Proxy || prev.BindAddress != next.BindAddress) {
-		notifyDaemonConfigReload(next.Daemon)
+		notifyDaemonConfigReload(prev.Daemon, next.Daemon)
 	}
 	if !isNativeProxyActive(next) || daemonOwnsProxy(deps, next) {
 		m.stopNativeProxy()
@@ -89,8 +90,8 @@ func (m *SitesModule) OnConfigChanged(prev, next config.Config) {
 	_, _ = m.syncNativeProxy(ctx, true)
 }
 
-func notifyDaemonConfigReload(dcfg config.DaemonConfig) {
-	if !dcfg.Enabled {
+func notifyDaemonConfigReload(prevCfg, nextCfg config.DaemonConfig) {
+	if !prevCfg.Enabled && !nextCfg.Enabled {
 		return
 	}
 	go func() {
@@ -208,8 +209,51 @@ func (m *SitesModule) nativeProxyStatus() NativeProxyStatus {
 	}
 }
 
-// GetNativeProxyStatus returns the current status of the built-in Go reverse proxy.
+var queryDaemonProxyStatusFn = QueryDaemonProxyStatus
+
+func daemonProxyOwnerToNativeStatus(dst daemon.ProxyOwnerStatus, bindAddr string) NativeProxyStatus {
+	bind := strings.TrimSpace(bindAddr)
+	if bind == "" {
+		bind = "127.0.0.1"
+	}
+	httpAddr := ""
+	if dst.HTTPPort > 0 {
+		httpAddr = net.JoinHostPort(bind, strconv.Itoa(dst.HTTPPort))
+	}
+	httpsAddr := ""
+	if dst.HTTPSPort > 0 {
+		httpsAddr = net.JoinHostPort(bind, strconv.Itoa(dst.HTTPSPort))
+	}
+	return NativeProxyStatus{
+		Running:          dst.Running,
+		HTTPAddr:         httpAddr,
+		HTTPSAddr:        httpsAddr,
+		RouteCount:       dst.Routes,
+		FastCGIKeepAlive: dst.FastCGIKeepAlive,
+		HTTPOnlyFallback: dst.HTTPOnlyFallback,
+		LastError:        dst.LastError,
+	}
+}
+
+// GetNativeProxyStatus returns the current status of the built-in Go reverse proxy,
+// querying dev0d IPC v6 `proxy.status` when daemon.ownProxy is active.
 func (api *SitesAPI) GetNativeProxyStatus() NativeProxyStatus {
+	if _, deps, err := api.m.state(); err == nil && deps.Config != nil {
+		cfg := deps.Config()
+		if daemonOwnsProxy(deps, cfg) {
+			ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+			defer cancel()
+			dst, qErr := queryDaemonProxyStatusFn(ctx, "")
+			if qErr != nil {
+				return NativeProxyStatus{
+					Running:          false,
+					FastCGIKeepAlive: cfg.Proxy.FastCGIKeepAlive,
+					LastError:        qErr.Error(),
+				}
+			}
+			return daemonProxyOwnerToNativeStatus(dst, cfg.BindAddress)
+		}
+	}
 	return api.m.nativeProxyStatus()
 }
 

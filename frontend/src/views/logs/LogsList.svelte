@@ -136,13 +136,11 @@
       />
     {:else}
       {#each errorGroups as grp (grp.fingerprint)}
-        {@const gKey = `grp-${grp.fingerprint}`}
-        {@const isExpanded = expandedKey === gKey}
-        {@const isSelected = selectedKey === gKey}
+        {const gKey = $derived(`grp-${grp.fingerprint}`)}
+        {const isExpanded = $derived(expandedKey === gKey)}
+        {const isSelected = $derived(selectedKey === gKey)}
         <div
-          class="entry"
-          class:is-expanded={isExpanded}
-          class:is-selected={isSelected}
+          class={['entry', { 'is-expanded': Boolean(isExpanded), 'is-selected': Boolean(isSelected) }]}
           role="presentation"
           onpointerdown={() => onSelectKey?.(gKey)}
         >
@@ -154,8 +152,7 @@
             <div class="row-hover-actions">
               {#if grp.details}
                 <button
-                  class="btn-icon sm"
-                  class:active={isExpanded}
+                  class={['btn-icon sm', { active: Boolean(isExpanded) }]}
                   type="button"
                   aria-label="Toggle error group details"
                   onclick={() => onExpandChange(isExpanded ? null : gKey)}
@@ -213,13 +210,13 @@
       <div class="virtual-spacer" style:height="{virtualWindow.topSpacerPx}px" aria-hidden="true"></div>
     {/if}
     {#each visibleRows as { entry, key } (key)}
-      {@const isExpanded = expandedKey === key}
-      {@const isSelected = selectedKey === key}
-      {@const isJson = entry.details ? (isExpanded ? isJsonDetails(entry) : looksLikeJson(entry.details)) : false}
+      {const isExpanded = $derived(expandedKey === key)}
+      {const isSelected = $derived(selectedKey === key)}
+      {const isJson = $derived(
+        entry.details ? (isExpanded ? isJsonDetails(entry) : looksLikeJson(entry.details)) : false,
+      )}
       <div
-        class="entry"
-        class:is-expanded={isExpanded}
-        class:is-selected={isSelected}
+        class={['entry', { 'is-expanded': Boolean(isExpanded), 'is-selected': Boolean(isSelected) }]}
         role="presentation"
         onpointerdown={() => onSelectKey?.(key)}
       >
@@ -234,10 +231,9 @@
           {#if entry.fields && Object.keys(entry.fields).length > 0}
             <div class="field-chips">
               {#each Object.entries(entry.fields).slice(0, 4) as [fk, fv] (fk)}
-                {@const chipActive = activeFieldSet.has(formatFieldToken(fk, fv))}
+                {const chipActive = $derived(activeFieldSet.has(formatFieldToken(fk, fv)))}
                 <button
-                  class="field-chip mono"
-                  class:active={chipActive}
+                  class={['field-chip mono', { active: Boolean(chipActive) }]}
                   type="button"
                   aria-pressed={chipActive}
                   title={chipActive ? `Remove filter ${fk}=${fv}` : `Filter by ${fk}=${fv}`}
@@ -260,8 +256,7 @@
             </button>
             {#if entry.details}
               <button
-                class="btn-icon sm"
-                class:active={isExpanded}
+                class={['btn-icon sm', { active: Boolean(isExpanded) }]}
                 type="button"
                 title={isExpanded ? (isJson ? 'Hide JSON' : 'Hide trace') : isJson ? 'View JSON' : 'View trace'}
                 aria-label={isExpanded ? (isJson ? 'Hide JSON' : 'Hide trace') : isJson ? 'View JSON' : 'View trace'}

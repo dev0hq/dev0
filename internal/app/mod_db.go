@@ -235,6 +235,8 @@ func (m *DBModule) evictPool(deps Deps, connID string) error {
 }
 
 func (m *DBModule) Close() error {
+	dbPlanDriftStores.Delete(m)
+	CleanupDBCDCSessions(m)
 	m.mu.Lock()
 	sqlMgr := m.sqlMgr
 	broker := m.poolBroker
@@ -550,7 +552,7 @@ func (api *DBAPI) DeleteQueryHistoryEntry(id int64) error {
 	if err != nil {
 		return err
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM query_history WHERE id = ?`, id)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM query_history WHERE id = ?`, id)
 	return err
 }
 
@@ -560,10 +562,10 @@ func (api *DBAPI) ClearQueryHistory(connID string) error {
 		return err
 	}
 	if strings.TrimSpace(connID) == "" {
-		_, err = deps.DB.SQL().Exec(`DELETE FROM query_history`)
+		_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM query_history`)
 		return err
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM query_history WHERE connection_id = ?`, connID)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM query_history WHERE connection_id = ?`, connID)
 	return err
 }
 

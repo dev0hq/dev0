@@ -463,7 +463,8 @@ func (w *WebhookServer) Start(port int) error {
 	})
 
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	ln, err := net.Listen("tcp", addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listen webhook %s: %w", addr, err)
 	}

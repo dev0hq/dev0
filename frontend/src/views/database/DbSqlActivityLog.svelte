@@ -69,8 +69,7 @@
             <span class="mono muted act-num">{entry.durationMs}ms</span>
             <span class="mono muted act-num">{entry.rowCount}r</span>
             <span
-              class="mono act-sql truncate"
-              class:text-err={entry.status === 'err'}
+              class={['mono act-sql truncate', { 'text-err': Boolean(entry.status === 'err') }]}
               title={entry.error ? `${entry.sql}\nError: ${entry.error}` : entry.sql}
             >
               {singleLine(entry.sql)}

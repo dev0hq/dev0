@@ -54,12 +54,12 @@ func TestVerifyRegistrySignatureFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Valid signature verifies with pinned key and with embedded key.
+	// 1. Valid signature verifies with pinned key, and unpinned self-signed key is rejected.
 	if err := VerifyRegistrySignature(signedBytes, pub); err != nil {
 		t.Fatalf("VerifyRegistrySignature with pinned key failed: %v", err)
 	}
-	if err := VerifyRegistrySignature(signedBytes, nil); err != nil {
-		t.Fatalf("VerifyRegistrySignature with embedded key failed: %v", err)
+	if err := VerifyRegistrySignature(signedBytes, nil); !errors.Is(err, ErrRegistrySignatureInvalid) {
+		t.Fatalf("expected ErrRegistrySignatureInvalid when pinned key is missing, got %v", err)
 	}
 
 	// 2. ParseEd25519PublicKey accepts hex and base64.
@@ -82,10 +82,10 @@ func TestVerifyRegistrySignatureFailClosed(t *testing.T) {
 		t.Fatalf("expected ErrRegistrySignatureInvalid for tampered entry (pinned), got %v", err)
 	}
 	if err := VerifyRegistrySignature(tamperedBytes, nil); !errors.Is(err, ErrRegistrySignatureInvalid) {
-		t.Fatalf("expected ErrRegistrySignatureInvalid for tampered entry (embedded), got %v", err)
+		t.Fatalf("expected ErrRegistrySignatureInvalid for tampered entry (unpinned), got %v", err)
 	}
-	if _, err := ParseRegistryIndexJSON(tamperedBytes); !errors.Is(err, ErrRegistrySignatureInvalid) {
-		t.Fatalf("expected ParseRegistryIndexJSON to reject tampered signed index, got %v", err)
+	if _, err := ParseRegistryIndexJSONPinned(tamperedBytes, pub); !errors.Is(err, ErrRegistrySignatureInvalid) {
+		t.Fatalf("expected ParseRegistryIndexJSONPinned to reject tampered signed index, got %v", err)
 	}
 
 	// 5. Unsigned index MUST fail closed when a pinned key is required.
@@ -141,7 +141,7 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 			ID:              "v3-demo",
 			Name:            "V3 Demo",
 			Version:         "2.0.0",
-			ProtocolVersion: ProtocolVersionV5,
+			ProtocolVersion: ProtocolVersionV6,
 			Entry:           entryName,
 			SHA256:          hex.EncodeToString(sum[:]),
 			Capabilities:    []string{CapReadSites, CapUIPanel},
@@ -172,14 +172,14 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 	if err != nil {
 		t.Fatalf("Supervisor.Start v4: %v", err)
 	}
-	if st.ProtocolVersion != ProtocolVersionV5 {
-		t.Fatalf("expected protocolVersion=%d, got %d", ProtocolVersionV5, st.ProtocolVersion)
+	if st.ProtocolVersion != ProtocolVersionV6 {
+		t.Fatalf("expected protocolVersion=%d, got %d", ProtocolVersionV6, st.ProtocolVersion)
 	}
 
-	// Negotiate Protocol v5 via plugin.hello.
+	// Negotiate Protocol v6 via plugin.hello.
 	ver, _, err := sup.NegotiateProtocolV7(context.Background(), plugin.Manifest.ID)
-	if err != nil || ver != ProtocolVersionV5 {
-		t.Fatalf("NegotiateProtocolV7 v5: ver=%d err=%v", ver, err)
+	if err != nil || ver != ProtocolVersionV6 {
+		t.Fatalf("NegotiateProtocolV7 v6: ver=%d err=%v", ver, err)
 	}
 
 	// Trigger bidirectional host.query (allowed read:sites + denied read:logs) and streaming ui.panel.update.
@@ -237,8 +237,8 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 			Capabilities: []string{CapReadSites},
 		},
 	}
-	if _, err := sup.Start(context.Background(), v2Plugin); !errors.Is(err, ErrPluginProtocolV4Retired) {
-		t.Fatalf("expected Supervisor.Start to fail closed with ErrPluginProtocolV4Retired, got err=%v", err)
+	if _, err := sup.Start(context.Background(), v2Plugin); !errors.Is(err, ErrPluginProtocolV5Retired) {
+		t.Fatalf("expected Supervisor.Start to fail closed with ErrPluginProtocolV5Retired, got err=%v", err)
 	}
 	if st, ok := sup.Status(v2Plugin.Manifest.ID); ok && st.State == StateRunning {
 		t.Fatalf("expected failed plugin to be stopped and removed, got status=%+v", st)
@@ -294,7 +294,7 @@ func main() {
 		}
 		switch req.Method {
 		case "plugin.hello":
-			write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": 5}})
+			write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": 6}})
 		case "run.bidirectional":
 			// 1. Call host.query for granted scope "sites"
 			write(map[string]any{"jsonrpc": "2.0", "id": 100, "method": "host.query", "params": map[string]any{"scope": "sites"}})

@@ -143,8 +143,8 @@
         </tr>
       {:else}
         {#each services as svc (svc.id)}
-          {@const owner = svc.status === 'conflict' ? portOwners[svc.activePort] : undefined}
-          {@const displayPort = svc.activePort || svc.ports[0] || 0}
+          {const owner = $derived(svc.status === 'conflict' ? portOwners[svc.activePort] : undefined)}
+          {const displayPort = $derived(svc.activePort || svc.ports[0] || 0)}
           <tr class="svc-row">
             <td class="text-cell">
               <strong class="truncate" title={svc.name}>{svc.name}</strong>

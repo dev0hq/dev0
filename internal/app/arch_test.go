@@ -777,50 +777,97 @@ func extractStructJSONTags(t *testing.T, path string, structName string) map[str
 }
 
 // TestArchJSONSchemaParity ensures published JSON schemas exist, parse as valid JSON Schema,
-// and match the Go struct json tags for config v7, workspace v7, service v2, and plugin v6.
+// and recursively match the Go struct json tags for config v9, workspace v9, service v2/v3, and plugin v8.
 func TestArchJSONSchemaParity(t *testing.T) {
 	root := repoRoot(t)
 
+	type schemaNode struct {
+		goFile   string
+		goStruct string
+		nested   map[string]schemaNode
+	}
+
 	type schemaSpec struct {
 		relPath   string
-		goFile    string
-		goStruct  string
-		nested    map[string][2]string // property -> {goFile, goStruct}
+		root      schemaNode
 		schemaVer int
 	}
 
 	specs := []schemaSpec{
 		{
-			relPath:   "docs/public/schemas/config.v8.schema.json",
-			goFile:    "internal/config/schema_v8.go",
-			goStruct:  "configFileV8",
-			schemaVer: 8,
-			nested: map[string][2]string{
-				"desktop": {"internal/config/schema_v8.go", "configDesktopSection"},
-				"daemon":  {"internal/config/config.go", "DaemonConfig"},
+			relPath:   "docs/public/schemas/config.v9.schema.json",
+			schemaVer: 9,
+			root: schemaNode{
+				goFile:   "internal/config/schema_v9.go",
+				goStruct: "configFileV9",
+				nested: map[string]schemaNode{
+					"ui":      {goFile: "internal/config/schema_v8.go", goStruct: "configUISection"},
+					"network": {goFile: "internal/config/schema_v8.go", goStruct: "configNetworkSection"},
+					"runtimes": {goFile: "internal/config/schema_v8.go", goStruct: "configRuntimesSection", nested: map[string]schemaNode{
+						"customEditors": {goFile: "internal/config/config.go", goStruct: "EditorConfig"},
+						"profiles":      {goFile: "internal/config/config.go", goStruct: "StackProfile"},
+					}},
+					"backupsAndLogs": {goFile: "internal/config/schema_v8.go", goStruct: "configBackupsLogsSection"},
+					"desktop":        {goFile: "internal/config/schema_v8.go", goStruct: "configDesktopSection"},
+					"safety":         {goFile: "internal/config/schema_v8.go", goStruct: "configSafetySection"},
+					"mcp": {goFile: "internal/config/config.go", goStruct: "MCPConfig", nested: map[string]schemaNode{
+						"policy": {goFile: "internal/config/schema_v6.go", goStruct: "MCPPolicyConfig"},
+					}},
+					"modules":    {goFile: "internal/config/schema_v8.go", goStruct: "configModulesSection"},
+					"overrides":  {goFile: "internal/config/schema_v8.go", goStruct: "configOverridesSection"},
+					"daemon":     {goFile: "internal/config/config.go", goStruct: "DaemonConfig"},
+					"remotes":    {goFile: "internal/config/config.go", goStruct: "RemotesConfig"},
+					"proxy":      {goFile: "internal/config/config.go", goStruct: "ProxyConfig"},
+					"windowSync": {goFile: "internal/config/schema_v5.go", goStruct: "WindowSyncConfig"},
+					"worktrees":  {goFile: "internal/config/schema_v6.go", goStruct: "WorktreesConfig"},
+				},
 			},
 		},
 		{
-			relPath:   "docs/public/schemas/dev0.v8.schema.json",
-			goFile:    "internal/config/workspace_v8.go",
-			goStruct:  "WorkspaceManifestV8",
-			schemaVer: 8,
-			nested: map[string][2]string{
-				"worktree": {"internal/config/workspace_v7.go", "WorkspaceWorktreeTemplateV7"},
+			relPath:   "docs/public/schemas/dev0.v9.schema.json",
+			schemaVer: 9,
+			root: schemaNode{
+				goFile:   "internal/config/workspace_v9.go",
+				goStruct: "WorkspaceManifestV9",
+				nested: map[string]schemaNode{
+					"runtimes": {goFile: "internal/config/workspace_base.go", goStruct: "WorkspaceRuntimes"},
+					"watchers": {goFile: "internal/config/config_clone.go", goStruct: "WatcherSpec"},
+					"tasks":    {goFile: "internal/config/workspace_base.go", goStruct: "WorkspaceTask"},
+					"database": {goFile: "internal/config/workspace_base.go", goStruct: "WorkspaceDatabase"},
+					"routes":   {goFile: "internal/config/workspace_base.go", goStruct: "WorkspaceRoute"},
+					"remote":   {goFile: "internal/config/workspace_base.go", goStruct: "WorkspaceRemote"},
+					"proxy":    {goFile: "internal/config/workspace_base.go", goStruct: "WorkspaceProxy"},
+					"overlays": {goFile: "internal/config/workspace_v5.go", goStruct: "WorkspaceOverlay"},
+					"worktree": {goFile: "internal/config/workspace_v7.go", goStruct: "WorkspaceWorktreeTemplateV7"},
+				},
 			},
 		},
 		{
-			relPath:  "docs/public/schemas/service.v2.schema.json",
-			goFile:   "internal/config/services.go",
-			goStruct: "ServiceManifest",
-			nested: map[string][2]string{
-				"readiness": {"internal/config/services.go", "ServiceReadiness"},
+			relPath: "docs/public/schemas/service.v2.schema.json",
+			root: schemaNode{
+				goFile:   "internal/config/services.go",
+				goStruct: "ServiceManifest",
+				nested: map[string]schemaNode{
+					"readiness": {goFile: "internal/config/services.go", goStruct: "ServiceReadiness"},
+				},
 			},
 		},
 		{
-			relPath:  "docs/public/schemas/plugin.v6.schema.json",
-			goFile:   "internal/plugins/manifest.go",
-			goStruct: "PluginManifest",
+			relPath: "docs/public/schemas/service.v3.schema.json",
+			root: schemaNode{
+				goFile:   "internal/config/services.go",
+				goStruct: "ServiceManifest",
+				nested: map[string]schemaNode{
+					"readiness": {goFile: "internal/config/services.go", goStruct: "ServiceReadiness"},
+				},
+			},
+		},
+		{
+			relPath: "docs/public/schemas/plugin.v8.schema.json",
+			root: schemaNode{
+				goFile:   "internal/plugins/manifest.go",
+				goStruct: "PluginManifest",
+			},
 		},
 	}
 
@@ -834,6 +881,61 @@ func TestArchJSONSchemaParity(t *testing.T) {
 			if !goTags[k] {
 				t.Errorf("%s: JSON schema property %q does not exist in Go struct json tags", label, k)
 			}
+		}
+	}
+
+	extractChildProps := func(raw json.RawMessage) (map[string]json.RawMessage, error) {
+		var sub struct {
+			Type       string                     `json:"type"`
+			Properties map[string]json.RawMessage `json:"properties"`
+			Items      struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"items"`
+			AdditionalProperties json.RawMessage `json:"additionalProperties"`
+		}
+		if err := json.Unmarshal(raw, &sub); err != nil {
+			return nil, err
+		}
+		if len(sub.Properties) > 0 {
+			return sub.Properties, nil
+		}
+		if sub.Type == "array" && len(sub.Items.Properties) > 0 {
+			return sub.Items.Properties, nil
+		}
+		if len(sub.AdditionalProperties) > 0 {
+			var ap struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			}
+			if json.Unmarshal(sub.AdditionalProperties, &ap) == nil && len(ap.Properties) > 0 {
+				return ap.Properties, nil
+			}
+		}
+		return sub.Properties, nil
+	}
+
+	var checkNode func(label string, props map[string]json.RawMessage, node schemaNode)
+	checkNode = func(label string, props map[string]json.RawMessage, node schemaNode) {
+		goTags := extractStructJSONTags(t, filepath.Join(root, filepath.FromSlash(node.goFile)), node.goStruct)
+		compareKeys(label, props, goTags)
+
+		propNames := make([]string, 0, len(node.nested))
+		for prop := range node.nested {
+			propNames = append(propNames, prop)
+		}
+		sort.Strings(propNames)
+		for _, prop := range propNames {
+			child := node.nested[prop]
+			rawProp, ok := props[prop]
+			if !ok {
+				t.Errorf("%s missing nested property %q", label, prop)
+				continue
+			}
+			subProps, err := extractChildProps(rawProp)
+			if err != nil {
+				t.Errorf("%s.%s decode error: %v", label, prop, err)
+				continue
+			}
+			checkNode(label+"."+prop, subProps, child)
 		}
 	}
 
@@ -867,40 +969,22 @@ func TestArchJSONSchemaParity(t *testing.T) {
 			}
 		}
 
-		goTags := extractStructJSONTags(t, filepath.Join(root, filepath.FromSlash(spec.goFile)), spec.goStruct)
-		compareKeys(spec.relPath, doc.Properties, goTags)
+		checkNode(spec.relPath, doc.Properties, spec.root)
 
-		for prop, target := range spec.nested {
-			rawProp, ok := doc.Properties[prop]
-			if !ok {
-				t.Errorf("%s missing nested property %q", spec.relPath, prop)
-				continue
-			}
-			var sub struct {
-				Properties map[string]json.RawMessage `json:"properties"`
-			}
-			if err := json.Unmarshal(rawProp, &sub); err != nil {
-				t.Errorf("%s.%s decode error: %v", spec.relPath, prop, err)
-				continue
-			}
-			subTags := extractStructJSONTags(t, filepath.Join(root, filepath.FromSlash(target[0])), target[1])
-			compareKeys(spec.relPath+"."+prop, sub.Properties, subTags)
-		}
-
-		if spec.relPath == "docs/public/schemas/plugin.v6.schema.json" {
+		if spec.relPath == "docs/public/schemas/plugin.v8.schema.json" {
 			var caps struct {
 				Items struct {
 					Enum []string `json:"enum"`
 				} `json:"items"`
 			}
 			if err := json.Unmarshal(doc.Properties["capabilities"], &caps); err != nil {
-				t.Fatalf("parse plugin.v6.schema.json capabilities: %v", err)
+				t.Fatalf("parse plugin.v8.schema.json capabilities: %v", err)
 			}
 			want := plugins.AllowedCapabilities()
 			got := append([]string(nil), caps.Items.Enum...)
 			sort.Strings(got)
 			if strings.Join(got, ",") != strings.Join(want, ",") {
-				t.Errorf("plugin.v6.schema.json capabilities enum = %v, want %v", got, want)
+				t.Errorf("plugin.v8.schema.json capabilities enum = %v, want %v", got, want)
 			}
 		}
 	}

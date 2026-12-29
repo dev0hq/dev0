@@ -117,6 +117,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           TARGET_ARCH: ${{ matrix.arch }}
           DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+          DEV0_RUNTIME_FEED_PUBKEY: ${{ secrets.DEV0_RUNTIME_FEED_PUBKEY }}
+          DEV0_REGISTRY_PUBKEY: ${{ secrets.DEV0_REGISTRY_PUBKEY }}
           DEV0_UPDATER_PRIVKEY: ${{ secrets.DEV0_UPDATER_PRIVKEY }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -152,6 +154,26 @@ jobs:
             $ldflags += " -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=$pubB64"
           } else {
             Write-Output '::notice::DEV0_UPDATER_PUBKEY is not configured; building unsigned (checksum-only) prerelease binary.'
+          }
+          if ($env:DEV0_RUNTIME_FEED_PUBKEY -and $env:DEV0_RUNTIME_FEED_PUBKEY.Trim().Length -gt 0) {
+            $rfB64 = $env:DEV0_RUNTIME_FEED_PUBKEY.Trim() -replace '\s+', ''
+            try {
+              $rfBytes = [Convert]::FromBase64String($rfB64)
+            } catch {
+              throw 'DEV0_RUNTIME_FEED_PUBKEY is not valid base64.'
+            }
+            if ($rfBytes.Length -notin @(32, 44) -and ([System.Text.Encoding]::ASCII.GetString($rfBytes) -notmatch '-----BEGIN PUBLIC KEY-----')) {
+              throw "Invalid DEV0_RUNTIME_FEED_PUBKEY length: $($rfBytes.Length) bytes"
+            }
+            $ldflags += " -X github.com/dev0hq/dev0/internal/downloader.RuntimeFeedPublicKeyBase64=$rfB64"
+          } else {
+            Write-Output '::notice::DEV0_RUNTIME_FEED_PUBKEY is not configured; runtime feeds will remain unpinned.'
+          }
+          if ($env:DEV0_REGISTRY_PUBKEY -and $env:DEV0_REGISTRY_PUBKEY.Trim().Length -gt 0) {
+            $regKey = $env:DEV0_REGISTRY_PUBKEY.Trim() -replace '\s+', ''
+            $ldflags += " -X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=$regKey"
+          } else {
+            Write-Output '::notice::DEV0_REGISTRY_PUBKEY is not configured; plugin registry requires explicit user pin.'
           }
           New-Item -ItemType Directory -Force -Path build\bin | Out-Null
           wails3 generate syso -arch $arch -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out "dev0_windows_$arch.syso"
@@ -250,6 +272,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           TARGET_ARCH: ${{ matrix.arch }}
           DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+          DEV0_RUNTIME_FEED_PUBKEY: ${{ secrets.DEV0_RUNTIME_FEED_PUBKEY }}
+          DEV0_REGISTRY_PUBKEY: ${{ secrets.DEV0_REGISTRY_PUBKEY }}
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -263,6 +287,15 @@ jobs:
             pub_b64="$(printf '%s' "$DEV0_UPDATER_PUBKEY" | tr -d '[:space:]')"
             python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_UPDATER_PUBKEY length: {len(raw)} bytes"' "$pub_b64"
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=${pub_b64}"
+          fi
+          if [[ -n "${DEV0_RUNTIME_FEED_PUBKEY:-}" ]]; then
+            rf_b64="$(printf '%s' "$DEV0_RUNTIME_FEED_PUBKEY" | tr -d '[:space:]')"
+            python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_RUNTIME_FEED_PUBKEY length: {len(raw)} bytes"' "$rf_b64"
+            ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/downloader.RuntimeFeedPublicKeyBase64=${rf_b64}"
+          fi
+          if [[ -n "${DEV0_REGISTRY_PUBKEY:-}" ]]; then
+            reg_key="$(printf '%s' "$DEV0_REGISTRY_PUBKEY" | tr -d '[:space:]')"
+            ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=${reg_key}"
           fi
           mkdir -p build/bin dist-release
           export GOOS=darwin
@@ -282,6 +315,21 @@ jobs:
           fi
           go build -trimpath -tags production -ldflags "$ldflags" -o build/bin/dev0 .
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/bin/dev0d ./cmd/dev0d
+          max_dev0_bytes=$((48 * 1024 * 1024))
+          max_dev0d_bytes=$((25 * 1024 * 1024))
+          dev0_bytes=$(wc -c < build/bin/dev0 | tr -d '[:space:]')
+          dev0d_bytes=$(wc -c < build/bin/dev0d | tr -d '[:space:]')
+          dev0_mb=$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.2f}")' "$dev0_bytes")
+          dev0d_mb=$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.2f}")' "$dev0d_bytes")
+          echo "Stripped binary sizes (darwin/${TARGET_ARCH}): dev0=${dev0_mb} MB (limit 48 MB), dev0d=${dev0d_mb} MB (limit 25 MB)"
+          if (( dev0_bytes > max_dev0_bytes )); then
+            echo "::error::macOS dev0 binary exceeds stripped size budget: ${dev0_mb} MB > 48 MB"
+            exit 1
+          fi
+          if (( dev0d_bytes > max_dev0d_bytes )); then
+            echo "::error::macOS dev0d binary exceeds stripped size budget: ${dev0d_mb} MB > 25 MB"
+            exit 1
+          fi
           file build/bin/dev0 build/bin/dev0d
           file build/bin/dev0 | grep -q "$clang_arch"
           file build/bin/dev0d | grep -q "$clang_arch"
@@ -423,6 +471,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           TARGET_ARCH: ${{ matrix.arch }}
           DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+          DEV0_RUNTIME_FEED_PUBKEY: ${{ secrets.DEV0_RUNTIME_FEED_PUBKEY }}
+          DEV0_REGISTRY_PUBKEY: ${{ secrets.DEV0_REGISTRY_PUBKEY }}
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -436,12 +486,36 @@ jobs:
             python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_UPDATER_PUBKEY length: {len(raw)} bytes"' "$pub_b64"
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=${pub_b64}"
           fi
+          if [[ -n "${DEV0_RUNTIME_FEED_PUBKEY:-}" ]]; then
+            rf_b64="$(printf '%s' "$DEV0_RUNTIME_FEED_PUBKEY" | tr -d '[:space:]')"
+            python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_RUNTIME_FEED_PUBKEY length: {len(raw)} bytes"' "$rf_b64"
+            ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/downloader.RuntimeFeedPublicKeyBase64=${rf_b64}"
+          fi
+          if [[ -n "${DEV0_REGISTRY_PUBKEY:-}" ]]; then
+            reg_key="$(printf '%s' "$DEV0_REGISTRY_PUBKEY" | tr -d '[:space:]')"
+            ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=${reg_key}"
+          fi
           mkdir -p build/bin dist-release
           export GOOS=linux
           export GOARCH="$TARGET_ARCH"
           export CGO_ENABLED=1
           go build -trimpath -tags production -ldflags "$ldflags" -o build/bin/dev0 .
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/bin/dev0d ./cmd/dev0d
+          max_dev0_bytes=$((48 * 1024 * 1024))
+          max_dev0d_bytes=$((25 * 1024 * 1024))
+          dev0_bytes=$(stat -c%s build/bin/dev0)
+          dev0d_bytes=$(stat -c%s build/bin/dev0d)
+          dev0_mb=$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.2f}")' "$dev0_bytes")
+          dev0d_mb=$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.2f}")' "$dev0d_bytes")
+          echo "Stripped binary sizes (linux/${TARGET_ARCH}): dev0=${dev0_mb} MB (limit 48 MB), dev0d=${dev0d_mb} MB (limit 25 MB)"
+          if (( dev0_bytes > max_dev0_bytes )); then
+            echo "::error::Linux dev0 binary exceeds stripped size budget: ${dev0_mb} MB > 48 MB"
+            exit 1
+          fi
+          if (( dev0d_bytes > max_dev0d_bytes )); then
+            echo "::error::Linux dev0d binary exceeds stripped size budget: ${dev0d_mb} MB > 25 MB"
+            exit 1
+          fi
           expected_elf="x86-64"
           appimage_arch="x86_64"
           appimagetool_sha256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
@@ -541,6 +615,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           DEV0_UPDATER_PRIVKEY: ${{ secrets.DEV0_UPDATER_PRIVKEY }}
           DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+          DEV0_RUNTIME_FEED_PUBKEY: ${{ secrets.DEV0_RUNTIME_FEED_PUBKEY }}
+          DEV0_REGISTRY_PUBKEY: ${{ secrets.DEV0_REGISTRY_PUBKEY }}
         run: |
           set -euo pipefail
           has_priv=0
@@ -577,8 +653,55 @@ jobs:
             "dist-release/dev0-${TAG}-linux-amd64.tar.gz" \
             "dist-release/dev0-${TAG}-linux-arm64.tar.gz"
           go run ./scripts/sign-update \
+            -version "$version" \
+            -channel "$channel" \
+            -url-prefix "$url_prefix" \
+            -out dist-release/manifest-dev0d.json \
+            "dist-release/dev0d-${TAG}-windows-amd64.exe" \
+            "dist-release/dev0d-${TAG}-windows-arm64.exe" \
+            "dist-release/dev0d-${TAG}-darwin-arm64.tar.gz" \
+            "dist-release/dev0d-${TAG}-darwin-amd64.tar.gz" \
+            "dist-release/dev0d-${TAG}-linux-amd64.tar.gz" \
+            "dist-release/dev0d-${TAG}-linux-arm64.tar.gz"
+          python3 - <<'PY'
+          import hashlib, json, os
+          def sha256_hex(path):
+            h = hashlib.sha256()
+            with open(path, "rb") as f:
+              for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+            return h.hexdigest()
+          with open("dist-release/manifest.json", "r", encoding="utf-8") as f:
+            app_manifest = json.load(f)
+          with open("dist-release/manifest-dev0d.json", "r", encoding="utf-8") as f:
+            daemon_manifest = json.load(f)
+          daemon_by_key = {(a["platform"], a["arch"]): a for a in daemon_manifest["artifacts"]}
+          pairs = []
+          for a in app_manifest["artifacts"]:
+            key = (a["platform"], a["arch"])
+            d = daemon_by_key[key]
+            app_entry = dict(a, sha256=sha256_hex(os.path.join("dist-release", a["filename"])))
+            daemon_entry = dict(d, sha256=sha256_hex(os.path.join("dist-release", d["filename"])))
+            pairs.append({
+              "platform": a["platform"],
+              "arch": a["arch"],
+              "app": app_entry,
+              "daemon": daemon_entry,
+            })
+          meta = app_manifest.get("metadata") or {}
+          meta["coUpdate"] = pairs
+          app_manifest["metadata"] = meta
+          with open("dist-release/manifest.json", "w", encoding="utf-8") as f:
+            json.dump(app_manifest, f, indent=2)
+            f.write("\n")
+          PY
+          go run ./scripts/sign-update \
             -verify \
             -manifest dist-release/manifest.json \
+            -dir dist-release
+          go run ./scripts/sign-update \
+            -verify \
+            -manifest dist-release/manifest-dev0d.json \
             -dir dist-release
 
       - name: Generate Go-module CycloneDX SBOM (sbom.cdx.json)
@@ -663,7 +786,7 @@ jobs:
       - name: Upload staged release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: windows-release-artifacts
+          name: release-artifacts
           path: dist-release/*
           if-no-files-found: error
 
@@ -680,20 +803,65 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: windows-release-artifacts
+          name: release-artifacts
           path: dist-release
+
+      - name: Select SLSA attestation subjects
+        id: slsa-subjects
+        run: |
+          set -euo pipefail
+          {
+            echo "subject_path<<EOF"
+            echo "dist-release/dev0-*"
+            echo "dist-release/dev0d-*"
+            if [[ -f dist-release/manifest.json ]]; then
+              echo "dist-release/manifest.json"
+            else
+              echo "::notice::Skipping manifest.json SLSA subject (unsigned prerelease)." >&2
+            fi
+            if [[ -f dist-release/manifest-dev0d.json ]]; then
+              echo "dist-release/manifest-dev0d.json"
+            else
+              echo "::notice::Skipping manifest-dev0d.json SLSA subject (unsigned prerelease)." >&2
+            fi
+            echo "dist-release/sbom.cdx.json"
+            echo "dist-release/sbom-frontend.cdx.json"
+            echo "dist-release/SHA256SUMS.txt"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Attest build provenance (SLSA)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        continue-on-error: ${{ contains(github.ref_name, '-') }}
         with:
-          subject-path: |
-            dist-release/dev0-*
-            dist-release/dev0d-*
-            dist-release/manifest.json
-            dist-release/sbom.cdx.json
-            dist-release/sbom-frontend.cdx.json
-            dist-release/SHA256SUMS.txt
+          subject-path: ${{ steps.slsa-subjects.outputs.subject_path }}
+
+      - name: Sign and verify release artifacts (Cosign/Sigstore keyless, conditional)
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! command -v cosign >/dev/null 2>&1; then
+            echo "::notice::cosign is not available on runner; skipping Sigstore keyless bundle signing (Ed25519ph + SLSA remain active)."
+            exit 0
+          fi
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+            echo "::notice::GitHub OIDC id-token environment is not available; skipping Sigstore keyless bundle signing."
+            exit 0
+          fi
+          targets=("dist-release/SHA256SUMS.txt")
+          if [[ -f dist-release/manifest.json ]]; then
+            targets+=("dist-release/manifest.json")
+          fi
+          if [[ -f dist-release/manifest-dev0d.json ]]; then
+            targets+=("dist-release/manifest-dev0d.json")
+          fi
+          issuer="https://token.actions.githubusercontent.com"
+          identity_re="^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@"
+          for target in "${targets[@]}"; do
+            bundle="${target}.sigstore.json"
+            cosign sign-blob --yes --bundle "$bundle" "$target"
+            cosign verify-blob --bundle "$bundle" --certificate-identity-regexp "$identity_re" --certificate-oidc-issuer "$issuer" "$target"
+          done
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
@@ -718,7 +886,7 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: windows-release-artifacts
+          name: release-artifacts
           path: dist-release
 
       - name: Update dev0hq/scoop-bucket manifest
@@ -830,7 +998,7 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: windows-release-artifacts
+          name: release-artifacts
           path: dist-release
 
       - name: Update dev0hq/homebrew-tap cask

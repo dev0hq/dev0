@@ -43,7 +43,7 @@
 
 {#if showStatusBanner}
   <div class="xterm-status mono muted" role={connState === 'error' ? 'alert' : 'status'}>
-    <span class="st-text" class:st-err={connState === 'error'}>{status}</span>
+    <span class={['st-text', { 'st-err': Boolean(connState === 'error') }]}>{status}</span>
     <div class="st-right">
       {#if dims}<span class="dims">{dims}</span>{/if}
       <button class="st-btn" type="button" title="Copy selection (Ctrl+Shift+C)" onclick={onCopy}>Copy</button>

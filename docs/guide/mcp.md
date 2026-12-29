@@ -1,10 +1,10 @@
 # Local MCP Bridge & Hub (`--mcp`)
 
-`dev0` ships an **opt-in, strictly read-first** Model Context Protocol (MCP) server supporting **Streamable HTTP `2025-03-26`** (`Mcp-Session-Id`, `POST`/`GET`/`DELETE /mcp`, JSON or SSE streaming, `Origin`/`Host` loopback defense) alongside `2024-11-05` compatibility, implemented in pure stdlib (`internal/app/mcp_server.go`, `internal/app/mcp_v2.go`, `internal/app/mcp_db_v5.go`, `internal/app/mcp_v6.go`, `internal/app/mcp_policy_v7.go`, `internal/app/mcp_daemon_v3.go`, `internal/app/mcp_hub.go`). In **`v9.0.0`**, MCP Hub v4 can optionally run inside `dev0d` (`daemon.ownMCP: true`), emitting live `notifications/tools/list_changed` and `notifications/resources/updated` while relaying mutating-call approvals to attached GUI windows via IPC and strictly failing closed with `ErrMCPNoGUIApprover` whenever no GUI approver is attached. It is **disabled by default**.
+`dev0` ships an **opt-in, strictly read-first** Model Context Protocol (MCP) server supporting **unified Streamable HTTP `2025-03-26` / `2025-06-18`** (`Mcp-Session-Id`, `POST`/`GET`/`DELETE /mcp`, `Accept` quality-weight negotiation, `event: message` + SSE `id:` + bounded `Last-Event-ID` replay ring, `resources/subscribe`, `Origin`/`Host` loopback defense; legacy `/mcp/events` SSE retired in `v10.0.0`) alongside `2024-11-05` compatibility, implemented in the unified Wails-free `internal/mcpcore/` package shared between `cmd/dev0d/mcp_wiring.go` and `internal/app/mcp_*.go` (duplicate `mcp_daemon_v3.go` removed). In **`v10.0.0`**, `daemon.ownMCP` defaults to `true` on fresh installs, emitting live `notifications/tools/list_changed` and `notifications/resources/updated` while relaying mutating-call approvals to attached GUI windows via IPC and strictly failing closed with `ErrMCPNoGUIApprover` whenever no GUI approver is attached. The MCP listener itself remains **disabled by default** until `mcp.enabled: true`.
 
 ## Enabling the Bridge
 
-1. **In Settings:** Open **Settings → AI & MCP Hub** (inline section, no hidden modal) and enable the MCP bridge (`config.json` v8 `"mcp": { "enabled": true, "mode": "read-only", "port": 0, "policy": { "allowNonProdSessionRules": true, "maxSessionRuleTtlMin": 60, "auditExportMaxRows": 1000 } }`; legacy flat `mcpEnabled` mirror retired).
+1. **In Settings:** Open **Settings → AI & MCP Hub** (inline section, no hidden modal) and enable the MCP bridge (`config.json` v9 `"mcp": { "enabled": true, "mode": "read-only", "port": 0, "policy": { "allowNonProdSessionRules": true, "maxSessionRuleTtlMin": 60, "auditExportMaxRows": 1000 } }`).
 2. **Per-invocation stdio flag:** Pass `--allow` explicitly when launching:
    ```powershell
    dev0.exe --mcp --allow
@@ -55,7 +55,7 @@ All responses and audit entries are automatically scrubbed through `store.Redact
 | `worktree_provision` | Requires `interactive-write` + prod DB clone guard + human approval (`v7.0.0`) |
 | `worktree_teardown` | Requires `interactive-write` + prod DB guard + human approval (`v7.0.0`) |
 | `http_run_collection` | Requires `interactive-write` + human approval (`v7.0.0`) |
-| `plugin:<id>:<tool>` | Federated Plugin Protocol v4–v6 `mcp:tool` calls honoring `ReadOnly`, `interactive-write`, and SQLite audit ring |
+| `plugin:<id>:<tool>` | Federated Plugin Protocol v6–v8 `mcp:tool` calls honoring `ReadOnly`, `interactive-write`, and SQLite audit ring |
 
 ## Scoped Non-Prod Session Policies & Audit Query/Export (`v7.0.0` – `v8.0.0`)
 

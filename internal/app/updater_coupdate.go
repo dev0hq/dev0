@@ -2,15 +2,21 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/daemon"
+	"github.com/dev0hq/dev0/internal/winproc"
 )
 
 const (
@@ -23,15 +29,22 @@ const (
 // ErrDaemonNotRunning signals that no dev0d instance is currently reachable on the IPC endpoint.
 var ErrDaemonNotRunning = errors.New("dev0d daemon is not running")
 
+var (
+	coUpdateSHA256Re = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	processAliveFn   = isProcessAlive
+)
+
 // CoUpdateSpec describes an atomic dual-binary (dev0 + dev0d) update swap.
 type CoUpdateSpec struct {
-	AppTargetPath    string
-	DaemonTargetPath string
-	AppStagedPath    string
-	DaemonStagedPath string
-	ExpectedVersion  string
-	ShutdownTimeout  time.Duration
-	RestartTimeout   time.Duration
+	AppTargetPath        string
+	DaemonTargetPath     string
+	AppStagedPath        string
+	DaemonStagedPath     string
+	AppExpectedSHA256    string
+	DaemonExpectedSHA256 string
+	ExpectedVersion      string
+	ShutdownTimeout      time.Duration
+	RestartTimeout       time.Duration
 }
 
 // CoUpdateOps injects daemon lifecycle and rename hooks for deterministic testing.
@@ -89,7 +102,11 @@ func validateCoUpdatePath(label, p string, mustExistRegular bool) (string, error
 	return abs, nil
 }
 
-func stageBinaryCopy(srcPath, targetPath string) (string, error) {
+func stageBinaryCopy(srcPath, targetPath, expectedSHA256 string) (string, error) {
+	wantHex := strings.ToLower(strings.TrimSpace(expectedSHA256))
+	if wantHex != "" && !coUpdateSHA256Re.MatchString(wantHex) {
+		return "", fmt.Errorf("invalid expected SHA-256 digest for staged binary %s", srcPath)
+	}
 	srcInfo, err := os.Lstat(srcPath)
 	if err != nil {
 		return "", fmt.Errorf("stat staged binary %s: %w", srcPath, err)
@@ -114,7 +131,8 @@ func stageBinaryCopy(srcPath, targetPath string) (string, error) {
 	tmpPath := tmp.Name()
 	cleanup := func() { _ = os.Remove(tmpPath) }
 
-	written, err := io.Copy(tmp, io.LimitReader(src, maxCoUpdateBinaryBytes+1))
+	h := sha256.New()
+	written, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(src, maxCoUpdateBinaryBytes+1))
 	if err != nil {
 		_ = tmp.Close()
 		cleanup()
@@ -124,6 +142,14 @@ func stageBinaryCopy(srcPath, targetPath string) (string, error) {
 		_ = tmp.Close()
 		cleanup()
 		return "", fmt.Errorf("staged binary %s exceeds max size (%d bytes)", srcPath, maxCoUpdateBinaryBytes)
+	}
+	if wantHex != "" {
+		gotHex := hex.EncodeToString(h.Sum(nil))
+		if subtle.ConstantTimeCompare([]byte(gotHex), []byte(wantHex)) != 1 {
+			_ = tmp.Close()
+			cleanup()
+			return "", fmt.Errorf("staged binary %s SHA-256 mismatch: got %s, want %s", filepath.Base(srcPath), gotHex, wantHex)
+		}
 	}
 	if err := tmp.Chmod(0o755); err != nil {
 		// Best-effort on Windows where chmod only toggles readonly.
@@ -220,6 +246,9 @@ func ApplyCoUpdate(ctx context.Context, spec CoUpdateSpec, ops CoUpdateOps) (CoU
 	if strings.EqualFold(appTarget, daemonTarget) {
 		return CoUpdateResult{}, errors.New("co-update app and daemon targets must be distinct files")
 	}
+	if !coUpdateSHA256Re.MatchString(strings.TrimSpace(spec.DaemonExpectedSHA256)) {
+		return CoUpdateResult{}, errors.New("co-update requires a valid 64-hex daemon expected SHA-256 digest")
+	}
 
 	rename := ops.RenameFunc
 	if rename == nil {
@@ -235,13 +264,13 @@ func ApplyCoUpdate(ctx context.Context, spec CoUpdateSpec, ops CoUpdateOps) (CoU
 	}
 
 	// Stage both replacement binaries on their target filesystems before stopping dev0d.
-	appNew, err := stageBinaryCopy(appStaged, appTarget)
+	appNew, err := stageBinaryCopy(appStaged, appTarget, spec.AppExpectedSHA256)
 	if err != nil {
 		return CoUpdateResult{}, err
 	}
 	defer func() { _ = os.Remove(appNew) }()
 
-	daemonNew, err := stageBinaryCopy(daemonStaged, daemonTarget)
+	daemonNew, err := stageBinaryCopy(daemonStaged, daemonTarget, spec.DaemonExpectedSHA256)
 	if err != nil {
 		return CoUpdateResult{}, err
 	}
@@ -389,13 +418,65 @@ func ApplyCoUpdate(ctx context.Context, spec CoUpdateSpec, ops CoUpdateOps) (CoU
 	}, nil
 }
 
-func defaultCoUpdateOps(endpoint string) CoUpdateOps {
+// StartDaemonAtPath launches the explicit dev0d binary at daemonPath detached and waits for IPC readiness.
+func StartDaemonAtPath(ctx context.Context, daemonPath, endpoint string) error {
+	cleanBin, err := validateCoUpdatePath("daemon executable", daemonPath, true)
+	if err != nil {
+		return err
+	}
+	ep := strings.TrimSpace(endpoint)
+	if ep == "" {
+		ep, err = daemon.DefaultEndpoint()
+		if err != nil {
+			return err
+		}
+	}
+	client := daemon.NewClient(ep, daemon.DefaultDialTimeout)
+	if client.Ping(ctx) == nil {
+		return nil
+	}
+	args := []string{}
+	if strings.TrimSpace(endpoint) != "" {
+		args = append(args, "-socket", ep)
+	}
+	// #nosec G204 -- cleanBin is validated by validateCoUpdatePath as a regular non-symlink local file.
+	cmd := exec.CommandContext(context.Background(), cleanBin, args...)
+	winproc.ConfigureHiddenWindow(cmd)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("launch dev0d (%s): %w", cleanBin, err)
+	}
+	_ = cmd.Process.Release()
+
+	waitBudget := daemonBootWait
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl); rem > 0 && rem < waitBudget {
+			waitBudget = rem
+		}
+	}
+	deadline := time.Now().Add(waitBudget)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		pCtx, cancel := context.WithTimeout(ctx, daemon.DefaultDialTimeout)
+		pErr := client.Ping(pCtx)
+		cancel()
+		if pErr == nil {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return fmt.Errorf("dev0d (%s) started but did not respond on %s within %s", cleanBin, ep, waitBudget)
+}
+
+// DefaultCoUpdateOps returns CoUpdateOps wired to explicit daemonPath launches and PID-verified shutdown.
+func DefaultCoUpdateOps(endpoint string) CoUpdateOps {
 	return CoUpdateOps{
 		ShutdownDaemon: func(ctx context.Context) error {
 			return stopDaemonGracefully(ctx, endpoint, defaultCoUpdateShutdown)
 		},
-		StartDaemon: func(ctx context.Context, _ string) error {
-			return StartDaemonProcess(ctx, endpoint)
+		StartDaemon: func(ctx context.Context, daemonPath string) error {
+			return StartDaemonAtPath(ctx, daemonPath, endpoint)
 		},
 		DaemonVersion: func(ctx context.Context) (string, error) {
 			ep := strings.TrimSpace(endpoint)
@@ -415,6 +496,65 @@ func defaultCoUpdateOps(endpoint string) CoUpdateOps {
 	}
 }
 
+// CleanupOrphanedBackupExecutables removes orphaned `<prefix>.bak-<digits>` files left behind
+// after Windows/POSIX binary swaps (best-effort; files still held open by the OS are skipped).
+func CleanupOrphanedBackupExecutables(targetDir string, prefixes ...string) (int, error) {
+	dir := strings.TrimSpace(targetDir)
+	if dir == "" {
+		return 0, nil
+	}
+	if len(prefixes) == 0 {
+		prefixes = []string{"dev0.exe", "dev0d.exe", "dev0", "dev0d"}
+	}
+	normPrefixes := make([]string, 0, len(prefixes))
+	for _, p := range prefixes {
+		if clean := strings.ToLower(strings.TrimSpace(p)); clean != "" {
+			normPrefixes = append(normPrefixes, clean+".bak-")
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := entry.Name()
+		low := strings.ToLower(name)
+		matched := false
+		for _, pref := range normPrefixes {
+			if strings.HasPrefix(low, pref) {
+				stamp := low[len(pref):]
+				if isAllASCIIDigits(stamp) {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
+func isAllASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func stopDaemonGracefully(ctx context.Context, endpoint string, timeout time.Duration) error {
 	ep := strings.TrimSpace(endpoint)
 	if ep == "" {
@@ -430,21 +570,25 @@ func stopDaemonGracefully(ctx context.Context, endpoint string, timeout time.Dur
 	sCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client := daemon.NewClient(ep, daemon.DefaultDialTimeout)
-	if _, err := client.Status(sCtx); err != nil {
+	status, err := client.Status(sCtx)
+	if err != nil {
 		return nil // not running or unreachable; safe to proceed
 	}
+	pid := status.PID
 	if err := client.Shutdown(sCtx); err != nil {
 		return fmt.Errorf("shutdown dev0d: %w", err)
 	}
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if _, err := client.Status(sCtx); err != nil {
+		_, statusErr := client.Status(sCtx)
+		pidAlive := pid > 0 && processAliveFn(pid)
+		if statusErr != nil && !pidAlive {
 			return nil
 		}
 		select {
 		case <-sCtx.Done():
-			return fmt.Errorf("dev0d did not exit within %s", timeout)
+			return fmt.Errorf("dev0d (pid %d) did not exit within %s", pid, timeout)
 		case <-ticker.C:
 		}
 	}

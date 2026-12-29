@@ -20,8 +20,8 @@ const (
 	// OfficialRegistryURL is the opt-in HTTPS index URL for the official dev0 plugin & pack registry.
 	OfficialRegistryURL = "https://dev0hq.github.io/plugin-registry/index.json"
 	// OfficialRegistryPublicKey holds the pinned, rotatable Ed25519 public key (hex or base64)
-	// for verifying OfficialRegistryURL. Empty placeholder until the official plugin-registry
-	// signing key is published; callers should treat empty as unpinned (embedded-sig-only check).
+	// for verifying OfficialRegistryURL. When empty, unpinned fetches fail closed unless the
+	// caller supplies an explicit pinned key or TOFU RegistryPinStore.
 	// Override at build time with: -ldflags "-X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=<hex>"
 	OfficialRegistryPublicKeyPlaceholder = true
 )

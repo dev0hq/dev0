@@ -87,18 +87,18 @@ func newV7MockSupervisor(
 }
 
 func TestProtocolV7NegotiationAndRetiresV4(t *testing.T) {
-	if PluginProtocolVersion != 7 || MinPluginProtocolVersion != 5 {
+	if PluginProtocolVersion != 8 || MinPluginProtocolVersion != 6 {
 		t.Fatalf("unexpected protocol constants: current=%d min=%d", PluginProtocolVersion, MinPluginProtocolVersion)
 	}
 	ctx := context.Background()
 
-	for _, want := range []int{ProtocolVersionV7, ProtocolVersionV6, ProtocolVersionV5} {
+	for _, want := range []int{ProtocolVersionV8, ProtocolVersionV7, ProtocolVersionV6} {
 		sup, cleanup := newV7MockSupervisor(t, []string{CapReadSites}, ProtocolVersionV7, func(enc *json.Encoder, req RPCRequest) {
 			var params HelloParams
 			if err := json.Unmarshal(req.Params, &params); err != nil {
 				t.Errorf("decode hello params: %v", err)
 			}
-			if params.ProtocolVersion != 7 || params.MinProtocolVersion != 5 {
+			if params.ProtocolVersion != 8 || params.MinProtocolVersion != 6 {
 				t.Errorf("unexpected hello params: %+v", params)
 			}
 			_ = enc.Encode(RPCResponse{
@@ -223,14 +223,11 @@ func TestProtocolV7StreamCreditsAndCancelOnAbort(t *testing.T) {
 
 func TestRegistryRequiresEd25519SignatureByDefault(t *testing.T) {
 	unsigned := []byte(`{"schemaVersion":1,"name":"Unsigned","entries":[]}`)
-	if err := VerifyRegistrySignature(unsigned, nil); !errors.Is(err, ErrRegistrySignatureMissing) {
-		t.Fatalf("expected unsigned index rejected by default, got %v", err)
+	if err := VerifyRegistrySignature(unsigned, nil); !errors.Is(err, ErrRegistrySignatureInvalid) {
+		t.Fatalf("expected unpinned VerifyRegistrySignature rejected, got %v", err)
 	}
-	if _, err := ParseRegistryIndexJSON(unsigned); !errors.Is(err, ErrRegistrySignatureMissing) {
-		t.Fatalf("expected ParseRegistryIndexJSON to reject unsigned index, got %v", err)
-	}
-	if _, err := ParseRegistryIndexJSONWithOptions(unsigned, true); err != nil {
-		t.Fatalf("expected explicit dev opt-out to accept unsigned index, got %v", err)
+	if _, err := ParseRegistryIndexJSON(unsigned); !errors.Is(err, ErrRegistrySignatureInvalid) {
+		t.Fatalf("expected ParseRegistryIndexJSON to reject unpinned unsigned index, got %v", err)
 	}
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -252,7 +249,10 @@ func TestRegistryRequiresEd25519SignatureByDefault(t *testing.T) {
 	if err := VerifyRegistrySignature(rawSigned, pub); err != nil {
 		t.Fatalf("VerifyRegistrySignature valid signed failed: %v", err)
 	}
-	if _, err := ParseRegistryIndexJSON(rawSigned); err != nil {
-		t.Fatalf("ParseRegistryIndexJSON valid signed failed: %v", err)
+	if _, err := ParseRegistryIndexJSONPinned(rawSigned, pub); err != nil {
+		t.Fatalf("ParseRegistryIndexJSONPinned valid signed failed: %v", err)
+	}
+	if _, err := ParseRegistryIndexJSON(rawSigned); !errors.Is(err, ErrRegistrySignatureInvalid) {
+		t.Fatalf("expected unpinned ParseRegistryIndexJSON to reject self-signed index, got %v", err)
 	}
 }

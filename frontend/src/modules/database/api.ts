@@ -765,6 +765,19 @@ export const databaseApi = {
       () => wailsDB.ListDBPlanDriftAlerts(),
       () => [],
     ),
+  getDBPlanDriftBaseline: (connId: string) =>
+    invoke<wdb.PlanDriftSnapshot | null>(
+      'DBAPI',
+      'GetDBPlanDriftBaseline',
+      () => wailsDB.GetDBPlanDriftBaseline(connId),
+      () => null,
+    ),
+  saveDBPlanDriftSnapshotFile: (connId: string, filePath: string) =>
+    invoke<string>('DBAPI', 'SaveDBPlanDriftSnapshotFile', () => wailsDB.SaveDBPlanDriftSnapshotFile(connId, filePath)),
+  loadDBPlanDriftSnapshotFile: (connId: string, filePath: string) =>
+    invoke<wdb.PlanDriftSnapshot>('DBAPI', 'LoadDBPlanDriftSnapshotFile', () =>
+      wailsDB.LoadDBPlanDriftSnapshotFile(connId, filePath),
+    ),
 };
 
 export interface AnalyticsSourceSpec {

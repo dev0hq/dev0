@@ -29,7 +29,7 @@
       <div class="muted sub">Checking links and accessibility attributes…</div>
     {:else if report}
       <div class="summary-bar mono">
-        <span class:ok-txt={report.passed} class:warn-txt={!report.passed}>
+        <span class={{ 'ok-txt': Boolean(report.passed), 'warn-txt': Boolean(!report.passed) }}>
           {report.passed ? 'Passed' : `${report.issues.length} issue(s)`}
         </span>
         <span class="muted">{report.linkCount} link(s) · {report.imageCount} image(s)</span>
@@ -47,10 +47,14 @@
             <div class="issue-row">
               <div class="issue-top">
                 <span
-                  class="badge mono"
-                  class:red={issue.severity === 'err'}
-                  class:warn={issue.severity === 'warn'}
-                  class:off={issue.severity === 'info'}
+                  class={[
+                    'badge mono',
+                    {
+                      red: Boolean(issue.severity === 'err'),
+                      warn: Boolean(issue.severity === 'warn'),
+                      off: Boolean(issue.severity === 'info'),
+                    },
+                  ]}
                 >
                   {issue.severity}
                 </span>

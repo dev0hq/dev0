@@ -40,7 +40,7 @@
 {#if lagAlerts.length > 0}
   <div class="lag-banner" role="status">
     {#each lagAlerts as a (a.group)}
-      <div class="lag-item" class:lag-err={a.severity === 'err'}>
+      <div class={['lag-item', { 'lag-err': Boolean(a.severity === 'err') }]}>
         <span class="mono">{a.message}</span>
       </div>
     {/each}

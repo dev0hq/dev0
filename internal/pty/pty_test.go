@@ -95,3 +95,9 @@ func TestLocalShellInjectsRuntimeBinDirsAndContainsTimeout(t *testing.T) {
 		t.Fatalf("expected child process to be killed before writing marker file %q", marker)
 	}
 }
+
+func TestMaxSessionsAligned(t *testing.T) {
+	if MaxSessions != 32 {
+		t.Fatalf("MaxSessions = %d, want 32", MaxSessions)
+	}
+}

@@ -68,7 +68,7 @@
       <span class="presets-empty muted">No saved presets</span>
     {:else}
       {#each presets as p (p.id)}
-        <div class="preset-chip" class:active={selectedPresetId === p.id} title={presetSummary(p)}>
+        <div class={['preset-chip', { active: Boolean(selectedPresetId === p.id) }]} title={presetSummary(p)}>
           <button
             type="button"
             class="preset-chip-btn"

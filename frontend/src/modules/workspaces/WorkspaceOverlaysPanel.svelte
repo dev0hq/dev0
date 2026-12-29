@@ -125,7 +125,7 @@
     </div>
   {:else}
     {#each overlays as ov (ov.name)}
-      <article class="ov-card" class:active={ov.active} class:prod={ov.isProd}>
+      <article class={['ov-card', { active: Boolean(ov.active), prod: Boolean(ov.isProd) }]}>
         <div class="row-between row-wrap">
           <div class="row-gap-sm row-wrap min-w-0">
             <UiStatusDot tone={ov.active ? 'ok' : ov.isProd ? 'err' : 'off'} />

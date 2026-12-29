@@ -61,7 +61,7 @@
     </div>
   </div>
 {:else if activeBanner === 'accounts' && accountErrors.length > 0}
-  {@const firstErr = accountErrors[0]}
+  {const firstErr = $derived(accountErrors[0])}
   <div class="inline-banner err scope-banner" role="alert">
     <div class="scope-banner-body">
       <span class="scope-banner-title">

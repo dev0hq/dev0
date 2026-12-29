@@ -154,7 +154,7 @@
         {:else}
           <div class="tree-list">
             {#each flatRows as row (row.path)}
-              {@const pct = Math.max(2, Math.round((row.memoryBytes / maxRootBytes) * 100))}
+              {const pct = $derived(Math.max(2, Math.round((row.memoryBytes / maxRootBytes) * 100)))}
               <div class="tree-row" style:padding-left={`${10 + row.depth * 14}px`}>
                 <div class="tree-name-cell min-w-0">
                   {#if row.hasChildren}

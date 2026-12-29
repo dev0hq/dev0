@@ -5,6 +5,8 @@ export {
     AnalyticsSourceSpec,
     AnalyticsSourceSummary,
     BackupInfo,
+    CDCEvent,
+    CDCStatus,
     ColumnDetail,
     ColumnInfo,
     ColumnSpec,

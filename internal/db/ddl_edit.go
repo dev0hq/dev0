@@ -72,9 +72,10 @@ func normalizeFKAction(raw string) (string, error) {
 }
 
 var (
-	// Matches safe SQL column types such as INT, VARCHAR(255), DECIMAL(10, 2),
-	// INT UNSIGNED, DOUBLE PRECISION, or TIMESTAMP WITH TIME ZONE.
-	colTypeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?(?:\s+[A-Za-z][A-Za-z0-9_]*){0,4}$`)
+	// Matches safe SQL column types such as INT, VARCHAR(255), NVARCHAR(MAX),
+	// VARBINARY(MAX), DECIMAL(10, 2), INT UNSIGNED, DOUBLE PRECISION, or
+	// TIMESTAMP WITH TIME ZONE.
+	colTypeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\s*\(\s*(?:[Mm][Aa][Xx]|\d+(?:\s*,\s*\d+)?)\s*\))?(?:\s+[A-Za-z][A-Za-z0-9_]*){0,4}$`)
 
 	// Matches simple numeric literals such as 0, -42, or 3.14.
 	defaultNumRe = regexp.MustCompile(`^-?\d+(?:\.\d+)?$`)
@@ -119,6 +120,17 @@ func validateColumnType(raw string) (string, error) {
 	}
 	if !colTypeRe.MatchString(t) {
 		return "", fmt.Errorf("invalid column type %q", raw)
+	}
+	if openIdx := strings.IndexByte(t, '('); openIdx >= 0 {
+		if closeIdx := strings.IndexByte(t[openIdx+1:], ')'); closeIdx >= 0 {
+			arg := strings.ToUpper(strings.TrimSpace(t[openIdx+1 : openIdx+1+closeIdx]))
+			if arg == "MAX" {
+				base := strings.ToUpper(strings.TrimSpace(t[:openIdx]))
+				if base != "VARCHAR" && base != "NVARCHAR" && base != "VARBINARY" {
+					return "", fmt.Errorf("invalid column type %q: (MAX) is only supported for VARCHAR, NVARCHAR, and VARBINARY", raw)
+				}
+			}
+		}
 	}
 	return t, nil
 }

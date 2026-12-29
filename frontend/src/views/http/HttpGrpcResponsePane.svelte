@@ -35,7 +35,7 @@
     />
   {:else}
     <div class="grpc-resp-head">
-      <span class="badge mono" class:ok={resp.grpcStatus === 0} class:err={resp.grpcStatus !== 0}>
+      <span class={['badge mono', { ok: Boolean(resp.grpcStatus === 0), err: Boolean(resp.grpcStatus !== 0) }]}>
         {resp.grpcStatusStr} ({resp.grpcStatus})
       </span>
       <UiMetaRow
@@ -65,7 +65,7 @@
       <div class="inline-banner warn">{allWarnings.join(' · ')}</div>
     {/if}
     {#if tab === 'fields'}
-      <pre class="grpc-pre mono">{JSON.stringify(resp.decodedFields ?? [], null, 2)}</pre>
+      <pre class="grpc-pre mono">{JSON.stringify(resp.decodedJson ?? resp.decodedFields ?? [], null, 2)}</pre>
     {:else if tab === 'headers'}
       {#if headerEntries.length === 0}
         <div class="grpc-empty muted">No response headers</div>

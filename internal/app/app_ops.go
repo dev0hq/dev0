@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -303,6 +304,73 @@ func (a *App) GetAutostartStatus() (bool, error) {
 	return w.Autostart.IsEnabled()
 }
 
+func isDialogCancelled(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "cancel")
+}
+
+func defaultDownloadsDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	dl := filepath.Join(home, "Downloads")
+	if info, serr := os.Stat(dl); serr == nil && info.IsDir() {
+		return dl
+	}
+	return home
+}
+
+var windowsReservedNames = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true,
+	"COM1": true, "COM2": true, "COM3": true, "COM4": true, "COM5": true,
+	"COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true,
+	"LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+}
+
+func sanitizeDownloadFilename(name string) string {
+	clean := strings.TrimSpace(name)
+	if idx := strings.LastIndexAny(clean, `/\`); idx >= 0 {
+		clean = clean[idx+1:]
+	}
+	var b strings.Builder
+	b.Grow(len(clean))
+	for _, r := range clean {
+		if r < 0x20 || strings.ContainsRune(`<>:"/\|?*`, r) {
+			b.WriteByte('_')
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimRight(b.String(), ". ")
+	if out == "" || out == "." || out == ".." {
+		return "download"
+	}
+	stem := out
+	if dot := strings.IndexByte(out, '.'); dot >= 0 {
+		stem = out[:dot]
+	}
+	if windowsReservedNames[strings.ToUpper(stem)] {
+		out = "_" + out
+	}
+	return out
+}
+
+func activeDialogWindow(w *application.App, fallback *application.WebviewWindow) application.Window {
+	if w != nil && w.Window != nil {
+		if cur := w.Window.Current(); cur != nil {
+			return cur
+		}
+	}
+	if fallback != nil {
+		return fallback
+	}
+	return nil
+}
+
 // SaveFileWithDialog prompts with the native OS Save dialog and writes content strictly to the chosen path.
 func (a *App) SaveFileWithDialog(title, defaultFilename, filterName, pattern, content string) (string, error) {
 	w, win := a.getWails()
@@ -319,10 +387,13 @@ func (a *App) SaveFileWithDialog(title, defaultFilename, filterName, pattern, co
 	if strings.TrimSpace(pattern) != "" {
 		dlg.AddFilter(filterName, pattern)
 	}
-	if win != nil {
-		dlg.AttachToWindow(win)
+	if parent := activeDialogWindow(w, win); parent != nil {
+		dlg.AttachToWindow(parent)
 	}
 	chosen, err := dlg.PromptForSingleSelection()
+	if isDialogCancelled(err) {
+		return "", nil
+	}
 	if err != nil || strings.TrimSpace(chosen) == "" {
 		return "", err
 	}
@@ -331,6 +402,37 @@ func (a *App) SaveFileWithDialog(title, defaultFilename, filterName, pattern, co
 		return "", err
 	}
 	return clean, nil
+}
+
+// PickSavePath opens the native Save As dialog pre-filled with a sanitized filename in Downloads.
+// Returns "" with nil error when the user cancels.
+func (a *App) PickSavePath(title, defaultFilename string) (string, error) {
+	w, win := a.getWails()
+	if w == nil {
+		return "", fmt.Errorf("desktop runtime unavailable")
+	}
+	if strings.TrimSpace(title) == "" {
+		title = "Save file"
+	}
+	dlg := w.Dialog.SaveFile()
+	dlg.SetOptions(&application.SaveFileDialogOptions{
+		Title:                title,
+		Message:              title,
+		Directory:            defaultDownloadsDir(),
+		Filename:             sanitizeDownloadFilename(defaultFilename),
+		CanCreateDirectories: true,
+	})
+	if parent := activeDialogWindow(w, win); parent != nil {
+		dlg.AttachToWindow(parent)
+	}
+	chosen, err := dlg.PromptForSingleSelection()
+	if isDialogCancelled(err) {
+		return "", nil
+	}
+	if err != nil || strings.TrimSpace(chosen) == "" {
+		return "", err
+	}
+	return filepath.Clean(chosen), nil
 }
 
 // SaveLastView persists the last active rail view identifier.
@@ -378,7 +480,7 @@ func (a *App) OpenPath(target string) error {
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		cmd := exec.Command("explorer.exe", filepath.Clean(dir))
+		cmd := exec.CommandContext(context.Background(), "explorer.exe", filepath.Clean(dir))
 		if err := cmd.Start(); err != nil {
 			return err
 		}
@@ -394,7 +496,7 @@ func (a *App) OpenAbsoluteDir(dir string) error {
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		cmd := exec.Command("explorer.exe", clean)
+		cmd := exec.CommandContext(context.Background(), "explorer.exe", clean)
 		if err := cmd.Start(); err != nil {
 			return err
 		}
@@ -403,7 +505,7 @@ func (a *App) OpenAbsoluteDir(dir string) error {
 	return nil
 }
 
-// PickDirectory opens the native Windows folder chooser dialog and returns "" if cancelled.
+// PickDirectory opens the native OS folder chooser dialog and returns "" if cancelled.
 func (a *App) PickDirectory(title, defaultDir string) (string, error) {
 	w, win := a.getWails()
 	if w == nil {
@@ -416,16 +518,24 @@ func (a *App) PickDirectory(title, defaultDir string) (string, error) {
 		SetTitle(title).
 		CanChooseDirectories(true).
 		CanChooseFiles(false)
-	if dir := strings.TrimSpace(defaultDir); dir != "" {
+	dir := strings.TrimSpace(defaultDir)
+	if dir == "" {
+		dir = defaultDownloadsDir()
+	}
+	if dir != "" {
 		dlg.SetDirectory(dir)
 	}
-	if win != nil {
-		dlg.AttachToWindow(win)
+	if parent := activeDialogWindow(w, win); parent != nil {
+		dlg.AttachToWindow(parent)
 	}
-	return dlg.PromptForSingleSelection()
+	chosen, err := dlg.PromptForSingleSelection()
+	if isDialogCancelled(err) {
+		return "", nil
+	}
+	return chosen, err
 }
 
-// PickFile opens the native Windows file chooser dialog (for SSH keys, SQLite DBs, etc.).
+// PickFile opens the native OS file chooser dialog (for SSH keys, SQLite DBs, etc.).
 func (a *App) PickFile(title, filterName, pattern string) (string, error) {
 	w, win := a.getWails()
 	if w == nil {
@@ -441,10 +551,14 @@ func (a *App) PickFile(title, filterName, pattern string) (string, error) {
 	if strings.TrimSpace(pattern) != "" {
 		dlg.AddFilter(filterName, pattern)
 	}
-	if win != nil {
-		dlg.AttachToWindow(win)
+	if parent := activeDialogWindow(w, win); parent != nil {
+		dlg.AttachToWindow(parent)
 	}
-	return dlg.PromptForSingleSelection()
+	chosen, err := dlg.PromptForSingleSelection()
+	if isDialogCancelled(err) {
+		return "", nil
+	}
+	return chosen, err
 }
 
 // OpenURL opens a validated http/https local .test or external URL in the user's default browser.

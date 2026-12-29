@@ -166,8 +166,22 @@ func ValidateTunnelSpec(t TunnelSpec) error {
 	return err
 }
 
+// TunnelEndpointKey returns the canonical conflict-detection key for a normalized tunnel spec.
+// Local (-L) and SOCKS5 (-D) tunnels bind a local loopback listener; remote (-R) tunnels bind
+// on the remote host/port and therefore key on their remote endpoint instead of LocalPort.
+func TunnelEndpointKey(spec TunnelSpec) string {
+	norm, err := NormalizeTunnelSpec(spec)
+	if err != nil {
+		norm = spec
+	}
+	if norm.Kind == "remote" {
+		return "remote:" + canonicalLoopbackKey(norm.RemoteHost, norm.RemotePort)
+	}
+	return canonicalLoopbackKey(norm.BindAddr, norm.LocalPort)
+}
+
 // ValidateTunnels checks a declarative tunnel matrix for loopback-only binds, valid ports,
-// local port conflicts, and fail-closed production confirmation.
+// local/remote listener conflicts, and fail-closed production confirmation.
 func ValidateTunnels(tunnels []TunnelSpec, env string, confirmProd bool) TunnelValidationResult {
 	res := TunnelValidationResult{
 		Valid:      true,
@@ -178,6 +192,7 @@ func ValidateTunnels(tunnels []TunnelSpec, env string, confirmProd bool) TunnelV
 	}
 
 	usedLocal := make(map[string]int, len(tunnels))
+	usedRemote := make(map[string]int, len(tunnels))
 	for i, raw := range tunnels {
 		norm, err := NormalizeTunnelSpec(raw)
 		if err != nil {
@@ -185,14 +200,26 @@ func ValidateTunnels(tunnels []TunnelSpec, env string, confirmProd bool) TunnelV
 			res.Errors = append(res.Errors, fmt.Sprintf("tunnel[%d]: %v", i, err))
 			continue
 		}
-		key := canonicalLoopbackKey(norm.BindAddr, norm.LocalPort)
-		if prev, exists := usedLocal[key]; exists {
-			conflict := fmt.Sprintf("local endpoint %s conflicts between tunnel[%d] and tunnel[%d]", key, prev, i)
-			res.Conflicts = append(res.Conflicts, conflict)
-			res.Errors = append(res.Errors, conflict)
-			res.Valid = false
+		if norm.Kind == "remote" {
+			key := canonicalLoopbackKey(norm.RemoteHost, norm.RemotePort)
+			if prev, exists := usedRemote[key]; exists {
+				conflict := fmt.Sprintf("remote endpoint %s conflicts between tunnel[%d] and tunnel[%d]", key, prev, i)
+				res.Conflicts = append(res.Conflicts, conflict)
+				res.Errors = append(res.Errors, conflict)
+				res.Valid = false
+			} else {
+				usedRemote[key] = i
+			}
 		} else {
-			usedLocal[key] = i
+			key := canonicalLoopbackKey(norm.BindAddr, norm.LocalPort)
+			if prev, exists := usedLocal[key]; exists {
+				conflict := fmt.Sprintf("local endpoint %s conflicts between tunnel[%d] and tunnel[%d]", key, prev, i)
+				res.Conflicts = append(res.Conflicts, conflict)
+				res.Errors = append(res.Errors, conflict)
+				res.Valid = false
+			} else {
+				usedLocal[key] = i
+			}
 		}
 		res.Normalized = append(res.Normalized, norm)
 	}

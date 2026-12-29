@@ -550,7 +550,8 @@ func (h *LiveProxyHooks) Reload(ctx context.Context) (ProxyOwnerStatus, error) {
 }
 
 func probeTCPBindable(addr string) bool {
-	ln, err := net.Listen("tcp", addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		return false
 	}

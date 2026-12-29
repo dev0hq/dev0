@@ -54,8 +54,7 @@
     {/if}
     {#if errCount > 0}
       <button
-        class="meta-filter err"
-        class:active={level === 'err' && !minLevelMode}
+        class={['meta-filter err', { active: Boolean(level === 'err' && !minLevelMode) }]}
         type="button"
         onclick={() => onToggleSeverityQuick('err')}
       >
@@ -64,8 +63,7 @@
     {/if}
     {#if warnCount > 0}
       <button
-        class="meta-filter warn"
-        class:active={level === 'warn' && !minLevelMode}
+        class={['meta-filter warn', { active: Boolean(level === 'warn' && !minLevelMode) }]}
         type="button"
         onclick={() => onToggleSeverityQuick('warn')}
       >
@@ -93,8 +91,7 @@
   {#snippet actions()}
     {#if mode === 'buffer'}
       <button
-        class="btn btn-sm"
-        class:grouped-active={groupedMode}
+        class={['btn btn-sm', { 'grouped-active': Boolean(groupedMode) }]}
         type="button"
         aria-pressed={groupedMode}
         title="Group repeated warnings and errors (g)"
@@ -104,8 +101,7 @@
         <span>Grouped</span>
       </button>
       <button
-        class="btn btn-sm"
-        class:paused-btn={paused}
+        class={['btn btn-sm', { 'paused-btn': Boolean(paused) }]}
         type="button"
         aria-pressed={paused}
         title="Pause or resume live events (Space)"

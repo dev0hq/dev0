@@ -15,6 +15,7 @@ export interface MCPPendingWrite {
   tool: string;
   argsJSON: string;
   createdAt: string;
+  isProd?: boolean;
 }
 
 export interface MCPHubStatus {

@@ -18,11 +18,10 @@ import (
 )
 
 const (
-	maxConPTYSessions = 16
-	minPTYCols        = 20
-	maxPTYCols        = 500
-	minPTYRows        = 5
-	maxPTYRows        = 200
+	minPTYCols = 20
+	maxPTYCols = 500
+	minPTYRows = 5
+	maxPTYRows = 200
 )
 
 var (
@@ -265,9 +264,9 @@ func (s *StreamManager) StartWithShellBytes(id, workDir, shellID string, env []s
 	}
 	s.mu.Lock()
 	_, replacing := s.sessions[id]
-	if !replacing && len(s.sessions) >= maxConPTYSessions {
+	if !replacing && len(s.sessions) >= MaxSessions {
 		s.mu.Unlock()
-		return fmt.Errorf("maximum active ConPTY sessions (%d) reached", maxConPTYSessions)
+		return fmt.Errorf("maximum active ConPTY sessions (%d) reached", MaxSessions)
 	}
 	s.mu.Unlock()
 

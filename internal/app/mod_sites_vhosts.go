@@ -44,7 +44,7 @@ func EnsureSitesAliasesColumn(db *store.DB) error {
 }
 
 func tableHasColumn(db *store.DB, table, column string) (bool, error) {
-	rows, err := db.SQL().Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	rows, err := db.SQL().QueryContext(context.Background(), fmt.Sprintf(`PRAGMA table_info(%s)`, table))
 	if err != nil {
 		return false, err
 	}
@@ -83,7 +83,7 @@ func (m *SitesModule) loadAliasesMap(db *store.DB) map[string][]string {
 	if err := EnsureSitesAliasesColumn(db); err != nil {
 		return out
 	}
-	rows, err := db.SQL().Query(`SELECT id, aliases_json FROM sites`)
+	rows, err := db.SQL().QueryContext(context.Background(), `SELECT id, aliases_json FROM sites`)
 	if err != nil {
 		return out
 	}
@@ -152,7 +152,7 @@ func (api *SitesAPI) GetSiteAliases(siteID string) ([]string, error) {
 		return nil, err
 	}
 	var raw string
-	if err := deps.DB.SQL().QueryRow(`SELECT aliases_json FROM sites WHERE id = ?`, id).Scan(&raw); err != nil {
+	if err := deps.DB.SQL().QueryRowContext(context.Background(), `SELECT aliases_json FROM sites WHERE id = ?`, id).Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			for _, s := range api.m.ListSites() {
 				if s.ID == id {
@@ -218,7 +218,7 @@ func (api *SitesAPI) SetSiteAliases(siteID string, aliases []string) error {
 			break
 		}
 	}
-	res, err := deps.DB.SQL().Exec(`UPDATE sites SET aliases_json = ? WHERE id = ?`, string(encoded), id)
+	res, err := deps.DB.SQL().ExecContext(context.Background(), `UPDATE sites SET aliases_json = ? WHERE id = ?`, string(encoded), id)
 	if err != nil {
 		return err
 	}
@@ -236,7 +236,7 @@ func (api *SitesAPI) SetSiteAliases(siteID string, aliases []string) error {
 		}); serr != nil {
 			return serr
 		}
-		if _, uerr := deps.DB.SQL().Exec(`UPDATE sites SET aliases_json = ? WHERE id = ?`, string(encoded), id); uerr != nil {
+		if _, uerr := deps.DB.SQL().ExecContext(context.Background(), `UPDATE sites SET aliases_json = ? WHERE id = ?`, string(encoded), id); uerr != nil {
 			return uerr
 		}
 	}

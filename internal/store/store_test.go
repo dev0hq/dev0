@@ -145,6 +145,7 @@ func TestRedactFastPathAndAllPatterns(t *testing.T) {
 		{"quoted-single", `api_key='singleqsecret'`, "singleqsecret"},
 		{"quoted-double", `passwd="doubleqsecret"`, "doubleqsecret"},
 		{"plain-kv", `token=x`, "token=x"},
+		{"short-pwd", `pwd=1`, "pwd=1"},
 		{"unicode-long-s", "pa\u017f\u017fword=longssecret", "longssecret"},
 		{"unicode-kelvin", "api_\u212aey=kelvinsecret", "kelvinsecret"},
 	}
@@ -156,6 +157,12 @@ func TestRedactFastPathAndAllPatterns(t *testing.T) {
 		if tc.name == "plain-kv" {
 			if got != "token=[REDACTED]" {
 				t.Fatalf("%s: got %q want token=[REDACTED]", tc.name, got)
+			}
+			continue
+		}
+		if tc.name == "short-pwd" {
+			if got != "pwd=[REDACTED]" {
+				t.Fatalf("%s: got %q want pwd=[REDACTED]", tc.name, got)
 			}
 			continue
 		}

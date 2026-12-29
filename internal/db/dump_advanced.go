@@ -117,61 +117,101 @@ func listBaseTablesForDump(ctx context.Context, handle *sql.DB, engine string) (
 			out = append(out, formatPGQualifiedTable(schemaName, tableName))
 		}
 		return out, rows.Err()
+	case "mssql":
+		rows, err := handle.QueryContext(
+			ctx,
+			`SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES
+			 WHERE TABLE_TYPE = 'BASE TABLE'
+			 ORDER BY CASE WHEN TABLE_SCHEMA = 'dbo' THEN 0 ELSE 1 END, TABLE_SCHEMA, TABLE_NAME`,
+		)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		out := make([]string, 0)
+		for rows.Next() {
+			var schemaName, tableName string
+			if err := rows.Scan(&schemaName, &tableName); err != nil {
+				return nil, err
+			}
+			out = append(out, formatMSSQLQualifiedTable(schemaName, tableName))
+		}
+		return out, rows.Err()
 	default:
 		return nil, fmt.Errorf("unsupported database engine %q", engine)
 	}
 }
 
-// ExportSQLAdvanced writes a pure-Go streaming SQL dump for SQLite, MySQL, or Postgres
-// with batched multi-row INSERTs, optional DDL/truncate statements, and optional gzip compression.
-// Output is written atomically via a temp file in the destination directory and renamed into place.
-func (m *Manager) ExportSQLAdvanced(
+func validateSQLExportEngine(engine string) (string, error) {
+	eng := strings.ToLower(strings.TrimSpace(engine))
+	switch eng {
+	case "sqlite", "mysql", "mariadb", "postgres", "mssql":
+		return eng, nil
+	default:
+		return "", fmt.Errorf("unsupported database engine %q", engine)
+	}
+}
+
+func validateSQLExportTables(eng string, tables []string) ([]string, error) {
+	selectedTables := make([]string, 0, len(tables))
+	for _, t := range tables {
+		trimmed := strings.TrimSpace(t)
+		if trimmed == "" {
+			continue
+		}
+		if _, qerr := quoteTableIdent(eng, trimmed); qerr != nil {
+			return nil, qerr
+		}
+		selectedTables = append(selectedTables, trimmed)
+	}
+	return selectedTables, nil
+}
+
+func validateExportOutPath(outPath string) (cleanOut, dir string, err error) {
+	if strings.ContainsAny(outPath, "\x00\r\n") || strings.TrimSpace(outPath) == "" {
+		return "", "", fmt.Errorf("invalid export output path")
+	}
+	cleanOut = filepath.Clean(strings.TrimSpace(outPath))
+	dir = filepath.Dir(cleanOut)
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", "", fmt.Errorf("export destination directory: %w", err)
+	}
+	if !info.IsDir() {
+		return "", "", fmt.Errorf("export destination parent is not a directory")
+	}
+	return cleanOut, dir, nil
+}
+
+// ExportSQLAdvancedWriter streams a pure-Go SQL dump for SQLite, MySQL, MariaDB, Postgres, or MSSQL
+// directly into w with batched multi-row INSERTs, optional DDL/truncate statements, and optional gzip compression.
+func (m *Manager) ExportSQLAdvancedWriter(
 	ctx context.Context,
 	conn store.DBConnection,
 	password string,
 	opts SQLExportOptions,
+	w io.Writer,
 	onProgress func(ExportProgress),
 ) (ExportResult, error) {
+	if w == nil {
+		return ExportResult{}, fmt.Errorf("export writer is required")
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	eng := strings.ToLower(strings.TrimSpace(conn.Engine))
-	switch eng {
-	case "sqlite", "mysql", "mariadb", "postgres":
-	default:
-		return ExportResult{}, fmt.Errorf("unsupported database engine %q", conn.Engine)
-	}
-	if strings.ContainsAny(opts.OutPath, "\x00\r\n") || strings.TrimSpace(opts.OutPath) == "" {
-		return ExportResult{}, fmt.Errorf("invalid export output path")
-	}
-	cleanOut := filepath.Clean(strings.TrimSpace(opts.OutPath))
-	dir := filepath.Dir(cleanOut)
-	info, err := os.Stat(dir)
+	eng, err := validateSQLExportEngine(conn.Engine)
 	if err != nil {
-		return ExportResult{}, fmt.Errorf("export destination directory: %w", err)
+		return ExportResult{}, err
 	}
-	if !info.IsDir() {
-		return ExportResult{}, fmt.Errorf("export destination parent is not a directory")
+	selectedTables, err := validateSQLExportTables(eng, opts.Tables)
+	if err != nil {
+		return ExportResult{}, err
 	}
 
 	connCopy := conn
 	if eng != "sqlite" && strings.TrimSpace(opts.Database) != "" {
 		connCopy.DatabaseName = strings.TrimSpace(opts.Database)
 	}
-
-	// Validate any caller-supplied table names before acquiring/creating files.
-	selectedTables := make([]string, 0, len(opts.Tables))
-	for _, t := range opts.Tables {
-		trimmed := strings.TrimSpace(t)
-		if trimmed == "" {
-			continue
-		}
-		if _, qerr := quoteTableIdent(eng, trimmed); qerr != nil {
-			return ExportResult{}, qerr
-		}
-		selectedTables = append(selectedTables, trimmed)
-	}
-
 	handle, release, err := m.acquire(connCopy, password)
 	if err != nil {
 		return ExportResult{}, scrubErrSecret(err, password)
@@ -191,25 +231,13 @@ func (m *Manager) ExportSQLAdvanced(
 	if opts.Gzip {
 		formatName = "sql.gz"
 	}
+	outLabel := ""
+	if strings.TrimSpace(opts.OutPath) != "" {
+		outLabel = filepath.Clean(strings.TrimSpace(opts.OutPath))
+	}
 
 	start := time.Now()
-	tmp, err := os.CreateTemp(dir, ".dev0-sqldump-*.tmp")
-	if err != nil {
-		return ExportResult{}, fmt.Errorf("create temp dump file: %w", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return ExportResult{}, err
-	}
-
-	fileCW := &rawCountingWriter{w: tmp}
+	fileCW := &rawCountingWriter{w: w}
 	var (
 		gzw *gzip.Writer
 		bw  *bufio.Writer
@@ -235,7 +263,7 @@ func (m *Manager) ExportSQLAdvanced(
 			Rows:    totalRows,
 			Bytes:   byteCount,
 			Format:  formatName,
-			OutPath: cleanOut,
+			OutPath: outLabel,
 			Done:    done,
 		})
 	}
@@ -244,7 +272,6 @@ func (m *Manager) ExportSQLAdvanced(
 		if gzw != nil {
 			_ = gzw.Close()
 		}
-		_ = tmp.Close()
 		return ExportResult{}, scrubErrSecret(cause, password)
 	}
 
@@ -274,6 +301,11 @@ func (m *Manager) ExportSQLAdvanced(
 			if _, err := fmt.Fprintf(cw, "CREATE DATABASE %s;\n\n", qDB); err != nil {
 				return abort(err)
 			}
+		case "mssql":
+			if _, err := fmt.Fprintf(cw, "IF DB_ID(N%s) IS NULL CREATE DATABASE %s;\n\n",
+				quoteSQLString("mssql", strings.TrimSpace(connCopy.DatabaseName)), qDB); err != nil {
+				return abort(err)
+			}
 		}
 	}
 
@@ -299,16 +331,6 @@ func (m *Manager) ExportSQLAdvanced(
 			return abort(err)
 		}
 	}
-	if err := tmp.Sync(); err != nil {
-		return abort(err)
-	}
-	if err := tmp.Close(); err != nil {
-		return ExportResult{}, err
-	}
-	if err := os.Rename(tmpName, cleanOut); err != nil {
-		return ExportResult{}, err
-	}
-	cleanup = false
 
 	writtenBytes := fileCW.bytes
 	if !opts.Gzip {
@@ -317,12 +339,167 @@ func (m *Manager) ExportSQLAdvanced(
 	emit(true)
 
 	return ExportResult{
-		OutPath:    cleanOut,
+		OutPath:    outLabel,
 		Format:     formatName,
 		Rows:       totalRows,
 		Bytes:      writtenBytes,
 		DurationMs: time.Since(start).Milliseconds(),
 	}, nil
+}
+
+// ExportSQLAdvanced writes a pure-Go streaming SQL dump for SQLite, MySQL, MariaDB, Postgres, or MSSQL
+// with batched multi-row INSERTs, optional DDL/truncate statements, and optional gzip compression.
+// Output is written atomically via a temp file in the destination directory and renamed into place.
+func (m *Manager) ExportSQLAdvanced(
+	ctx context.Context,
+	conn store.DBConnection,
+	password string,
+	opts SQLExportOptions,
+	onProgress func(ExportProgress),
+) (ExportResult, error) {
+	eng, err := validateSQLExportEngine(conn.Engine)
+	if err != nil {
+		return ExportResult{}, err
+	}
+	cleanOut, dir, err := validateExportOutPath(opts.OutPath)
+	if err != nil {
+		return ExportResult{}, err
+	}
+	if _, err := validateSQLExportTables(eng, opts.Tables); err != nil {
+		return ExportResult{}, err
+	}
+	opts.OutPath = cleanOut
+
+	tmp, err := os.CreateTemp(dir, ".dev0-sqldump-*.tmp")
+	if err != nil {
+		return ExportResult{}, fmt.Errorf("create temp dump file: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return ExportResult{}, err
+	}
+
+	res, err := m.ExportSQLAdvancedWriter(ctx, conn, password, opts, tmp, onProgress)
+	if err != nil {
+		_ = tmp.Close()
+		return ExportResult{}, err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return ExportResult{}, scrubErrSecret(err, password)
+	}
+	if err := tmp.Close(); err != nil {
+		return ExportResult{}, err
+	}
+	if err := os.Rename(tmpName, cleanOut); err != nil {
+		return ExportResult{}, err
+	}
+	cleanup = false
+	return res, nil
+}
+
+// ExportEncryptedSQLStream pipes a gzipped pure-Go SQL dump directly through io.Pipe into
+// WriteEncryptedBackupStreamFile as a chunked AEAD DEV0ENC2 archive so zero plaintext .sql or .sql.gz
+// temp files ever hit disk.
+func (m *Manager) ExportEncryptedSQLStream(
+	ctx context.Context,
+	conn store.DBConnection,
+	password string,
+	opts SQLExportOptions,
+	passphrase string,
+	onProgress func(ExportProgress),
+) (ExportResult, error) {
+	if strings.TrimSpace(passphrase) == "" {
+		return ExportResult{}, fmt.Errorf("backup encryption passphrase is required")
+	}
+	eng, err := validateSQLExportEngine(conn.Engine)
+	if err != nil {
+		return ExportResult{}, err
+	}
+	cleanOut, _, err := validateExportOutPath(opts.OutPath)
+	if err != nil {
+		return ExportResult{}, err
+	}
+	if _, err := validateSQLExportTables(eng, opts.Tables); err != nil {
+		return ExportResult{}, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pipeCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	streamOpts := opts
+	streamOpts.Gzip = true
+	streamOpts.OutPath = cleanOut
+
+	start := time.Now()
+	pr, pwPipe := io.Pipe()
+	type expOutcome struct {
+		res ExportResult
+		err error
+	}
+	expErrCh := make(chan expOutcome, 1)
+	go func() {
+		res, eerr := m.ExportSQLAdvancedWriter(pipeCtx, conn, password, streamOpts, pwPipe, func(p ExportProgress) {
+			if onProgress == nil || p.Done {
+				return
+			}
+			p.OutPath = cleanOut
+			p.Format = "sql.gz.enc"
+			onProgress(p)
+		})
+		if eerr != nil {
+			_ = pwPipe.CloseWithError(eerr)
+		} else {
+			_ = pwPipe.Close()
+		}
+		expErrCh <- expOutcome{res: res, err: eerr}
+	}()
+
+	_, encErr := WriteEncryptedBackupStreamFile(cleanOut, pr, passphrase)
+	if encErr != nil {
+		cancel()
+		_ = pr.CloseWithError(encErr)
+	} else {
+		_ = pr.Close()
+	}
+	expOut := <-expErrCh
+	if expOut.err != nil {
+		return ExportResult{}, scrubErrSecret(scrubErrSecret(expOut.err, password), passphrase)
+	}
+	if encErr != nil {
+		return ExportResult{}, scrubErrSecret(encErr, passphrase)
+	}
+
+	var encBytes int64
+	if st, serr := os.Stat(cleanOut); serr == nil {
+		encBytes = st.Size()
+	}
+	res := ExportResult{
+		OutPath:    cleanOut,
+		Format:     "sql.gz.enc",
+		Rows:       expOut.res.Rows,
+		Bytes:      encBytes,
+		DurationMs: time.Since(start).Milliseconds(),
+	}
+	if onProgress != nil {
+		onProgress(ExportProgress{
+			Rows:    res.Rows,
+			Bytes:   res.Bytes,
+			Format:  res.Format,
+			OutPath: cleanOut,
+			Done:    true,
+		})
+	}
+	return res, nil
 }
 
 func dumpSingleTableSQL(

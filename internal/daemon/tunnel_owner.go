@@ -109,11 +109,19 @@ func (t *TunnelOwner) SetHook(hook TunnelOwnerHook) {
 }
 
 func isProdTunnelEnv(env string) bool {
-	switch strings.ToLower(strings.TrimSpace(env)) {
-	case "prod", "production", "live":
-		return true
+	low := strings.ToLower(strings.TrimSpace(env))
+	if low == "" {
+		return false
 	}
-	return false
+	return low == "prod" ||
+		low == "production" ||
+		low == "live" ||
+		strings.HasPrefix(low, "prod-") ||
+		strings.HasPrefix(low, "prod_") ||
+		strings.HasPrefix(low, "production-") ||
+		strings.HasPrefix(low, "production_") ||
+		strings.HasPrefix(low, "live-") ||
+		strings.HasPrefix(low, "live_")
 }
 
 func validateLoopbackAddrPort(addr string) (string, error) {
@@ -204,6 +212,13 @@ func (t *TunnelOwner) Up(ctx context.Context, req TunnelUpRequest) (TunnelRecord
 		StartedAt:  now,
 		UpdatedAt:  now,
 	}
+	t.mu.Lock()
+	if _, exists := t.tunnels[req.ID]; !exists && len(t.tunnels) >= maxOwnedTunnels {
+		t.mu.Unlock()
+		return TunnelRecord{}, fmt.Errorf("tunnel registry full (max %d)", maxOwnedTunnels)
+	}
+	t.mu.Unlock()
+
 	if hook != nil {
 		if ctx == nil {
 			ctx = context.Background()

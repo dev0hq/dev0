@@ -16,7 +16,7 @@
 
 <div class="group-list">
   {#each groups as g (g.name)}
-    <div class="group-row" class:sel-group={selectedGroup === g.name}>
+    <div class={['group-row', { 'sel-group': Boolean(selectedGroup === g.name) }]}>
       <button type="button" class="group-sel-btn" onclick={() => onSelectGroup(g.name)}>
         <span class="mono group-name">{g.name}</span>
         <UiMetaRow

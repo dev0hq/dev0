@@ -104,10 +104,14 @@
 
 <div
   bind:this={stageEl}
-  class="term-stage"
-  class:split-h={isSplitActive && splitMode === 'horizontal'}
-  class:split-v={isSplitActive && splitMode === 'vertical'}
-  class:dragging={splitDragging}
+  class={[
+    'term-stage',
+    {
+      'split-h': Boolean(isSplitActive && splitMode === 'horizontal'),
+      'split-v': Boolean(isSplitActive && splitMode === 'vertical'),
+      dragging: Boolean(splitDragging),
+    },
+  ]}
   style:grid-template-columns={isSplitActive && splitMode === 'horizontal'
     ? `${activeSplitSize}px 1px minmax(0, 1fr)`
     : undefined}
@@ -123,16 +127,20 @@
     </UiEmptyState>
   {:else if initialized}
     {#each tabs as tab (tab.id)}
-      {@const isPrimary = tab.id === activeTabId}
-      {@const isSecondary = isSplitActive && tab.id === secondaryTab?.id}
-      {@const sessId = ptySessionId(tab)}
+      {const isPrimary = $derived(tab.id === activeTabId)}
+      {const isSecondary = $derived(isSplitActive && tab.id === secondaryTab?.id)}
+      {const sessId = $derived(ptySessionId(tab))}
       <div
         id="term-panel-{tab.id}"
-        class="term-pane"
-        class:hidden={!isPrimary && !isSecondary}
-        class:pane-first={isPrimary}
-        class:pane-second={isSecondary}
-        class:active-pane={isSplitActive && isPrimary}
+        class={[
+          'term-pane',
+          {
+            hidden: Boolean(!isPrimary && !isSecondary),
+            'pane-first': Boolean(isPrimary),
+            'pane-second': Boolean(isSecondary),
+            'active-pane': Boolean(isSplitActive && isPrimary),
+          },
+        ]}
         role="tabpanel"
         aria-labelledby="term-tab-{tab.id}"
       >

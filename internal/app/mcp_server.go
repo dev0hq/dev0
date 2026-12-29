@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/db"
+	"github.com/dev0hq/dev0/internal/mcpcore"
 	"github.com/dev0hq/dev0/internal/redisx"
 )
 
@@ -29,11 +30,14 @@ type mcpError struct {
 	Message string `json:"message"`
 }
 
-// mcpNotification is a JSON-RPC 2.0 server-to-client notification emitted by MCP Hub v3.
+// mcpNotification is a JSON-RPC 2.0 server-to-client notification emitted by MCP Hub v3/v4.
 type mcpNotification struct {
 	JSONRPC string          `json:"jsonrpc"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params,omitempty"`
+	seq     uint64
+	eventID string
+	raw     []byte
 }
 
 type mcpToolSpec struct {
@@ -44,122 +48,17 @@ type mcpToolSpec struct {
 }
 
 func mcpTools() []mcpToolSpec {
-	base := []mcpToolSpec{
-		{
-			Name:        "doctor",
-			Description: "Run read-only dev0 environment diagnostics.",
-			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-		},
-		{
-			Name:        "services_status",
-			Description: "Return live status of managed local services and PHP pools.",
-			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-		},
-		{
-			Name:        "sites_list",
-			Description: "List discovered local .test sites.",
-			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-		},
-		{
-			Name:        "logs_tail",
-			Description: "Tail recent secret-redacted log entries (max 200).",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"source": map[string]any{"type": "string"},
-					"level":  map[string]any{"type": "string"},
-					"limit":  map[string]any{"type": "integer"},
-				},
-			},
-		},
-		{
-			Name:        "db_query",
-			Description: "Execute a strictly read-only SQL query against a saved connection (Safe Mode enforced).",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"connId", "sql"},
-				"properties": map[string]any{
-					"connId": map[string]any{"type": "string"},
-					"sql":    map[string]any{"type": "string"},
-					"limit":  map[string]any{"type": "integer"},
-				},
-			},
-		},
-		mcpDBListDatabasesTool(),
-		mcpDBListObjectsTool(),
-		mcpDBTableSchemaTool(),
-		{
-			Name:        "redis_cmd",
-			Description: "Execute a strictly read-only Redis command against a saved connection.",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"connId", "command"},
-				"properties": map[string]any{
-					"connId":  map[string]any{"type": "string"},
-					"command": map[string]any{"type": "string"},
-				},
-			},
-		},
-		{
-			Name:        "mailpit_list",
-			Description: "List recent messages captured in local Mailpit.",
-			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-		},
-		{
-			Name:        "service_restart",
-			Description: "Restart a managed local service (opt-in interactive-write; requires human approval).",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"serviceId"},
-				"properties": map[string]any{
-					"serviceId": map[string]any{"type": "string"},
-				},
-			},
-			mutating: true,
-		},
-		{
-			Name:        "workspace_up",
-			Description: "Bring up a SHA-256 trusted local workspace (opt-in interactive-write; requires human approval).",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"path"},
-				"properties": map[string]any{
-					"path": map[string]any{"type": "string"},
-				},
-			},
-			mutating: true,
-		},
-		{
-			Name:        "db_write_query",
-			Description: "Execute a mutating SQL statement (opt-in interactive-write; Safe Mode, confirmProd, and human approval enforced).",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"connId", "sql"},
-				"properties": map[string]any{
-					"connId":      map[string]any{"type": "string"},
-					"sql":         map[string]any{"type": "string"},
-					"limit":       map[string]any{"type": "integer"},
-					"confirmProd": map[string]any{"type": "boolean"},
-				},
-			},
-			mutating: true,
-		},
-		{
-			Name:        "redis_write_cmd",
-			Description: "Execute a mutating Redis command (opt-in interactive-write; Safe Mode, confirmProd, and human approval enforced).",
-			InputSchema: map[string]any{
-				"type":     "object",
-				"required": []string{"connId", "command"},
-				"properties": map[string]any{
-					"connId":      map[string]any{"type": "string"},
-					"command":     map[string]any{"type": "string"},
-					"confirmProd": map[string]any{"type": "boolean"},
-				},
-			},
-			mutating: true,
-		},
+	src := mcpcore.AllTools()
+	out := make([]mcpToolSpec, len(src))
+	for i, t := range src {
+		out[i] = mcpToolSpec{
+			Name:        t.Name,
+			Description: t.Description,
+			InputSchema: t.InputSchema,
+			mutating:    t.Mutating,
+		}
 	}
-	return append(base, mcpV6Tools()...)
+	return out
 }
 
 // ServeMCP runs a minimal, opt-in, read-first JSON-RPC 2.0 MCP server over stdio.

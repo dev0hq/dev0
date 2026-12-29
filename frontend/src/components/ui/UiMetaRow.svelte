@@ -29,18 +29,22 @@
   );
 </script>
 
-<span class="ui-meta-row gap-{gap} {className}" class:mono class:wrap>
+<span class={[`ui-meta-row gap-${gap} ${className}`, { mono: Boolean(mono), wrap: Boolean(wrap) }]}>
   {#if children}
     {@render children()}
   {:else}
     {#each normalized as item, i (`${i}-${item.label}`)}
       <span
-        class="ui-meta-item"
-        class:mono={item.mono}
-        class:tone-default={item.tone === 'default'}
-        class:tone-ok={item.tone === 'ok'}
-        class:tone-warn={item.tone === 'warn'}
-        class:tone-err={item.tone === 'err'}
+        class={[
+          'ui-meta-item',
+          {
+            mono: Boolean(item.mono),
+            'tone-default': Boolean(item.tone === 'default'),
+            'tone-ok': Boolean(item.tone === 'ok'),
+            'tone-warn': Boolean(item.tone === 'warn'),
+            'tone-err': Boolean(item.tone === 'err'),
+          },
+        ]}
         title={item.title}
       >
         {item.label}

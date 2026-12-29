@@ -13,7 +13,6 @@
     filterLogEntries,
     formatEntry,
     formatSeverityFilter,
-    isEditableEventTarget,
     parseSeverityFilter,
     resolveActiveLogBanner,
     toggleFieldPredicate,
@@ -24,6 +23,7 @@
     computeLogLevelCounts,
     computeNextLogSelectionKey,
     exportLogEntriesWithDialog,
+    handleLogsViewKeydown,
   } from './logs/logsViewHelpers';
 
   interface Props {
@@ -170,48 +170,28 @@
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
-    if (confirmClear) return;
-    const ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl && e.key.toLowerCase() === 'f' && searchEl) {
-      e.preventDefault();
-      searchEl.focus();
-      searchEl.select();
-      return;
-    }
-    if (ctrl || e.altKey || isEditableEventTarget(e.target)) return;
-    const key = e.key.toLowerCase();
-    if (e.key === ' ' && mode === 'buffer') {
-      e.preventDefault();
-      togglePause();
-    } else if (key === 'j' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      stepSelection(1);
-    } else if (key === 'k' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      stepSelection(-1);
-    } else if (e.key === 'Enter' && selectedKey) {
-      e.preventDefault();
-      expandedKey = expandedKey === selectedKey ? null : selectedKey;
-    } else if (key === 'g' && mode === 'buffer') {
-      e.preventDefault();
-      toggleGrouped();
-    } else if (key === 'c') {
-      e.preventDefault();
-      const row = selectedKey ? displayedRows.find((r) => r.key === selectedKey) : null;
-      if (row) void copyContent(formatEntry(row.entry), 'line');
-      else if (displayedRows.length > 0) {
-        void copyContent(
-          displayedRows.map((r) => formatEntry(r.entry)).join('\n'),
-          `${displayedRows.length} line${displayedRows.length === 1 ? '' : 's'}`,
-        );
-      }
-    } else if (e.key === 'Escape' && selectedKey) {
-      selectedKey = null;
-    }
+    handleLogsViewKeydown(e, {
+      confirmClear,
+      mode,
+      searchEl,
+      selectedKey,
+      expandedKey,
+      displayedRows,
+      onTogglePause: togglePause,
+      onStepSelection: stepSelection,
+      onSetExpandedKey: (next) => (expandedKey = next),
+      onSetSelectedKey: (next) => (selectedKey = next),
+      onToggleGrouped: toggleGrouped,
+      onCopyContent: (text, label) => void copyContent(text, label),
+    });
   }
 
+  const hasV2Query = $derived(/(?:^|\s)(?:since|level|source|status):/i.test(debouncedSearch.trim()));
+  const useV2 = $derived(hasV2Query && mode === 'buffer');
   const activeBuffer = $derived(paused ? pausedSnapshot : liveLogs);
-  const baseEntries = $derived(mode === 'file' ? fs.fileEntries : activeBuffer);
+  const baseEntries = $derived(
+    mode === 'file' ? fs.fileEntries : useV2 && fs.v2Entries !== null ? fs.v2Entries : activeBuffer,
+  );
   const availableSources = $derived(computeAvailableSources(liveLogs, pausedSnapshot, source));
   const sourceItems = $derived([
     { value: 'all', label: 'All sources' },
@@ -220,9 +200,17 @@
   const parserItems = $derived(fs.parsers.map((p) => ({ value: p, label: `${p} parser` })));
   const severityValue = $derived(formatSeverityFilter(level, minLevelMode));
   const levelCounts = $derived(computeLogLevelCounts(baseEntries));
-  const compiledFilter = $derived(compileLogFilter(debouncedSearch, useRegex));
+  const compiledFilter = $derived(useV2 ? compileLogFilter('', false) : compileLogFilter(debouncedSearch, useRegex));
   const displayedRows = $derived(
-    filterLogEntries(baseEntries, mode, source, level, minLevelMode, compiledFilter, fieldFilters),
+    filterLogEntries(
+      baseEntries,
+      mode,
+      useV2 ? 'all' : source,
+      useV2 ? 'all' : level,
+      useV2 ? false : minLevelMode,
+      compiledFilter,
+      fieldFilters,
+    ),
   );
   const hasActiveFilter = $derived(
     Boolean(
@@ -265,6 +253,15 @@
     else if (kind === 'refreshPresets') void fs.refreshPresets();
     else if (kind === 'stopWatch') void fs.toggleBackendWatch();
   }
+
+  $effect(() => {
+    if (!useV2 || paused) {
+      fs.clearV2Query();
+      return;
+    }
+    void liveLogs.length;
+    void fs.runV2Query(debouncedSearch, source, level, minLevelMode);
+  });
 
   $effect(() => {
     if (groupedMode && mode === 'buffer') {
@@ -340,6 +337,10 @@
     onSavePreset={(name) => void fs.savePreset(source, level, minLevelMode, search, name)}
     onRunBannerAction={runBannerAction}
   />
+
+  {#if fs.v2Err && useV2}
+    <div class="inline-banner err" role="alert">{fs.v2Err}</div>
+  {/if}
 
   <LogsList
     {mode}

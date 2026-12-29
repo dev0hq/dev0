@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -82,7 +83,7 @@ func (m *Manager) StartPHPPoolWithWorkers(version, cgiExe string, port, workers 
 }
 
 func (m *Manager) startPHPPoolWithGen(version, cgiExe string, port, workers int, gen uint64, manual bool) (PHPPoolStatus, error) {
-	key, cleanExe, err := validatePHPPoolArgs(version, cgiExe, port)
+	key, cleanExe, err := validatePHPPoolArgs(version, ResolvePHPPoolBinary(cgiExe), port)
 	if err != nil {
 		return PHPPoolStatus{}, err
 	}
@@ -169,7 +170,8 @@ func (m *Manager) startPHPPoolWithGen(version, cgiExe string, port, workers int,
 	var lbLn net.Listener
 	workerPorts := []int{port}
 	if workers > 1 {
-		ln, lerr := net.Listen("tcp", listenAddr)
+		var lc net.ListenConfig
+		ln, lerr := lc.Listen(context.Background(), "tcp", listenAddr)
 		if lerr != nil {
 			m.log("php:"+key, "warn", fmt.Sprintf("bind multi-worker PHP %s listener %s: %v", version, listenAddr, lerr))
 			return fail("conflict", fmt.Errorf("port %d already occupied on %s: %w", port, bindAddr, lerr))
@@ -207,7 +209,12 @@ func (m *Manager) startPHPPoolWithGen(version, cgiExe string, port, workers int,
 
 	cmds := make([]*exec.Cmd, 0, len(workerPorts))
 	for _, wp := range workerPorts {
-		c := exec.Command(cleanExe, "-b", net.JoinHostPort(bindAddr, strconv.Itoa(wp)))
+		args, aErr := phpPoolWorkerArgs(key, cleanExe, bindAddr, wp, 1, m.paths.LogsDir)
+		if aErr != nil {
+			cleanupPoolProcs(lbLn, poolJob, cmds, true)
+			return fail("error", aErr)
+		}
+		c := exec.CommandContext(context.Background(), cleanExe, args...)
 		winproc.ConfigureHiddenProcessGroup(c)
 		c.Dir = filepath.Dir(cleanExe)
 		c.Env = workerEnv
@@ -490,7 +497,7 @@ func (m *Manager) superviseMultiWorkerPHPPool(key, version, cleanExe string, ent
 				if assignJob == nil {
 					assignJob = fallbackJob
 				}
-				newCmd, sErr := m.startPoolWorkerCmd(key, cleanExe, bindAddr, wPort, maxBytes, keep, assignJob)
+				newCmd, sErr := m.startPoolWorkerCompat(key, cleanExe, bindAddr, wPort, maxBytes, keep, assignJob)
 				if sErr != nil {
 					m.log("php:"+key, "err", fmt.Sprintf("failed to restart PHP %s pool worker %d (port %d): %v", version, idx, wPort, sErr))
 					continue
@@ -502,6 +509,7 @@ func (m *Manager) superviseMultiWorkerPHPPool(key, version, cleanExe string, ent
 					if newCmd.Process != nil {
 						_ = newCmd.Process.Kill()
 					}
+					_ = newCmd.Wait()
 					return
 				}
 				cmd = newCmd

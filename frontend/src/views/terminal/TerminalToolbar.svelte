@@ -102,8 +102,7 @@
     />
     {#if mode === 'interactive'}
       <button
-        class="btn-icon"
-        class:active={splitMode === 'horizontal'}
+        class={['btn-icon', { active: Boolean(splitMode === 'horizontal') }]}
         type="button"
         title="Split right (Ctrl+Shift+\)"
         aria-label="Split right"
@@ -124,8 +123,7 @@
         </svg>
       </button>
       <button
-        class="btn-icon"
-        class:active={splitMode === 'vertical'}
+        class={['btn-icon', { active: Boolean(splitMode === 'vertical') }]}
         type="button"
         title="Split down"
         aria-label="Split down"

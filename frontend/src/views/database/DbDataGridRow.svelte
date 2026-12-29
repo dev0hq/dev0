@@ -52,7 +52,7 @@
   const isRowDeleted = $derived(Boolean(rowKey && ctx.stagedDeleteSet.has(rowKey)));
 </script>
 
-<tr class="v-row" class:staged-delete={isRowDeleted} class:selected-row={selected}>
+<tr class={['v-row', { 'staged-delete': Boolean(isRowDeleted), 'selected-row': Boolean(selected) }]}>
   {#if ctx.selectable}
     <td class="col-sel-cell">
       <input
@@ -65,20 +65,18 @@
     </td>
   {/if}
   {#each ctx.visibleColIndices as cIdx (cIdx)}
-    {@const colName = ctx.columns[cIdx]}
-    {@const cell = row[cIdx]}
-    {@const preview = previewRow?.[cIdx]}
-    {@const isPKCol = ctx.pkColSet.has(colName.toLowerCase())}
-    {@const cellEditable = Boolean(ctx.canEditRows && rowPK && !isPKCol && !isRowDeleted)}
-    {@const stagedKey = rowKey ? `${rowKey}::${colName}` : ''}
-    {@const hasStagedVal = Boolean(stagedKey && ctx.stagedUpdateMap.has(stagedKey))}
-    {@const effectiveCell = hasStagedVal ? ctx.stagedUpdateMap.get(stagedKey) : cell}
-    {@const fk = ctx.activeTable ? ctx.fkByColumn.get(colName.toLowerCase()) : undefined}
-    {@const customW = ctx.colWidths[colName]}
+    {const colName = $derived(ctx.columns[cIdx])}
+    {const cell = $derived(row[cIdx])}
+    {const preview = $derived(previewRow?.[cIdx])}
+    {const isPKCol = $derived(ctx.pkColSet.has(colName.toLowerCase()))}
+    {const cellEditable = $derived(Boolean(ctx.canEditRows && rowPK && !isPKCol && !isRowDeleted))}
+    {const stagedKey = $derived(rowKey ? `${rowKey}::${colName}` : '')}
+    {const hasStagedVal = $derived(Boolean(stagedKey && ctx.stagedUpdateMap.has(stagedKey)))}
+    {const effectiveCell = $derived(hasStagedVal ? ctx.stagedUpdateMap.get(stagedKey) : cell)}
+    {const fk = $derived(ctx.activeTable ? ctx.fkByColumn.get(colName.toLowerCase()) : undefined)}
+    {const customW = $derived(ctx.colWidths[colName])}
     <td
-      class="mono cell-td"
-      class:editable={cellEditable}
-      class:staged-cell={hasStagedVal}
+      class={['mono cell-td', { editable: Boolean(cellEditable), 'staged-cell': Boolean(hasStagedVal) }]}
       style={customW ? `width: ${customW}px; min-width: ${customW}px; max-width: ${customW}px;` : undefined}
     >
       <div class="cell-inner">

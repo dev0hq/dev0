@@ -63,8 +63,7 @@
       <div class="msg-slot">
         <button
           type="button"
-          class="msg-row"
-          class:sel-msg={selectedMsg === msg}
+          class={['msg-row', { 'sel-msg': Boolean(selectedMsg === msg) }]}
           onclick={() => onSelectMsg(selectedMsg === msg ? null : msg)}
         >
           <div class="msg-head">

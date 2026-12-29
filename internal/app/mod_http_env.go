@@ -29,7 +29,7 @@ func (m *HTTPModule) loadEnvironmentVars(deps Deps, envID string) map[string]str
 		return nil
 	}
 	var raw, secretRef string
-	err := deps.DB.SQL().QueryRow(`SELECT variables_json, secret_ref FROM http_environments WHERE id = ?`, id).Scan(&raw, &secretRef)
+	err := deps.DB.SQL().QueryRowContext(context.Background(), `SELECT variables_json, secret_ref FROM http_environments WHERE id = ?`, id).Scan(&raw, &secretRef)
 	if err != nil {
 		return nil
 	}
@@ -66,7 +66,7 @@ func (api *HTTPAPI) SetActiveHTTPEnvironment(envID string) error {
 	id := strings.TrimSpace(envID)
 	if id != "" && deps.DB != nil && deps.DB.SQL() != nil {
 		var found string
-		err := deps.DB.SQL().QueryRow(`SELECT id FROM http_environments WHERE id = ?`, id).Scan(&found)
+		err := deps.DB.SQL().QueryRowContext(context.Background(), `SELECT id FROM http_environments WHERE id = ?`, id).Scan(&found)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("environment %q not found", id)
 		}
@@ -292,12 +292,13 @@ func (api *HTTPAPI) executeHTTPRequestWithJar(
 		if recordHistory {
 			// Always persist the uninterpolated, redacted request so secret variable values
 			// substituted from environment or sessionVars NEVER land in SQLite http_history.
+			// #nosec G117 -- Explicitly redacted via redactHTTPRequest before persistence.
 			if raw, merr := json.Marshal(redactHTTPRequest(req)); merr == nil {
-				_, _ = deps.DB.SQL().Exec(
+				_, _ = deps.DB.SQL().ExecContext(context.Background(),
 					`INSERT INTO http_history (request_json, status, duration_ms, executed_at) VALUES (?, ?, ?, ?)`,
 					string(raw), resp.Status, resp.DurationMs, time.Now().UTC().Format(time.RFC3339),
 				)
-				_, _ = deps.DB.SQL().Exec(
+				_, _ = deps.DB.SQL().ExecContext(context.Background(),
 					`DELETE FROM http_history WHERE id NOT IN (SELECT id FROM http_history ORDER BY id DESC LIMIT 200)`,
 				)
 			}

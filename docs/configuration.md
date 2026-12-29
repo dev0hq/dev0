@@ -2,36 +2,36 @@
 
 `dev0` uses four JSON configuration surfaces:
 
-1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 8`)
-2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 8`) + optional path-free `.dev0.lock` (`version: 2` only; `LockfileVersionV1` retired) + optional `.dev0.bundle` team bundle
-3. Custom or overridden service manifests: `%AppData%\dev0\services.d\*.json` (`ServiceManifest` v2)
-4. Optional extension packs & plugins: `%AppData%\dev0\packs.d\*.json` and `%AppData%\dev0\plugins.d\<id>\plugin.json`
+1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 9`)
+2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 9`) + optional path-free `.dev0.lock` (`version: 2` only; `LockfileVersionV1` retired) + optional `.dev0.bundle` team bundle
+3. Custom or overridden service manifests: `%AppData%\dev0\services.d\*.json` (`ServiceManifest` v3)
+4. Optional extension packs & plugins: `%AppData%\dev0\packs.d\*.json` and `%AppData%\dev0\plugins.d\<id>\plugin.json` (`protocolVersion` `6–8`)
 
 Secrets (API tokens, HTTP auth/env secrets, SSH passwords, DB/Redis passwords) are **never** stored in these files — they live in the OS keyring / Windows Credential Manager (`internal/store/secrets.go`).
 
-Editor JSON Schemas: [`/schemas/dev0.v3.schema.json`](/schemas/dev0.v3.schema.json) and [`/schemas/service.v3.schema.json`](/schemas/service.v3.schema.json).
+Editor JSON Schemas: [`/schemas/config.v9.schema.json`](/schemas/config.v9.schema.json), [`/schemas/dev0.v9.schema.json`](/schemas/dev0.v9.schema.json), [`/schemas/plugin.v8.schema.json`](/schemas/plugin.v8.schema.json), and [`/schemas/service.v3.schema.json`](/schemas/service.v3.schema.json).
 
 ---
 
-## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 8`)
+## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 9`)
 
-Schema source: [`internal/config/config.go`](../internal/config/config.go), [`internal/config/schema_v5.go`](../internal/config/schema_v5.go), [`internal/config/schema_v6.go`](../internal/config/schema_v6.go), and [`internal/config/schema_v7.go`](../internal/config/schema_v7.go). Missing files are generated automatically with safe defaults.
+Schema source: [`internal/config/config.go`](../internal/config/config.go), [`internal/config/schema_v6.go`](../internal/config/schema_v6.go), [`internal/config/schema_v7.go`](../internal/config/schema_v7.go), [`internal/config/schema_v8.go`](../internal/config/schema_v8.go), and [`internal/config/schema_v9.go`](../internal/config/schema_v9.go). Missing files are generated automatically with safe defaults.
 
-### Lossless `v4/v5/v6 → v7` Auto-Migration (`< v4` Rejected)
+### Lossless `v6/v7/v8 → v9` Auto-Migration (`< v6` Rejected)
 
 When `config.Load` reads `config.json`:
 
-- **Legacy files with `schemaVersion < 5` are rejected** with an upgrade-via-`v8.x` message; `v5`, `v6`, and `v7` files auto-migrate losslessly to `schemaVersion: 8`.
-- Preserves existing `proxy.engine` choice (flat `mcpEnabled`/`webServer` mirrors retired in `v9.0.0`), explicit `false` booleans, and adds defaults for v8 fields: `daemon.ownDataPlane` (`false`).
-- Writes a timestamped `0600` backup (`config.v{5,6,7}.<YYYYMMDD-HHMMSS>.bak.json`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp` before atomically rewriting `config.json` with `"schemaVersion": 8`.
-- Unknown future versions (`schemaVersion > 7` or `< 0`) are rejected without modifying disk.
+- **Legacy files with `schemaVersion < 6` are rejected** with an upgrade-via-`v9.x` message (`schema_v5.go` retired in `v10.0.0`); `v6`, `v7`, and `v8` files auto-migrate losslessly to `schemaVersion: 9`.
+- Preserves existing `proxy.engine` choice and explicit `false` booleans (`daemon.ownDataPlane` and `daemon.ownMCP` default to `true` only on fresh installs).
+- Writes a timestamped `0600` backup (`config.v{6,7,8}.<YYYYMMDD-HHMMSS>.bak.json`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp` before atomically rewriting `config.json` with `"schemaVersion": 9`.
+- Unknown future versions (`schemaVersion > 9` or `< 0`) are rejected without modifying disk.
 - Run `dev0.exe --cli config validate` to inspect any config file **read-only** without triggering migration.
 
-### Sectioned v7 Structure (Fresh Install Defaults)
+### Sectioned v9 Structure (Fresh Install Defaults)
 
 ```json
 {
-  "schemaVersion": 7,
+  "schemaVersion": 9,
   "ui": {
     "theme": "system",
     "accentOverride": "",
@@ -109,7 +109,8 @@ When `config.Load` reads `config.json`:
     "ownTunnels": false,
     "ownScheduler": false,
     "ownPTY": false,
-    "ownMCP": false
+    "ownMCP": true,
+    "ownDataPlane": true
   },
   "remotes": {
     "defaultTimeoutSec": 30,
@@ -137,7 +138,7 @@ When `config.Load` reads `config.json`:
 
 | Section | Key | Type | Fresh Default | Notes |
 | --- | --- | --- | --- | --- |
-| *(root)* | `schemaVersion` | `int` | `7` | Must be `7` on disk (`4`/`5`/`6` auto-migrate losslessly; `< 4` rejected) |
+| *(root)* | `schemaVersion` | `int` | `9` | Must be `9` on disk (`6`/`7`/`8` auto-migrate losslessly; `< 6` rejected) |
 | `ui` | `theme` | `"system" \| "dark" \| "light"` | `"system"` | UI appearance mode |
 | `ui` | `accentOverride` | `string` | `""` | Optional 6-digit hex accent override (live WCAG AA 4.5:1 guard in Settings) |
 | `ui` | `density` | `"compact" \| "comfortable"` | `"comfortable"` | Table and row vertical spacing |
@@ -183,8 +184,9 @@ When `config.Load` reads `config.json`:
 | `daemon` | `ownProxy` | `bool` | `false` | Transfer reverse proxy listener ownership to `dev0d` (`proxy.{status,reload}`) |
 | `daemon` | `ownTunnels` | `bool` | `false` | Keep loopback SSH port-forward tunnels alive inside `dev0d` (`tunnel.{up,down,list}`) |
 | `daemon` | `ownScheduler` | `bool` | `false` | Run cron and scheduled encrypted backups inside `dev0d` (`jobs.{list,trigger,history}`) |
-| `daemon` | `ownPTY` | `bool` | `false` | Host persistent detachable PTY sessions in `dev0d` `pty_mux` (`pty.stream`) |
-| `daemon` | `ownMCP` | `bool` | `false` | Host loopback MCP Hub v3 in `dev0d` (mutating calls fail closed without GUI approver) |
+| `daemon.ownPTY` | `bool` | `false` | Host persistent detachable PTY sessions in `dev0d` `pty_mux` (`pty.stream`, cap `32`) |
+| `daemon.ownMCP` | `bool` | `true` | Host unified Wails-free MCP Hub in `dev0d` (mutating calls fail closed without GUI approver) |
+| `daemon.ownDataPlane` | `bool` | `true` | Host live DB/Redis pools and credit-flow-controlled streams in `dev0d` (`DBPoolBroker` v3) |
 | `mcp` | `policy` | `object` | `allowNonProdSessionRules: true`, `60`, `1000` | Bounds in-memory non-prod session rules and audit export rows (`maxSessionRuleTtlMin: 0–1440`, `auditExportMaxRows: 0–50000`) |
 | `worktrees` | `autoCloneDb` / `autoCleanup` / `maxActive` | `bool` / `bool` / `int` | `false` / `true` / `10` | Ephemeral worktree stack defaults (`baseDir`, `domainSuffix`, `maxActive: 0–100`) |
 | `remotes` | `defaultTimeoutSec` | `int` | `30` | Default SSH command timeout for remote devboxes (`0–3600`) |
@@ -193,19 +195,19 @@ When `config.Load` reads `config.json`:
 | `proxy` | `httpPort` | `int` | `80` | Loopback HTTP listener port (`1–65535`) |
 | `proxy` | `httpsPort` | `int` | `443` | Loopback HTTPS listener port (`1–65535`) |
 | `proxy` | `trafficCapture` | `bool` | `false` | Opt-in HTTP traffic capture tap (`256 KiB` cap) |
-| `windowSync` | `enabled` | `bool` | `true` | Enables live multi-window sync via `dev0d` IPC v7 (`WindowSyncHub` v3) |
+| `windowSync` | `enabled` | `bool` | `true` | Enables live multi-window sync via `dev0d` IPC v9 (`WindowSyncHub` v3) |
 | `windowSync` | `syncActiveWorkspace` | `bool` | `true` | Syncs active workspace selection across open `dev0` windows |
-| *(root)* | `activeOverlay` | `string` | `""` | Optional active `.dev0.json` v7 overlay name (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`) |
+| *(root)* | `activeOverlay` | `string` | `""` | Optional active `.dev0.json` v9 overlay name (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`) |
 
 ---
 
-## 2. Per-Project Manifest (`.dev0.json` v7), Lockfile (`.dev0.lock` v2) & `.dev0.bundle`
+## 2. Per-Project Manifest (`.dev0.json` v9), Lockfile (`.dev0.lock` v2) & `.dev0.bundle`
 
-Schema source: [`internal/config/workspace_v7.go`](../internal/config/workspace_v7.go), [`internal/config/workspace_v6.go`](../internal/config/workspace_v6.go), [`internal/config/bundle.go`](../internal/config/bundle.go), and [`internal/workspace/lockfile.go`](../internal/workspace/lockfile.go).
+Schema source: [`internal/config/workspace_v9.go`](../internal/config/workspace_v9.go), [`internal/config/workspace_v8.go`](../internal/config/workspace_v8.go), [`internal/config/workspace_v7.go`](../internal/config/workspace_v7.go), [`internal/config/workspace_v6.go`](../internal/config/workspace_v6.go), [`internal/config/bundle.go`](../internal/config/bundle.go), and [`internal/workspace/lockfile.go`](../internal/workspace/lockfile.go).
 
-- **`schemaVersion: 7`** extends v6 with declarative worktree templates (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, and PR-close teardown metadata). Production overlays (`prod` / `production` / `live`) enforce `confirmProd = true` and `safeMode = true` by default; DB cloning is refused fail-closed on `prod`.
-- Supports `runtimes`, `services`, `database`, `routes`, `watchers`, `tasks`, `env`, `hooks`, `logFiles`, `remote`, `proxy`, `overlays`, `queriesDir`, and `worktree`.
-- Existing `v4`, `v5`, and `v6` manifests auto-adapt losslessly in memory (`needsMigration: true`); `MigrateWorkspaceFileV7` / `workspace migrate` writes an atomic `0600` backup (`.dev0.v{version}.<YYYYMMDD-HHMMSS>.bak.json`) before upgrading to canonical v7 JSON. Manifests `< v4` (incl. `v3`/`v2`), negative, or `> v7` are rejected.
+- **`schemaVersion: 9`** adds per-workspace `activeOverlay` support on top of v8 worktree templates (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, and PR-close teardown metadata). Production overlays (`prod` / `production` / `live`) enforce `confirmProd = true` and `safeMode = true` by default; DB cloning is refused fail-closed on `prod`.
+- Supports `runtimes`, `services`, `database`, `routes`, `watchers`, `tasks`, `env`, `hooks`, `logFiles`, `remote`, `proxy`, `overlays`, `activeOverlay`, `queriesDir`, and `worktree`.
+- Existing `v6`, `v7`, and `v8` manifests auto-adapt losslessly in memory (`needsMigration: true`); `workspace migrate` writes an atomic `0600` backup (`.dev0.v{version}.<YYYYMMDD-HHMMSS>.bak.json`) before upgrading to canonical v9 JSON. Manifests `< v6` (incl. `v5`–`v2`), negative, or `> v9` are rejected.
 - **`.dev0.bundle` (`TeamBundleSchemaVersion = 1`)** exports sanitized, secret-free team bundles (`DisallowUnknownFields`, recursive forbidden-key & inline credential/PEM rejection, constant-time 64-hex SHA-256 verification on import; zero `SecretRef` entries imported).
 - `workspace lock` emits **path-free `.dev0.lock` `version: 2`** only (`LockfileVersionV1` retired in `v8.0.0`, omitting machine-local absolute binary paths to prevent Git churn across teammates).
 
@@ -213,13 +215,13 @@ See [Declarative Workspaces](./guide/workspaces.md), [Remote SSH Devboxes](./gui
 
 ---
 
-## 3. Service Manifest (`%AppData%\dev0\services.d\*.json`, v2)
+## 3. Service Manifest (`%AppData%\dev0\services.d\*.json`, v3)
 
 Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/config/services.go) and presets in [`internal/config/presets.go`](../internal/config/presets.go).
 
 - 6 built-in defaults: `nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`.
 - 5 opt-in presets: `caddy`, `meilisearch`, `minio`, `mongodb`, `apache` (installed via **Services → Add Preset**).
-- `ServiceManifest` v2 optional fields: `readiness`, `gracefulStopSignal`, `envFromVault`, `memoryLimitMb`, and `cpuLimitPct` (enforced via Windows Job Objects / POSIX rlimits where supported).
+- `ServiceManifest` v3 optional fields (`/schemas/service.v3.schema.json`): `readiness`, `gracefulStopSignal`, `envFromVault`, `memoryLimitMb`, `cpuLimitPct`, and `cmd:` probes (enforced via Windows Job Objects / POSIX rlimits where supported).
 - Max manifest size: `512 KiB` per file (`200` files max).
 - Blocked `env` keys: `PATH`, `COMSPEC`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `APPDATA`, `USERPROFILE`, `HOME`, `PHPRC`, `PHP_INI_SCAN_DIR`.
 
@@ -227,5 +229,5 @@ Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/
 
 ## 4. Updater Signing & Redis Topology
 
-- **Free Ed25519ph updater signing:** release CI reads `DEV0_UPDATER_PRIVKEY` and `DEV0_UPDATER_PUBKEY` (GitHub Repository **Secrets**) and runs `scripts/sign-update` to emit a Wails v3.1.0 `manifest.json` (`sha512` / `ed25519ph`) across Windows, macOS, and Linux artifacts. Signed builds fail closed on invalid keys; unsigned builds verify against `SHA256SUMS.txt`.
+- **Free Ed25519ph + Cosign/Sigstore updater signing:** release CI reads `DEV0_UPDATER_PRIVKEY` and `DEV0_UPDATER_PUBKEY` (GitHub Repository **Secrets**) and runs `scripts/sign-update` to emit paired signed `dev0 + dev0d` `manifest.json` (`sha512` / `ed25519ph`) across Windows, macOS, and Linux artifacts, with conditional Cosign/Sigstore keyless verification/signing alongside Ed25519ph. Signed builds fail closed on invalid keys; unsigned builds verify against `SHA256SUMS.txt`.
 - **Dedicated `redis_connections` table:** Redis connections live in their own SQLite table (`mode`: `""` / `"standalone"` / `"sentinel"` / `"cluster"`, `masterName`, `sentinelAddrs`, `clusterAddrs`, opt-in RESP3 toggle) backed by `redis.UniversalClient`. Passwords stay strictly in the OS keyring / Windows Credential Manager.

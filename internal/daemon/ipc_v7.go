@@ -34,7 +34,7 @@ type IPCv7Deps struct {
 	MCP    MCPDaemonHandler
 }
 
-// ValidateIPCv7Version reports whether v is a supported IPC wire version (v7 or v8; v6 retired).
+// ValidateIPCv7Version reports whether v is a supported IPC wire version (v8 or v9; v7 retired).
 func ValidateIPCv7Version(v int) bool {
 	return v >= MinProtocolVersion && v <= ProtocolVersion
 }

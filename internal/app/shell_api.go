@@ -43,6 +43,9 @@ func (s *ShellAPI) GetAutostartStatus() (bool, error) { return s.a.GetAutostartS
 func (s *ShellAPI) SaveFileWithDialog(title, defaultFilename, filterName, pattern, content string) (string, error) {
 	return s.a.SaveFileWithDialog(title, defaultFilename, filterName, pattern, content)
 }
+func (s *ShellAPI) PickSavePath(title, defaultFilename string) (string, error) {
+	return s.a.PickSavePath(title, defaultFilename)
+}
 func (s *ShellAPI) OpenModuleWindow(moduleId, targetId string) error {
 	return s.a.OpenModuleWindow(moduleId, targetId)
 }

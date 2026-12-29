@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -115,18 +114,9 @@ func (api *DBAPI) ExportEncryptedDBBackup(connID string, opts db.SQLExportOption
 		return db.ExportResult{}, err
 	}
 
-	dir := filepath.Dir(cleanOut)
-	tmpFile, err := os.CreateTemp(dir, ".dev0-encstage-*.sql.gz")
-	if err != nil {
-		return db.ExportResult{}, fmt.Errorf("create staging backup file: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	stageOpts := opts
-	stageOpts.Gzip = true
-	stageOpts.OutPath = tmpPath
+	streamOpts := opts
+	streamOpts.Gzip = true
+	streamOpts.OutPath = cleanOut
 
 	parentCtx := deps.StopCtx
 	if parentCtx == nil {
@@ -135,53 +125,20 @@ func (api *DBAPI) ExportEncryptedDBBackup(connID string, opts db.SQLExportOption
 	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
 	defer cancel()
 
-	start := time.Now()
-	expRes, err := sqlMgr.ExportSQLAdvanced(ctx, c, pw, stageOpts, func(p db.ExportProgress) {
+	res, err := sqlMgr.ExportEncryptedSQLStream(ctx, c, pw, streamOpts, passphrase, func(p db.ExportProgress) {
 		if deps.EventsEmit != nil {
-			p.OutPath = cleanOut
-			p.Format = "sql.gz.enc"
 			deps.EventsEmit("db:export-progress", p)
 		}
 	})
 	if err != nil {
-		return db.ExportResult{}, err
-	}
-
-	inFile, err := os.Open(tmpPath)
-	if err != nil {
-		return db.ExportResult{}, fmt.Errorf("open staged backup: %w", err)
-	}
-	defer func() { _ = inFile.Close() }()
-
-	if _, err := db.WriteEncryptedBackupStreamFile(cleanOut, inFile, passphrase); err != nil {
 		return db.ExportResult{}, fmt.Errorf("encrypt streaming backup: %s", store.Redact(strings.ReplaceAll(err.Error(), passphrase, "[REDACTED]")))
-	}
-	var encBytes int64
-	if st, serr := os.Stat(cleanOut); serr == nil {
-		encBytes = st.Size()
-	}
-	res := db.ExportResult{
-		OutPath:    cleanOut,
-		Format:     "sql.gz.enc",
-		Rows:       expRes.Rows,
-		Bytes:      encBytes,
-		DurationMs: time.Since(start).Milliseconds(),
-	}
-	if deps.EventsEmit != nil {
-		deps.EventsEmit("db:export-progress", db.ExportProgress{
-			Rows:    res.Rows,
-			Bytes:   res.Bytes,
-			Format:  res.Format,
-			OutPath: cleanOut,
-			Done:    true,
-		})
 	}
 	deps.Log("backup", "ok", fmt.Sprintf("exported encrypted backup %s (%d rows, %d ms)", filepath.Base(cleanOut), res.Rows, res.DurationMs))
 	return res, nil
 }
 
 // RestoreEncryptedDBBackup decrypts a DEV0ENC1 or DEV0ENC2 .sql.gz.enc archive via streaming
-// os.TempDir() staging with a 64 MiB decompression cap, then imports the SQL statements into connID.
+// pipe directly into ImportSQLReader with a 64 MiB decompression cap (zero plaintext on disk).
 func (api *DBAPI) RestoreEncryptedDBBackup(connID, encPath, passphrase string, confirmProd bool) (db.ImportResult, error) {
 	if strings.TrimSpace(passphrase) == "" {
 		return db.ImportResult{}, fmt.Errorf("backup decryption passphrase is required")

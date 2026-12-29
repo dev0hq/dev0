@@ -864,6 +864,7 @@ export class WatcherSpec {
 
 /**
  * WindowSyncConfig configures multi-window live state synchronization across dev0 windows and dev0d.
+ * Retained here for shared type compatibility (schemaVersion 5 direct migration retired in v10.0.0).
  */
 export class WindowSyncConfig {
     "enabled": boolean;
@@ -1010,8 +1011,9 @@ export class WorkspaceManifestV8 {
 }
 
 /**
- * WorkspaceOverlay defines a declarative per-environment overlay inside .dev0.json v5.
+ * WorkspaceOverlay defines a declarative per-environment overlay inside .dev0.json manifests.
  * Overlays contain only non-secret identifiers and references; credentials stay in the OS keyring.
+ * Retained in workspace_v5.go for shared type compatibility (v5 direct migration retired in v10.0.0).
  */
 export class WorkspaceOverlay {
     "env"?: string;

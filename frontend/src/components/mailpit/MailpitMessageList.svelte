@@ -54,14 +54,17 @@
     {#if tags.length > 0 || search.trim() || selectedTag}
       <div class="tag-filter-row">
         {#if tags.length > 0}
-          <button type="button" class="tag-chip mono" class:active={!selectedTag} onclick={() => onTagChange?.('')}>
+          <button
+            type="button"
+            class={['tag-chip mono', { active: Boolean(!selectedTag) }]}
+            onclick={() => onTagChange?.('')}
+          >
             All
           </button>
           {#each tags as tag (tag)}
             <button
               type="button"
-              class="tag-chip mono"
-              class:active={selectedTag === tag}
+              class={['tag-chip mono', { active: Boolean(selectedTag === tag) }]}
               onclick={() => onTagChange?.(selectedTag === tag ? '' : tag)}
             >
               {tag}
@@ -103,9 +106,7 @@
   {:else}
     {#each messages as m (m.id)}
       <button
-        class="mrow"
-        class:sel-row={selectedId === m.id}
-        class:unread={!m.read}
+        class={['mrow', { 'sel-row': Boolean(selectedId === m.id), unread: Boolean(!m.read) }]}
         type="button"
         onclick={() => onOpenMessage(m.id)}
       >

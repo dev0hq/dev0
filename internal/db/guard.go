@@ -14,10 +14,28 @@ type sqlToken struct {
 	upper   string
 	depth   int
 	prevSym byte // previous non-whitespace symbol byte (e.g. '(', ',', ';')
+	quoted  bool
 }
 
 type scannedStmt struct {
 	tokens []sqlToken
+}
+
+func unquoteSQLIdentUpper(raw string) string {
+	if len(raw) < 2 {
+		return strings.ToUpper(raw)
+	}
+	first, last := raw[0], raw[len(raw)-1]
+	switch {
+	case first == '"' && last == '"':
+		return strings.ToUpper(strings.ReplaceAll(raw[1:len(raw)-1], `""`, `"`))
+	case first == '`' && last == '`':
+		return strings.ToUpper(strings.ReplaceAll(raw[1:len(raw)-1], "``", "`"))
+	case first == '[' && last == ']':
+		return strings.ToUpper(strings.ReplaceAll(raw[1:len(raw)-1], "]]", "]"))
+	default:
+		return strings.ToUpper(raw)
+	}
 }
 
 // scanAndSplitSQL parses SQL into semicolon-delimited statements while skipping comments and quoted/dollar-quoted strings.
@@ -34,7 +52,6 @@ func scanAndSplitSQL(sqlText string) (stmts []scannedStmt, unclosed bool) {
 }
 
 func scanAndSplitSQLWithMode(sqlText string, mode sqlScanMode) (stmts []scannedStmt, unclosed bool, flags sqlScanFlags) {
-	mode.dollarQuote = true
 	mode.execComment = true
 	lexTokens, uncl, lexFlags := LexSQL(sqlText, mode)
 	flags = lexFlags
@@ -57,6 +74,13 @@ func scanAndSplitSQLWithMode(sqlText string, mode sqlScanMode) (stmts []scannedS
 				upper:   tok.Upper,
 				depth:   tok.Depth,
 				prevSym: tok.PrevSym,
+			})
+		case SQLTokIdentQuoted:
+			curTokens = append(curTokens, sqlToken{
+				upper:   unquoteSQLIdentUpper(tok.Raw),
+				depth:   tok.Depth,
+				prevSym: tok.PrevSym,
+				quoted:  true,
 			})
 		case SQLTokSymbol:
 			if tok.Raw == "=" {
@@ -126,37 +150,63 @@ var readOnlyBlockedVerbs = map[string]bool{
 	"DEALLOCATE": true,
 }
 
+var readOnlyAllowedVerbs = map[string]bool{
+	"SELECT":   true,
+	"WITH":     true,
+	"SHOW":     true,
+	"DESCRIBE": true,
+	"DESC":     true,
+	"EXPLAIN":  true,
+	"VALUES":   true,
+	"TABLE":    true,
+	"PRAGMA":   true,
+}
+
 var safeModeBlockedVerbs = map[string]bool{
-	"DROP":       true,
-	"TRUNCATE":   true,
-	"ALTER":      true,
-	"GRANT":      true,
-	"REVOKE":     true,
-	"CALL":       true,
-	"EXEC":       true,
-	"EXECUTE":    true,
-	"COPY":       true,
-	"LOAD":       true,
-	"VACUUM":     true,
-	"ATTACH":     true,
-	"DETACH":     true,
-	"DO":         true,
-	"REINDEX":    true,
-	"SHUTDOWN":   true,
-	"KILL":       true,
-	"FLUSH":      true,
-	"RESET":      true,
-	"PURGE":      true,
-	"BACKUP":     true,
-	"RESTORE":    true,
-	"DBCC":       true,
-	"BULK":       true,
-	"OPTIMIZE":   true,
-	"REPAIR":     true,
-	"CHECKPOINT": true,
-	"DISCARD":    true,
-	"PREPARE":    true,
-	"DEALLOCATE": true,
+	"DROP":        true,
+	"TRUNCATE":    true,
+	"ALTER":       true,
+	"GRANT":       true,
+	"REVOKE":      true,
+	"CALL":        true,
+	"EXEC":        true,
+	"EXECUTE":     true,
+	"COPY":        true,
+	"LOAD":        true,
+	"VACUUM":      true,
+	"ATTACH":      true,
+	"DETACH":      true,
+	"DO":          true,
+	"REINDEX":     true,
+	"SHUTDOWN":    true,
+	"KILL":        true,
+	"FLUSH":       true,
+	"RESET":       true,
+	"PURGE":       true,
+	"BACKUP":      true,
+	"RESTORE":     true,
+	"DBCC":        true,
+	"BULK":        true,
+	"OPTIMIZE":    true,
+	"REPAIR":      true,
+	"CHECKPOINT":  true,
+	"DISCARD":     true,
+	"PREPARE":     true,
+	"DEALLOCATE":  true,
+	"BINLOG":      true,
+	"RESTART":     true,
+	"CLONE":       true,
+	"INSTALL":     true,
+	"UNINSTALL":   true,
+	"DENY":        true,
+	"RECONFIGURE": true,
+	"WRITETEXT":   true,
+	"UPDATETEXT":  true,
+	"ENABLE":      true,
+	"DISABLE":     true,
+	"RECEIVE":     true,
+	"SECURITY":    true,
+	"REASSIGN":    true,
 }
 
 var actionWritePragmas = map[string]bool{
@@ -249,8 +299,11 @@ func hasSelectInto(tokens []sqlToken) bool {
 	}
 	inSelect := make(map[int]bool)
 	for _, tok := range tokens {
+		if tok.quoted {
+			continue
+		}
 		switch tok.upper {
-		case "SELECT":
+		case "SELECT", "TABLE", "VALUES":
 			inSelect[tok.depth] = true
 		case "INSERT", "REPLACE", "MERGE", "DELETE", "UPDATE", "CREATE", "ALTER", "DROP":
 			if tok.prevSym == '(' || tok.depth == tokens[0].depth {
@@ -271,6 +324,15 @@ func validateStatement(tokens []sqlToken, readOnly, safeMode bool) error {
 	}
 	first := tokens[0].upper
 	baseDepth := tokens[0].depth
+
+	if tokens[0].quoted {
+		if readOnly {
+			return fmt.Errorf("blocked by read-only lock: quoted statement verb is not allowed")
+		}
+		if safeMode {
+			return fmt.Errorf("blocked by Safe Mode: quoted statement verb requires disabling Safe Mode")
+		}
+	}
 
 	if first == "PRAGMA" {
 		if isWritePragma(tokens) {
@@ -341,8 +403,13 @@ func validateStatement(tokens []sqlToken, readOnly, safeMode bool) error {
 		return nil
 	}
 
-	if readOnly && readOnlyBlockedVerbs[first] {
-		return fmt.Errorf("blocked by read-only lock: %s requires write access", first)
+	if readOnly {
+		if readOnlyBlockedVerbs[first] {
+			return fmt.Errorf("blocked by read-only lock: %s requires write access", first)
+		}
+		if !readOnlyAllowedVerbs[first] {
+			return fmt.Errorf("blocked by read-only lock: %s is not an allowed read-only statement", first)
+		}
 	}
 	if safeMode && safeModeBlockedVerbs[first] {
 		return fmt.Errorf("blocked by Safe Mode: %s requires disabling Safe Mode or explicit unlock", first)
@@ -353,17 +420,20 @@ func validateStatement(tokens []sqlToken, readOnly, safeMode bool) error {
 		}
 	}
 
-	if (readOnly || safeMode) && (first == "SELECT" || first == "WITH") && hasSelectInto(tokens) {
+	if (readOnly || safeMode) && (first == "SELECT" || first == "WITH" || first == "TABLE" || first == "VALUES") && hasSelectInto(tokens) {
 		if readOnly {
-			return fmt.Errorf("blocked by read-only lock: SELECT ... INTO is not allowed")
+			return fmt.Errorf("blocked by read-only lock: %s ... INTO is not allowed", first)
 		}
-		return fmt.Errorf("blocked by Safe Mode: SELECT ... INTO requires disabling Safe Mode")
+		return fmt.Errorf("blocked by Safe Mode: %s ... INTO requires disabling Safe Mode", first)
 	}
 
 	if first == "WITH" {
 		// Inspect every CTE subquery (immediately after '(') and the top-level main statement.
 		for i := 1; i < len(tokens); i++ {
 			tok := tokens[i]
+			if tok.quoted {
+				continue
+			}
 			atStmtPos := tok.depth == baseDepth || tok.prevSym == '('
 			if !atStmtPos {
 				continue
@@ -415,11 +485,24 @@ func stripLeadingSQLComments(s string) string {
 			if i+2 < len(s) && s[i+2] == '!' {
 				break
 			}
-			end := strings.Index(s[i+2:], "*/")
-			if end < 0 {
+			i += 2
+			depth := 1
+			for i < len(s) && depth > 0 {
+				if s[i] == '/' && i+1 < len(s) && s[i+1] == '*' {
+					depth++
+					i += 2
+					continue
+				}
+				if s[i] == '*' && i+1 < len(s) && s[i+1] == '/' {
+					depth--
+					i += 2
+					continue
+				}
+				i++
+			}
+			if depth != 0 {
 				return ""
 			}
-			i += 2 + end + 2
 			continue
 		}
 		break
@@ -485,12 +568,12 @@ func ValidateQuery(sqlText string, readOnly, safeMode bool) error {
 	if !readOnly && !safeMode {
 		return nil
 	}
-	baseMode := sqlScanMode{backslashEscape: false, hashComment: false, bracketIdent: false}
+	baseMode := sqlScanMode{backslashEscape: false, hashComment: false, bracketIdent: false, dollarQuote: false}
 	flags, err := validateQueryWithMode(trimmed, baseMode, readOnly, safeMode)
 	if err != nil {
 		return err
 	}
-	if !flags.sawBackslashInSingle && !flags.sawHash && !flags.sawBracket {
+	if !flags.sawBackslashInSingle && !flags.sawHash && !flags.sawBracket && !flags.sawDollarQuote {
 		return nil
 	}
 	var extraModes []sqlScanMode
@@ -510,6 +593,15 @@ func ValidateQuery(sqlText string, readOnly, safeMode bool) error {
 		}
 		if flags.sawHash {
 			extraModes = append(extraModes, sqlScanMode{backslashEscape: false, hashComment: true, bracketIdent: true})
+		}
+	}
+	if flags.sawDollarQuote {
+		extraModes = append(extraModes, sqlScanMode{backslashEscape: false, hashComment: false, bracketIdent: false, dollarQuote: true})
+		if flags.sawBackslashInSingle || flags.sawHash {
+			extraModes = append(extraModes, sqlScanMode{backslashEscape: true, hashComment: true, bracketIdent: false, dollarQuote: true})
+		}
+		if flags.sawBracket {
+			extraModes = append(extraModes, sqlScanMode{backslashEscape: false, hashComment: false, bracketIdent: true, dollarQuote: true})
 		}
 	}
 	for _, m := range extraModes {

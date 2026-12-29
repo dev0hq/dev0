@@ -180,8 +180,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       bind:this={viewportEl}
-      class="er-viewport"
-      class:dragging
+      class={['er-viewport', { dragging: Boolean(dragging) }]}
       onwheel={handleWheel}
       onpointerdown={handlePointerDown}
       onpointermove={handlePointerMove}
@@ -206,9 +205,9 @@
         <g transform={`translate(${panX}, ${panY}) scale(${scale})`}>
           <g class="er-edges-layer">
             {#each layout.edges as el (el.key)}
-              {@const active = isEdgeHighlighted(el.edge)}
-              {@const dim = Boolean(activeTable) && !active}
-              <g class="er-edge" class:active class:dim>
+              {const active = $derived(isEdgeHighlighted(el.edge))}
+              {const dim = $derived(Boolean(activeTable) && !active)}
+              <g class={['er-edge', { active: Boolean(active), dim: Boolean(dim) }]}>
                 <title>{el.edge.fromTable}.{el.edge.fromColumn} → {el.edge.toTable}.{el.edge.toColumn}</title>
                 <path d={el.path} class="er-edge-line" />
                 <path d={crowFootPath(el.x1, el.y1, el.dir1)} class="er-edge-mark" />
@@ -219,17 +218,14 @@
 
           <g class="er-nodes-layer">
             {#each layout.nodes as node (node.table.name)}
-              {@const name = node.table.name}
-              {@const selected = selectedTable === name}
-              {@const related = Boolean(activeTable) && relatedTables.has(name)}
-              {@const dim = isNodeDimmed(name)}
+              {const name = $derived(node.table.name)}
+              {const selected = $derived(selectedTable === name)}
+              {const related = $derived(Boolean(activeTable) && relatedTables.has(name))}
+              {const dim = $derived(isNodeDimmed(name))}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <g
-                class="er-node"
-                class:selected
-                class:related
-                class:dim
+                class={['er-node', { selected: Boolean(selected), related: Boolean(related), dim: Boolean(dim) }]}
                 transform={`translate(${node.x}, ${node.y})`}
                 onpointerenter={() => (hoveredTable = name)}
                 onpointerleave={() => {
@@ -249,9 +245,13 @@
                   <text x="10" y={HEADER_H + 15} class="er-col-empty">No columns</text>
                 {:else}
                   {#each node.table.columns as col, ci (col.name)}
-                    {@const cy = HEADER_H + ci * ROW_H + 15}
-                    {@const isFK = node.fkCols.has(col.name)}
-                    <text x="10" y={cy} class="er-col-name" class:is-pk={col.primaryKey} class:is-fk={isFK}>
+                    {const cy = $derived(HEADER_H + ci * ROW_H + 15)}
+                    {const isFK = $derived(node.fkCols.has(col.name))}
+                    <text
+                      x="10"
+                      y={cy}
+                      class={['er-col-name', { 'is-pk': Boolean(col.primaryKey), 'is-fk': Boolean(isFK) }]}
+                    >
                       {col.primaryKey ? 'PK ' : isFK ? 'FK ' : ''}{col.name}
                     </text>
                     <text x={node.w - 10} y={cy} text-anchor="end" class="er-col-type">

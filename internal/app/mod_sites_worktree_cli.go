@@ -107,6 +107,7 @@ func parseWorktreeUpArgs(args []string) (WorktreeStackRequest, error) {
 				return req, fmt.Errorf("--db-conn requires a connection ID")
 			}
 			i++
+			// #nosec G602 -- Guarded by i+1 >= len(args) check above.
 			req.DBConnID = strings.TrimSpace(args[i])
 		case strings.HasPrefix(arg, "--db-conn="):
 			req.DBConnID = strings.TrimSpace(strings.TrimPrefix(arg, "--db-conn="))
@@ -115,6 +116,7 @@ func parseWorktreeUpArgs(args []string) (WorktreeStackRequest, error) {
 				return req, fmt.Errorf("--redis-prefix requires a value")
 			}
 			i++
+			// #nosec G602 -- Guarded by i+1 >= len(args) check above.
 			req.RedisPrefix = strings.TrimSpace(args[i])
 		case strings.HasPrefix(arg, "--redis-prefix="):
 			req.RedisPrefix = strings.TrimSpace(strings.TrimPrefix(arg, "--redis-prefix="))

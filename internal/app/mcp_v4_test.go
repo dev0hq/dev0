@@ -84,6 +84,7 @@ func TestMCPInteractiveWriteFailsClosedWhenHeadlessNoGUIApprover(t *testing.T) {
 	a, _ := newTestApp(t)
 	cfg := a.getConfig()
 	cfg.MCP.Enabled = true
+	cfg.Daemon.OwnMCP = false
 	a.setConfig(cfg)
 
 	// No Wails window attached AND no mcp:write-pending subscriber -> headless mode.

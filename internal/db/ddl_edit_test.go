@@ -246,3 +246,47 @@ func TestExportSchemaDiffSQL(t *testing.T) {
 		t.Fatalf("unexpected empty diff script:\n%s", empty)
 	}
 }
+
+func TestValidateColumnTypeMSSQLMax(t *testing.T) {
+	for _, valid := range []string{
+		"NVARCHAR(MAX)",
+		"nvarchar(max)",
+		"VARCHAR(MAX)",
+		"varchar( max )",
+		"VARBINARY(MAX)",
+	} {
+		got, err := validateColumnType(valid)
+		if err != nil {
+			t.Fatalf("expected %q to be valid, got err: %v", valid, err)
+		}
+		if got == "" {
+			t.Fatalf("expected non-empty normalized type for %q", valid)
+		}
+	}
+
+	mssqlCreate, err := BuildCreateTableSQL("mssql", "dbo.docs", []ColumnSpec{
+		{Name: "id", Type: "BIGINT", PrimaryKey: true},
+		{Name: "body", Type: "NVARCHAR(MAX)", Nullable: true},
+		{Name: "raw_text", Type: "VARCHAR(MAX)", Nullable: true},
+		{Name: "payload", Type: "VARBINARY(MAX)", Nullable: true},
+	})
+	if err != nil {
+		t.Fatalf("BuildCreateTableSQL mssql (MAX): %v", err)
+	}
+	for _, want := range []string{"[body] NVARCHAR(MAX)", "[raw_text] VARCHAR(MAX)", "[payload] VARBINARY(MAX)"} {
+		if !strings.Contains(mssqlCreate, want) {
+			t.Fatalf("expected %q in:\n%s", want, mssqlCreate)
+		}
+	}
+
+	for _, invalid := range []string{
+		"INT(MAX)",
+		"TEXT(MAX)",
+		"NVARCHAR(MAX); DROP TABLE users",
+		"DECIMAL(MAX, 2)",
+	} {
+		if _, err := validateColumnType(invalid); err == nil {
+			t.Fatalf("expected %q to be rejected", invalid)
+		}
+	}
+}

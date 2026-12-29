@@ -13,6 +13,7 @@ import (
 	"github.com/dev0hq/dev0/internal/gitlocal"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
+	"github.com/dev0hq/dev0/internal/workspace"
 )
 
 // WorktreeStackRequest configures ProvisionWorktreeStack.
@@ -256,11 +257,15 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		return store.WorktreeStack{}, fmt.Errorf("rewrite worktree .env: %w", err)
 	}
 	if tpl != nil && len(tpl.EnvOverrides) > 0 {
-		if curEnv, rerr := vhosts.ReadEnv(wtPath); rerr == nil {
-			if _, werr := vhosts.WriteEnv(wtPath, applyWorktreeEnvOverrides(curEnv, tpl.EnvOverrides)); werr != nil {
-				rollbackAll()
-				return store.WorktreeStack{}, fmt.Errorf("apply worktree template envOverrides: %w", werr)
+		if st, terr := workspace.NewTrustStore(&sqliteTrustBackend{db: deps.DB.SQL()}).Verify(parent.Path); terr == nil && st.Trusted {
+			if curEnv, rerr := vhosts.ReadEnv(wtPath); rerr == nil {
+				if _, werr := vhosts.WriteEnv(wtPath, applyWorktreeEnvOverrides(curEnv, tpl.EnvOverrides)); werr != nil {
+					rollbackAll()
+					return store.WorktreeStack{}, fmt.Errorf("apply worktree template envOverrides: %w", werr)
+				}
 			}
+		} else {
+			deps.Log("worktree", "warn", fmt.Sprintf("skipped untrusted .dev0.json envOverrides for %s", stackDomain))
 		}
 	}
 
@@ -308,15 +313,15 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		rollbackAll()
 		return store.WorktreeStack{}, fmt.Errorf("save worktree stack: %w", err)
 	}
+
+	vhosts.InvalidateSitesCache()
+	api.m.refreshRunningDNSDomains(deps)
+	api.m.reloadNativeProxyIfRunning()
 	if req.RunHooks && tpl != nil && len(tpl.PostCreate) > 0 {
 		if herr := runTrustedWorktreeHooks(deps, parent.Path, wtPath, "postCreate", tpl.PostCreate); herr != nil {
 			return stack, herr
 		}
 	}
-
-	vhosts.InvalidateSitesCache()
-	api.m.refreshRunningDNSDomains(deps)
-	api.m.reloadNativeProxyIfRunning()
 	deps.Log("worktree", "ok", fmt.Sprintf("provisioned %s -> %s (dbCloned=%v tls=%v)", stack.Domain, filepath.Base(stack.WorktreePath), req.CloneDB, stack.TLSEnabled))
 	return stack, nil
 }
@@ -382,7 +387,7 @@ func (api *SitesAPI) TeardownWorktreeStackWithOptions(stackID string, force, con
 				}
 				deps.Log("worktree", "warn", fmt.Sprintf("skipping DB drop for %s: %v", stack.Domain, rerr))
 			} else {
-				if db.IsProdEnv(conn.Env) {
+				if db.IsProdEnv(conn.Env) && !confirmProd {
 					return fmt.Errorf("refusing to drop cloned database on production connection %q (env=%q)", conn.Label, conn.Env)
 				}
 				dropConn = conn
