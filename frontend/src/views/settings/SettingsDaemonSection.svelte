@@ -74,7 +74,9 @@
       <span class="check-row-meta">
         <span class="check-row-title">Own SSH &amp; devbox tunnels in dev0d</span>
         <span class="check-row-desc">
-          Keeps loopback-only port-forward tunnels active when the desktop window closes (IPC v10 <code>tunnel.*</code>).
+          Keeps loopback-only port-forward tunnels active when the desktop window closes (IPC v10 <code>
+            tunnel.*
+          </code>).
         </span>
       </span>
       <input
@@ -88,7 +90,9 @@
       <span class="check-row-meta">
         <span class="check-row-title">Own scheduled jobs in dev0d</span>
         <span class="check-row-desc">
-          Runs local cron and DB backup jobs inside the headless daemon with overlap locks (IPC v10 <code>jobs.*</code>).
+          Runs local cron and DB backup jobs inside the headless daemon with overlap locks (IPC v10 <code>
+            jobs.*
+          </code>).
         </span>
       </span>
       <input
