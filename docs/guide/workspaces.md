@@ -1,14 +1,14 @@
-# Declarative Workspaces (`.dev0.json` v9)
+# Declarative Workspaces (`.dev0.json` v10)
 
-Declarative workspaces (`internal/workspace`, `internal/config/workspace_v9.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, per-workspace `activeOverlay`, shared SQL `queriesDir`, and declarative **`worktree`** stack template definitions (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, PR-close teardown metadata) alongside path-free **`.dev0.lock` v2** lockfiles (`LockfileVersionV1` retired in `v8.0.0`), encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval. Schema: [`/schemas/dev0.v9.schema.json`](/schemas/dev0.v9.schema.json).
+Declarative workspaces (`internal/workspace`, `internal/config/workspace_v10.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, per-workspace `activeOverlay`, shared SQL `queriesDir`, and declarative **`worktree`** stack template definitions (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, PR-close teardown metadata) alongside path-free **`.dev0.lock` v2** lockfiles (`LockfileVersionV1` retired in `v8.0.0`), encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval. Schema: [`/schemas/dev0.v10.schema.json`](/schemas/dev0.v10.schema.json).
 
-## `.dev0.json` v9 Manifest
+## `.dev0.json` v10 Manifest
 
-`schemaVersion: 9` is the canonical manifest format in `v10.0.0` (existing `v6`, `v7`, and `v8` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v6` including `v5`–`v2` are rejected — upgrade via `v9.x` first):
+`schemaVersion: 10` is the canonical manifest format in `v11.0.0` (existing `v7`, `v8`, and `v9` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v7` including `v6`–`v2` are rejected — upgrade via `v10.x` first):
 
 ```json
 {
-  "schemaVersion": 9,
+  "schemaVersion": 10,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
@@ -80,10 +80,10 @@ Declarative workspaces (`internal/workspace`, `internal/config/workspace_v9.go`,
 
 ### Environment Overlays (`local`, `staging`, `prod-tunneled`)
 
-`overlays` lets a single `.dev0.json` v9 declare non-secret target profiles (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`). Credentials stay strictly in the OS keyring — inline URI credentials (`://user:pass@`) and control characters are rejected on validation.
+`overlays` lets a single `.dev0.json` v10 declare non-secret target profiles (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`). Credentials stay strictly in the OS keyring — inline URI credentials (`://user:pass@`) and control characters are rejected on validation.
 
 - **Production guardrail (`IsProdOverlay`):** overlays whose name or `env` is `prod`, `production`, or `live` require explicit `confirmProd = true` confirmation and auto-arm **Safe Mode** by default when applying via `ApplyWorkspaceOverlay`.
-- **Active overlay:** persisted per workspace in `.dev0.json` v9 (`activeOverlay`) or globally in `config.json` `activeOverlay` (validated against `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`).
+- **Active overlay:** persisted per workspace in `.dev0.json` v10 (`activeOverlay`) or globally in `config.json` `activeOverlay` (validated against `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`).
 
 ### Key Sections
 
@@ -159,13 +159,13 @@ dev0.exe --cli vault unseal [dir]
 
 | Command | Behavior |
 | --- | --- |
-| `dev0.exe --cli workspace status [dir]` | Inspect `.dev0.json` v9, trust status, and `.dev0.lock` v2 drift |
+| `dev0.exe --cli workspace status [dir]` | Inspect `.dev0.json` v10, trust status, and `.dev0.lock` v2 drift |
 | `dev0.exe --cli workspace doctor [dir]` | Check manifest validity, runtime availability, and drift |
 | `dev0.exe --cli workspace lock [dir]` | Generate or update path-free `.dev0.lock` v2 atomically |
-| `dev0.exe --cli workspace migrate [dir]` | Back up v6/v7/v8 `.dev0.json` to `.dev0.v{version}.<timestamp>.bak.json` (`0600`) and write canonical v9 JSON |
+| `dev0.exe --cli workspace migrate [dir]` | Back up v7/v8/v9 `.dev0.json` to `.dev0.v{version}.<timestamp>.bak.json` (`0600`) and write canonical v10 JSON |
 | `dev0.exe --cli workspace trust-status [dir]` | Report fail-closed trust status and manifest SHA-256 comparison |
 | `dev0.exe --cli workspace up [dir]` | Start declared services, pools, watchers, hooks & tunnels (trust required) |
 | `dev0.exe --cli workspace down [dir]` | Stop active watchers for `[dir]` |
 | `dev0.exe --cli workspace switch [dir]` | Tear down prior workspace, bring up `[dir]`, and persist as active |
 
-See also [Upgrading v9 → v10](../migration/v9-to-v10.md), [Upgrading v8 → v9](../migration/v8-to-v9.md), [Upgrading v7 → v8](../migration/v7-to-v8.md), [Upgrading v6 → v7](../migration/v6-to-v7.md), [Upgrading v4/v5 → v6](../migration/v5-to-v6.md), and [CLI & Helper Flags](../reference/cli.md).
+See also [Upgrading v10 → v11](../migration/v10-to-v11.md), [Upgrading v9 → v10](../migration/v9-to-v10.md), [Upgrading v8 → v9](../migration/v8-to-v9.md), [Upgrading v7 → v8](../migration/v7-to-v8.md), [Upgrading v6 → v7](../migration/v6-to-v7.md), [Upgrading v4/v5 → v6](../migration/v5-to-v6.md), and [CLI & Helper Flags](../reference/cli.md).

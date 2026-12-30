@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [11.0.0] - 2026-12-30
+
+Major runtime-floor and zero-trust release consolidating Waves 0–4: **IPC Protocol v10** (`MinProtocolVersion = 9`, retires `v8`), **`config.json` & `.dev0.json` `schemaVersion: 10`** (`v7/v8/v9 → v10`, retires `v6`, rejects `< v7`), **Plugin Protocol v9** (`MinPluginProtocolVersion = 7`, retires `v6`, capability-scoped session tokens, Linux `PR_SET_NO_NEW_PRIVS`, mandatory Ed25519/Cosign), **CLI v6**, unified headless `dev0d` providers & `internal/mcpcore/http_handler.go` (`23/23` tools, `6/6` resources, `5/5` prompts, Streamable HTTP `2025-06-18`), AST SQL policy engine & pure-Go CDC/SQLite vtab, native proxy `h2c` & Unix-socket FastCGI, paired signed `ApplyCoUpdate`, Parquet v2 codecs & spill, gRPC frame viewer & trace exports, **84** Go fuzz targets (`6×14` shards + PR `5s` smoke), **51** frontend unit test files (`318` tests), and **30** Playwright E2E specs (`125` tests, `fullyParallel` + 2× CI shards).
+
+### Breaking Changes
+
+- **IPC Protocol v10 (`MinProtocolVersion = 9`, retires `v8`):** Rejects IPC `v8` and older with an upgrade-via-`v10.x` hint; adds `ipc.v10.status` and `ipc.v10.capabilities` and wires CDC/v10 handlers in `dev0d`.
+- **`config.json` & `.dev0.json` `schemaVersion: 10` (retires `v6`, rejects `< v7`):** Losslessly auto-migrates `v7`/`v8`/`v9` → `v10` with atomic `0600` backups (`config.v{7,8,9}.*.bak.json`, `.dev0.v{7,8,9}.*.bak.json`); publishes `config.v10.schema.json`, `dev0.v10.schema.json`, and `plugin.v9.schema.json`.
+- **Plugin Protocol v9 (`MinPluginProtocolVersion = 7`, retires `v6`):** Rejects `v6` (`ErrPluginProtocolV6Retired`); adds short-lived capability-scoped session tokens (`DEV0_PLUGIN_SESSION_TOKEN`), Linux `PR_SET_NO_NEW_PRIVS` + CPU/RAM sandbox caps, and mandatory Ed25519/Cosign feed verification.
+- **CLI v6 (`CLIVersionV6 = 6`):** Adds `protocol-floor`, `schema-validate`, and `plugin-verify-sig` structured JSON helpers.
+
+### Added
+
+- **Live Data Plane, MCP Parity & Data Tooling (Wave 1):** Wired `DBPoolBroker v3` routing and cursor-based `StreamSQL`; unified `dev0d`/in-process MCP parity on Streamable HTTP `2025-06-18` with full `23/23` tools, `6/6` resources, and `5/5` prompts; wired the CDC pane, Parquet analytics, multi-engine plan drift, and `0600` snapshots.
+- **Paired Co-Updates, Plugin TOFU, Parquet v2 & gRPC/Trace (Wave 2):** Wired paired signed `dev0 + dev0d` `ApplyCoUpdate` with backup cleanup; wired Plugin TOFU registry pinning, fixed v7 stream EOF, and exposed UI bridges; added Parquet v2 codecs with disk spill, gRPC frame viewer, and trace exports; dropped `go-redis/v9` from `dev0d` via zero-dep `internal/redisguard`.
+- **Daemon SMTP, Dotfile Parity, `php-fpm`, ForgeV2 & QA Expansion (Wave 3):** Added daemon SMTP fallback, async alerts, dotfile parity, and `php-fpm` integration; delivered ForgeV2 parity, overlays v9, SFTP queue, and bounded self-diff; expanded Go fuzz targets `72 → 84` (`6×14` shards + PR `5s` smoke), frontend unit tests `38 → 51` files (`318` tests), and Playwright E2E specs `24 → 30` (`125` tests, `fullyParallel` + 2× CI shards) with hotspot splits and eager `index.js` restored to `73.39 kB` raw / `24.18 kB` gz.
+- **Headless Providers, Unified `mcpcore`, AST SQL Policy, CDC & Proxy `h2c` (Wave 4):** Added headless `dev0d` runtime providers and unified `internal/mcpcore/http_handler.go`; added AST SQL policy engine, pure-Go CDC streams, and SQLite vtab; added native proxy `h2c`/gRPC-Web and Unix-socket FastCGI (`unix:///path.sock`); added `docs/migration/v10-to-v11.md` and `v10` schema/Plugin `v9` JSON schemas.
+
+### Security & Fixed
+
+- **Wave 0 P0 Security, Races, Parquet & Vhost Auto-Sync:** Fixed vhost auto-sync web configs, default server, and PHP `docRoot` (PR #44); hardened SQL guard dialect rules and Parquet bounds; resolved MCP/RESP2 races, IPC v9 wiring, and reload gates; fixed SFTP `confirmProd`, CLI `db`, v9 overlay, watcher, mail, HTTP, and vhosts issues; stopped running `MCPHub` and cleared token on reload disable; kept `NeedsMigration` relative to v8 while parsing v9; pinned `cosign-installer` and `.nvmrc`.
+
 ## [10.0.0] - 2026-12-29
 
 Major daemon-native release consolidating Waves 0–4 (`v9.0.1` security/hardening through `v10.0.0`): **IPC Protocol v9** (`ownDataPlane` & `ownMCP` enabled by default, mandatory stream credits, unified Streamable HTTP retiring `/mcp/events`), **`config.json` & `.dev0.json` `schemaVersion: 9`** (retires direct `v5` migration, per-workspace `activeOverlay`, `service.v3`), **Plugin Protocol v8** (retires `v5`, mandatory Ed25519/TOFU registries, macOS sandbox), **CLI v5**, live `dev0d` data plane & unified Wails-free `mcpcore` Hub, zero-plaintext streaming `DEV0ENC2`, streaming Parquet/NDJSON analytics, pure-Go local CDC, Timeline v2, `noctx` enabled, **0** Svelte 5.63 warnings, **72** fuzz targets, **38** frontend unit test files (`216/216`), **24** Playwright E2E specs, paired signed `dev0 + dev0d` co-updates, and Cosign/Sigstore integration.

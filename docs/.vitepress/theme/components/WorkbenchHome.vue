@@ -84,7 +84,7 @@ const moduleRows = [
   {
     name: 'Sites & Workspaces',
     summary:
-      'Zero-config .test discovery, ephemeral branch worktree stacks (<branch>.<site>.test + cloned non-prod DB), .dev0.json v9 templates & per-workspace activeOverlay, .dev0.bundle team bundles, .dev0.vault secrets, TLS certs, and tunnels.',
+      'Zero-config .test discovery, ephemeral branch worktree stacks (<branch>.<site>.test + cloned non-prod DB), .dev0.json v10 templates & per-workspace activeOverlay, .dev0.bundle team bundles, .dev0.vault secrets, TLS certs, and tunnels.',
   },
   {
     name: 'Databases (HeidiSQL Workbench)',
@@ -112,9 +112,9 @@ const moduleRows = [
       'Unified live log stream (Ctrl+` drawer) with adaptive backoff, regex alerts & redacted export, Timeline v2 (OTLP/Chrome-Trace), persistent dev0d PTY tabs (cap 32), and WindowSyncHub v3 lease-locked state sync.',
   },
   {
-    name: 'Reviews, mcpcore Hub & Plugins v8',
+    name: 'Reviews, mcpcore Hub & Plugins v9',
     summary:
-      '6-forge PR/MR inbox with CI check annotations & draft reviews, unified Wails-free mcpcore Hub (Streamable HTTP 2025-03-26/2025-06-18, Last-Event-ID, /mcp/events retired), Plugin Protocol v8 streaming (mandatory Ed25519/TOFU registries, macOS sandbox), Doctor diagnostics, and zero-binary SMTP fallback.',
+      '6-forge PR/MR inbox with CI check annotations & draft reviews, unified Wails-free mcpcore Hub (23/23 tools, 6/6 resources, 5/5 prompts, Streamable HTTP 2025-06-18, Last-Event-ID, /mcp/events retired), Plugin Protocol v9 streaming (session tokens, PR_SET_NO_NEW_PRIVS, mandatory Ed25519/Cosign or TOFU registries, macOS sandbox), Doctor diagnostics, and zero-binary SMTP fallback.',
   },
 ];
 
@@ -129,7 +129,7 @@ const configSnippets: Record<
     path: '<project>/.dev0.json',
     note: 'Commit alongside your app to define runtimes, domain, watchers, environment overlays, and extra log files.',
     code: `{
-  "schemaVersion": 9,
+  "schemaVersion": 10,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
@@ -166,9 +166,9 @@ const configSnippets: Record<
   global: {
     label: 'config.json',
     path: '%AppData%\\dev0\\config.json',
-    note: 'Generated automatically on first launch with schemaVersion 9, native proxy, dev0d IPC v9, ownDataPlane/ownMCP enabled, windowSync, and Safe Mode enabled.',
+    note: 'Generated automatically on first launch with schemaVersion 10, native proxy, dev0d IPC v10, ownDataPlane/ownMCP enabled, windowSync, and Safe Mode enabled.',
     code: `{
-  "schemaVersion": 9,
+  "schemaVersion": 10,
   "ui": { "theme": "system", "density": "comfortable", "fontSize": 14 },
   "network": { "wwwRoots": ["%UserProfile%\\\\www"], "tld": "test", "bindAddress": "127.0.0.1" },
   "safety": { "safeModeDefault": true },
@@ -199,10 +199,10 @@ async function copySnippet() {
 }
 
 const metrics = [
-  { label: 'dev0.exe (v10.0.0)', value: '46.21 MiB', note: 'stripped (48,452,096 B) · budget ≤ 48 MiB' },
-  { label: 'dev0d.exe (v10.0.0)', value: '23.25 MiB', note: 'stripped (24,374,272 B) · IPC v9 · budget ≤ 25 MiB' },
-  { label: 'Eager index.js', value: '23.91 kB gz', note: '73.29 kB raw · 0 Svelte warnings · budget ≤ 80 kB / ≤ 26 kB gz' },
-  { label: 'Fuzz targets & E2E', value: '72 / 24', note: '4×18 shard fuzz · 216/216 unit tests (38 files)' },
+  { label: 'dev0.exe (v11.0.0)', value: '47.22 MiB', note: 'stripped · budget ≤ 48 MiB' },
+  { label: 'dev0d.exe (v11.0.0)', value: '24.28 MiB', note: 'stripped · IPC v10 · budget ≤ 25 MiB' },
+  { label: 'Eager index.js', value: '24.18 kB gz', note: '73.39 kB raw · 0 Svelte warnings · budget ≤ 80 kB / ≤ 26 kB gz' },
+  { label: 'Fuzz targets & E2E', value: '84 / 30', note: '6×14 shard fuzz · 318 unit tests (51 files) · 125 E2E tests' },
   { label: 'Idle PrivWS (v1.x ref)', value: '109.5 MB', note: 'Incl. 6 WebView2 procs (vs 6.6 MB Laragon Win32)' },
 ];
 </script>
@@ -239,14 +239,14 @@ const metrics = [
               GitHub &rarr;
             </a>
           </div>
-          <dl class="d0-hero-specs" aria-label="v10.0.0 engineering targets">
+          <dl class="d0-hero-specs" aria-label="v11.0.0 engineering targets">
             <div>
               <dt>IPC / Schema</dt>
-              <dd>v9 / v9</dd>
+              <dd>v10 / v10</dd>
             </div>
             <div>
               <dt>Plugin Proto</dt>
-              <dd>v8 stream</dd>
+              <dd>v9 stream</dd>
             </div>
             <div>
               <dt>Eager JS</dt>
@@ -254,7 +254,7 @@ const metrics = [
             </div>
             <div>
               <dt>Fuzz targets</dt>
-              <dd>72</dd>
+              <dd>84</dd>
             </div>
           </dl>
         </div>
