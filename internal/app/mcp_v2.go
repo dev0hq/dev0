@@ -3,15 +3,11 @@ package app
 import (
 	"bufio"
 	"bytes"
-	"crypto/subtle"
+	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/mcpcore"
@@ -407,208 +403,25 @@ func (a *App) NewMCPLoopbackHandler(token string) http.Handler {
 
 // NewMCPLoopbackHandlerWithPolicy is identical to NewMCPLoopbackHandler with an explicit MCPPolicy.
 func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) http.Handler {
-	tokenValid := strings.TrimSpace(token) != ""
-	expectedToken := []byte(token)
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-
-		if !isLoopbackRemoteAddr(r.RemoteAddr) {
-			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", "rejected non-loopback client")
-			http.Error(w, "forbidden: loopback only", http.StatusForbidden)
-			return
-		}
-		if err := validateMCPLoopbackHostOrigin(r); err != nil {
-			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", err.Error())
-			http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
-			return
-		}
-		if !tokenValid {
-			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", "missing server bearer token")
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		presented, ok := bearerToken(r.Header.Get("Authorization"))
-		if !ok || subtle.ConstantTimeCompare([]byte(presented), expectedToken) != 1 {
-			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", "unauthorized bearer token")
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		switch r.Method {
-		case http.MethodGet:
-			if !strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
-				w.Header().Set("Allow", "GET, POST, DELETE")
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-				return
+	h := a.mcpHub()
+	return mcpcore.StreamableHTTPHandler(mcpcore.StreamableHTTPConfig{
+		Token:              token,
+		MaxBodyBytes:       maxMCPHTTPBodyBytes,
+		Sessions:           h.ensureSessions().core,
+		Replay:             h.ensureReplay(),
+		ResSubs:            h.ensureResSubs(),
+		ClearWriteDeadline: true,
+		OnAuthDenied: func(reason string) {
+			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", reason)
+		},
+		ProcessFrame: func(_ context.Context, body []byte, _ string, sessID string) (any, bool, int) {
+			resp, notify := a.processMCPFrameWithSession(body, policy, sessID)
+			status := http.StatusOK
+			if resp.Error != nil && resp.Error.Code == -32700 {
+				status = http.StatusBadRequest
 			}
-			a.serveInProcessMCPSSE(w, r)
-			return
-		case http.MethodDelete:
-			sessID := strings.TrimSpace(r.Header.Get(MCPSessionHeader))
-			if sessID == "" {
-				http.Error(w, "missing "+MCPSessionHeader+" header", http.StatusBadRequest)
-				return
-			}
-			if !a.mcpHub().ensureSessions().delete(sessID) {
-				http.Error(w, "session not found", http.StatusNotFound)
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-			return
-		case http.MethodPost:
-		default:
-			w.Header().Set("Allow", "GET, POST, DELETE")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-
-		r.Body = http.MaxBytesReader(w, r.Body, maxMCPHTTPBodyBytes)
-		defer func() {
-			_ = r.Body.Close()
-		}()
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
-				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-				return
-			}
-			http.Error(w, "failed to read request body", http.StatusBadRequest)
-			return
-		}
-		body = bytes.TrimSpace(body)
-		if len(body) == 0 {
-			writeMCPJSON(w, http.StatusBadRequest, mcpResponse{
-				JSONRPC: "2.0",
-				ID:      nil,
-				Error:   &mcpError{Code: -32700, Message: "parse error"},
-			})
-			return
-		}
-
-		sessID := strings.TrimSpace(r.Header.Get(MCPSessionHeader))
-		var peek struct {
-			Method string          `json:"method"`
-			Params json.RawMessage `json:"params,omitempty"`
-		}
-		_ = json.Unmarshal(body, &peek)
-		if peek.Method == "initialize" {
-			proto := negotiateAppMCPProtocolVersion(peek.Params)
-			if newID, sErr := a.mcpHub().ensureSessions().create(proto); sErr == nil {
-				sessID = newID
-				w.Header().Set(MCPSessionHeader, newID)
-			}
-		} else if sessID != "" {
-			if !a.mcpHub().ensureSessions().touch(sessID) {
-				http.Error(w, "session not found", http.StatusNotFound)
-				return
-			}
-			w.Header().Set(MCPSessionHeader, sessID)
-		}
-
-		resp, notify := a.processMCPFrameWithSession(body, policy, sessID)
-		if notify {
-			w.WriteHeader(http.StatusAccepted)
-			return
-		}
-		if mcpWantsSSEResponse(r.Header.Get("Accept")) {
-			if err := writeMCPSSEMessage(w, resp); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-			}
-			return
-		}
-		status := http.StatusOK
-		if resp.Error != nil && resp.Error.Code == -32700 {
-			status = http.StatusBadRequest
-		}
-		writeMCPJSON(w, status, resp)
+			return resp, notify, status
+		},
+		Subscribe: h.subscribeCoreNotify,
 	})
-}
-
-func isLoopbackHostHeader(rawHost string) bool {
-	raw := strings.TrimSpace(rawHost)
-	if raw == "" {
-		return false
-	}
-	host := raw
-	if h, portStr, err := net.SplitHostPort(raw); err == nil {
-		port, pErr := strconv.Atoi(portStr)
-		if pErr != nil || port < 1 || port > 65535 {
-			return false
-		}
-		host = h
-	} else if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
-		host = raw[1 : len(raw)-1]
-	} else if strings.Count(raw, ":") == 1 {
-		return false
-	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	return ip.Equal(net.IPv4(127, 0, 0, 1)) || ip.Equal(net.IPv6loopback)
-}
-
-func validateMCPLoopbackHostOrigin(r *http.Request) error {
-	if !isLoopbackHostHeader(r.Host) {
-		return errors.New("rejected non-loopback Host header")
-	}
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin == "" {
-		return nil
-	}
-	if strings.EqualFold(origin, "null") {
-		return errors.New("rejected null Origin header")
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.User != nil {
-		return errors.New("rejected malformed Origin header")
-	}
-	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
-		return errors.New("rejected Origin scheme")
-	}
-	if !isLoopbackHostHeader(u.Host) {
-		return errors.New("rejected non-loopback Origin header")
-	}
-	return nil
-}
-
-func isLoopbackRemoteAddr(remoteAddr string) bool {
-	raw := strings.TrimSpace(remoteAddr)
-	if raw == "" {
-		return false
-	}
-	host, _, err := net.SplitHostPort(raw)
-	if err != nil {
-		host = raw
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	return ip.Equal(net.IPv4(127, 0, 0, 1)) || ip.Equal(net.IPv6loopback)
-}
-
-func bearerToken(authHeader string) (string, bool) {
-	const prefix = "Bearer "
-	if len(authHeader) <= len(prefix) || !strings.EqualFold(authHeader[:len(prefix)], prefix) {
-		return "", false
-	}
-	tok := authHeader[len(prefix):]
-	if strings.TrimSpace(tok) == "" {
-		return "", false
-	}
-	return tok, true
-}
-
-func writeMCPJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
 }

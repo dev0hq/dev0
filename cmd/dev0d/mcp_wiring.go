@@ -25,10 +25,13 @@ const (
 )
 
 var daemonSupportedTools = map[string]bool{
+	"doctor":                 true,
 	"services_status":        true,
 	"sites_list":             true,
 	"logs_tail":              true,
 	"service_restart":        true,
+	"mailpit_list":           true,
+	"workspace_up":           true,
 	"db_list_databases":      true,
 	"db_list_objects":        true,
 	"db_table_schema":        true,
@@ -36,7 +39,12 @@ var daemonSupportedTools = map[string]bool{
 	"db_write_query":         true,
 	"db_explain":             true,
 	"db_diff_schema":         true,
+	"topology_get":           true,
 	"git_worktree_list":      true,
+	"proxy_recent_requests":  true,
+	"worktree_provision":     true,
+	"worktree_teardown":      true,
+	"http_run_collection":    true,
 	"redis_cmd":              true,
 	"redis_write_cmd":        true,
 	"remote_services_status": true,
@@ -46,6 +54,8 @@ var daemonSupportedResources = map[string]bool{
 	"dev0://sites":             true,
 	"dev0://services":          true,
 	"dev0://logs/recent":       true,
+	"dev0://topology":          true,
+	"dev0://workspace/active":  true,
 	"dev0://site/{domain}/env": true,
 }
 
@@ -144,6 +154,9 @@ func WireDaemonMCP(srv *daemon.Server, owned bool, mode string, backend daemon.M
 		audit:   audit,
 		rules:   rules,
 		loadCfg: loadCfg,
+	}
+	if dbBackend, ok := backend.(*dev0dMCPBackend); ok {
+		dbBackend.tryConsumeRule = w.TryConsumeSessionRule
 	}
 	audit.tokenFn = w.Token
 	w.Close = func() error {
@@ -270,10 +283,20 @@ func wireDaemonMCPFromRuntime(srv *daemon.Server, owned bool, ver string, cfg co
 }
 
 type dev0dMCPBackend struct {
-	version    string
-	host       *daemonRuntimeHost
-	logFn      func(source, level, msg string)
-	auditStore *daemonMCPAuditStore
+	version        string
+	host           *daemonRuntimeHost
+	logFn          func(source, level, msg string)
+	auditStore     *daemonMCPAuditStore
+	tryConsumeRule func(tool string, rawArgs json.RawMessage, isProd bool) bool
+}
+
+// TryConsumeSessionRule implements daemon.MCPSessionRuleConsumer so dev0d-hosted MCP Hub v3/v4
+// auto-approves non-prod session rules when a GUI approver is attached.
+func (b *dev0dMCPBackend) TryConsumeSessionRule(tool string, rawArgs json.RawMessage, isProd bool) bool {
+	if b == nil || b.tryConsumeRule == nil {
+		return false
+	}
+	return b.tryConsumeRule(tool, rawArgs, isProd)
 }
 
 func (b *dev0dMCPBackend) hostDB() *store.DB {
@@ -553,10 +576,22 @@ func (b *dev0dMCPBackend) CallTool(ctx context.Context, name string, args map[st
 		return b.execRedisTool(connID, cmdText, false, boolArg("confirmProd"))
 	case "remote_services_status":
 		return b.readRemoteServicesStatus(strArg("remoteId"))
-	case "doctor", "mailpit_list", "workspace_up",
-		"topology_get", "proxy_recent_requests",
-		"worktree_provision", "worktree_teardown", "http_run_collection":
-		return nil, fmt.Errorf("tool %q requires the dev0 desktop runtime or --in-process mode", name)
+	case "doctor":
+		return b.runDoctorTool()
+	case "mailpit_list":
+		return b.runMailpitListTool()
+	case "workspace_up":
+		return b.runWorkspaceUpTool(strArg("path"))
+	case "topology_get":
+		return b.buildTopology(), nil
+	case "proxy_recent_requests":
+		return b.runProxyRecentRequestsTool(intArg("limit", 50, daemonMaxMCPProxyRequests)), nil
+	case "worktree_provision":
+		return b.runWorktreeProvisionTool(ctx, args)
+	case "worktree_teardown":
+		return b.runWorktreeTeardownTool(ctx, args)
+	case "http_run_collection":
+		return b.runHTTPCollectionTool(ctx, args)
 	default:
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
@@ -587,8 +622,10 @@ func (b *dev0dMCPBackend) ReadResource(ctx context.Context, uri string) (any, er
 		return b.CallTool(ctx, "services_status", nil)
 	case "dev0://logs/recent":
 		return b.CallTool(ctx, "logs_tail", map[string]any{"limit": float64(100)})
-	case "dev0://topology", "dev0://workspace/active":
-		return nil, fmt.Errorf("resource %q requires the dev0 desktop runtime or --in-process mode", uri)
+	case "dev0://topology":
+		return b.buildTopology(), nil
+	case "dev0://workspace/active":
+		return b.readActiveWorkspaceResource(), nil
 	}
 	if domain, ok := mcpcore.ParseSiteEnvResourceURI(uri); ok {
 		cfg := b.loadConfig()

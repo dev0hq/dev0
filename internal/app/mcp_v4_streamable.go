@@ -1,8 +1,6 @@
 package app
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,22 +13,23 @@ import (
 
 const (
 	// MCPProtocolVersionV5 is the MCP Streamable HTTP 2025-06-18 protocol revision.
-	MCPProtocolVersionV5 = "2025-06-18"
+	MCPProtocolVersionV5 = mcpcore.ProtocolVersionV5
 	// MCPProtocolVersionV4 is the MCP Streamable HTTP 2025-03-26 protocol revision.
-	MCPProtocolVersionV4 = "2025-03-26"
+	MCPProtocolVersionV4 = mcpcore.ProtocolVersionV4
 	// MCPProtocolVersionLegacy is the legacy 2024-11-05 MCP protocol revision retained for negotiation.
-	MCPProtocolVersionLegacy = "2024-11-05"
+	MCPProtocolVersionLegacy = mcpcore.ProtocolVersionLegacy
 	// MCPSessionHeader is the standard Streamable HTTP session identifier header.
-	MCPSessionHeader = "Mcp-Session-Id"
+	MCPSessionHeader = mcpcore.SessionHeader
 
-	maxInProcessMCPSessions = 64
-	defaultMCPSessionTTL    = 30 * time.Minute
+	maxInProcessMCPSessions = mcpcore.DefaultMaxSessions
+	defaultMCPSessionTTL    = mcpcore.DefaultSessionTTL
 )
 
 type mcpNotifySub struct {
 	sessionID string
 	ch        chan mcpNotification
 	closeOnce sync.Once
+	core      *mcpcore.NotifySub
 }
 
 func (s *mcpNotifySub) send(note mcpNotification) bool {
@@ -45,218 +44,67 @@ func (s *mcpNotifySub) send(note mcpNotification) bool {
 }
 
 func (s *mcpNotifySub) close() {
-	s.closeOnce.Do(func() { close(s.ch) })
-}
-
-type mcpHTTPSession struct {
-	id         string
-	protocol   string
-	lastSeenAt time.Time
-	subs       map[uint64]*mcpNotifySub
+	s.closeOnce.Do(func() {
+		close(s.ch)
+		if s.core != nil {
+			s.core.Close()
+		}
+	})
 }
 
 type mcpHTTPSessionStore struct {
-	mu       sync.Mutex
-	ttl      time.Duration
-	sessions map[string]*mcpHTTPSession
-	onDelete func(sessionID string)
-}
-
-func (s *mcpHTTPSessionStore) setOnDelete(fn func(sessionID string)) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.onDelete = fn
-	s.mu.Unlock()
+	core *mcpcore.SessionStore
 }
 
 func newMCPHTTPSessionStore(ttl time.Duration) *mcpHTTPSessionStore {
-	if ttl <= 0 {
-		ttl = defaultMCPSessionTTL
-	}
-	return &mcpHTTPSessionStore{
-		ttl:      ttl,
-		sessions: make(map[string]*mcpHTTPSession),
+	return &mcpHTTPSessionStore{core: mcpcore.NewSessionStore(ttl, maxInProcessMCPSessions)}
+}
+
+func (s *mcpHTTPSessionStore) setOnDelete(fn func(sessionID string)) {
+	if s != nil && s.core != nil {
+		s.core.SetOnDelete(fn)
 	}
 }
 
 func negotiateAppMCPProtocolVersion(rawParams json.RawMessage) string {
-	var p struct {
-		ProtocolVersion string `json:"protocolVersion"`
-	}
-	if len(rawParams) > 0 && json.Unmarshal(rawParams, &p) == nil {
-		switch strings.TrimSpace(p.ProtocolVersion) {
-		case MCPProtocolVersionLegacy:
-			return MCPProtocolVersionLegacy
-		case MCPProtocolVersionV4:
-			return MCPProtocolVersionV4
-		case MCPProtocolVersionV5:
-			return MCPProtocolVersionV5
-		}
-	}
-	return MCPProtocolVersionV5
-}
-
-func (s *mcpHTTPSessionStore) pruneLocked(now time.Time) {
-	for id, sess := range s.sessions {
-		if now.Sub(sess.lastSeenAt) >= s.ttl {
-			for sid, sub := range sess.subs {
-				sub.close()
-				delete(sess.subs, sid)
-			}
-			delete(s.sessions, id)
-			if s.onDelete != nil {
-				s.onDelete(id)
-			}
-		}
-	}
+	return mcpcore.NegotiateProtocolVersion(rawParams)
 }
 
 func (s *mcpHTTPSessionStore) create(protocol string) (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	id := hex.EncodeToString(b[:])
-	now := time.Now().UTC()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(now)
-	if len(s.sessions) >= maxInProcessMCPSessions {
-		var oldestID string
-		var oldestAt time.Time
-		for k, v := range s.sessions {
-			if oldestID == "" || v.lastSeenAt.Before(oldestAt) {
-				oldestID = k
-				oldestAt = v.lastSeenAt
-			}
-		}
-		if oldestID != "" {
-			if old := s.sessions[oldestID]; old != nil {
-				for sid, sub := range old.subs {
-					sub.close()
-					delete(old.subs, sid)
-				}
-			}
-			delete(s.sessions, oldestID)
-			if s.onDelete != nil {
-				s.onDelete(oldestID)
-			}
-		}
-	}
-	s.sessions[id] = &mcpHTTPSession{
-		id:         id,
-		protocol:   protocol,
-		lastSeenAt: now,
-		subs:       make(map[uint64]*mcpNotifySub),
-	}
-	return id, nil
+	return s.core.Create(protocol)
 }
 
 func (s *mcpHTTPSessionStore) touch(id string) bool {
-	clean := strings.TrimSpace(id)
-	if clean == "" {
-		return false
-	}
-	now := time.Now().UTC()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(now)
-	sess, ok := s.sessions[clean]
-	if !ok {
-		return false
-	}
-	sess.lastSeenAt = now
-	return true
+	return s.core.Touch(id)
 }
 
 func (s *mcpHTTPSessionStore) attachSub(sessionID string, subID uint64, sub *mcpNotifySub) bool {
-	clean := strings.TrimSpace(sessionID)
-	if clean == "" {
-		return true
+	if sub == nil {
+		return s.core.AttachSub(sessionID, subID, nil)
 	}
-	now := time.Now().UTC()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(now)
-	sess, ok := s.sessions[clean]
-	if !ok {
-		return false
+	if sub.core == nil {
+		sub.core = &mcpcore.NotifySub{
+			SessionID: sub.sessionID,
+			Ch:        make(chan mcpcore.Notification),
+		}
 	}
-	sess.lastSeenAt = now
-	sess.subs[subID] = sub
-	return true
+	return s.core.AttachSub(sessionID, subID, sub.core)
 }
 
 func (s *mcpHTTPSessionStore) detachSub(sessionID string, subID uint64) {
-	clean := strings.TrimSpace(sessionID)
-	if clean == "" {
-		return
-	}
-	s.mu.Lock()
-	if sess, ok := s.sessions[clean]; ok {
-		delete(sess.subs, subID)
-	}
-	s.mu.Unlock()
+	s.core.DetachSub(sessionID, subID)
 }
 
 func (s *mcpHTTPSessionStore) delete(id string) bool {
-	clean := strings.TrimSpace(id)
-	if clean == "" {
-		return false
-	}
-	s.mu.Lock()
-	sess, ok := s.sessions[clean]
-	var onDelete func(string)
-	if ok {
-		for sid, sub := range sess.subs {
-			sub.close()
-			delete(sess.subs, sid)
-		}
-		delete(s.sessions, clean)
-		onDelete = s.onDelete
-	}
-	s.mu.Unlock()
-	if ok && onDelete != nil {
-		onDelete(clean)
-	}
-	return ok
+	return s.core.Delete(id)
 }
 
 func (s *mcpHTTPSessionStore) clear() {
-	s.mu.Lock()
-	for id, sess := range s.sessions {
-		for sid, sub := range sess.subs {
-			sub.close()
-			delete(sess.subs, sid)
-		}
-		delete(s.sessions, id)
-	}
-	s.mu.Unlock()
+	s.core.Clear()
 }
 
 func mcpWantsSSEResponse(accept string) bool {
 	return mcpcore.WantsSSEResponse(accept)
-}
-
-func writeMCPSSEMessage(w http.ResponseWriter, v any) error {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		return errors.New("streaming unsupported")
-	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(mcpcore.FormatSSEMessage(mcpcore.SSEEvent{Event: "message", Data: raw})); err != nil {
-		return err
-	}
-	flusher.Flush()
-	return nil
 }
 
 func (h *mcpHubState) ensureReplay() *mcpcore.SSEReplayRing {
@@ -315,7 +163,10 @@ func (h *mcpHubState) subscribeNotifyWithKey(sessionID string) (string, <-chan m
 	}
 	h.notifySeq++
 	id := h.notifySeq
-	sub := &mcpNotifySub{sessionID: subKey, ch: make(chan mcpNotification, inProcessMCPNotifyQueueSize)}
+	sub := &mcpNotifySub{
+		sessionID: subKey,
+		ch:        make(chan mcpNotification, inProcessMCPNotifyQueueSize),
+	}
 	h.notifySubs[id] = sub
 	h.mu.Unlock()
 
@@ -353,89 +204,69 @@ func (h *mcpHubState) subscribeNotifyWithKey(sessionID string) (string, <-chan m
 	}, nil
 }
 
-func (a *App) serveInProcessMCPSSE(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-		return
-	}
-	h := a.mcpHub()
-	sessID := strings.TrimSpace(r.Header.Get(MCPSessionHeader))
-	if sessID != "" {
-		if !h.ensureSessions().touch(sessID) {
-			http.Error(w, "session not found", http.StatusNotFound)
-			return
-		}
-	}
-	subKey, ch, cancel, err := h.subscribeNotifyWithKey(sessID)
+func (h *mcpHubState) subscribeCoreNotify(sessionID string) (string, <-chan mcpcore.Notification, func(), error) {
+	subKey, src, cancelSrc, err := h.subscribeNotifyWithKey(sessionID)
 	if err != nil {
-		status := http.StatusServiceUnavailable
-		if strings.Contains(err.Error(), "not found") {
-			status = http.StatusNotFound
-		}
-		http.Error(w, err.Error(), status)
-		return
+		return "", nil, nil, err
 	}
-	defer cancel()
-
-	// Clear the server-level WriteTimeout so SSE remains open until client disconnect or shutdown.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Connection", "keep-alive")
-	if sessID != "" {
-		w.Header().Set(MCPSessionHeader, sessID)
-	}
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-
-	resSubs := h.ensureResSubs()
-	var maxReplayed uint64
-	if lastID := strings.TrimSpace(r.Header.Get("Last-Event-ID")); lastID != "" {
-		for _, ev := range h.ensureReplay().Since(lastID) {
-			if ev.Seq > maxReplayed {
-				maxReplayed = ev.Seq
-			}
-			if uri := mcpcore.ExtractNotificationURI(ev.Data); uri != "" && strings.Contains(string(ev.Data), MCPNotifyResourcesUpdated) {
-				if !resSubs.ShouldDeliver(subKey, uri) {
-					continue
+	out := make(chan mcpcore.Notification, inProcessMCPNotifyQueueSize)
+	done := make(chan struct{})
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case <-done:
+				return
+			case note, ok := <-src:
+				if !ok {
+					return
+				}
+				mapped := mcpcore.Notification{
+					JSONRPC: note.JSONRPC,
+					Method:  note.Method,
+					Params:  note.Params,
+					Seq:     note.seq,
+					EventID: note.eventID,
+					Raw:     note.raw,
+				}
+				select {
+				case out <- mapped:
+				case <-done:
+					return
 				}
 			}
-			if _, err := w.Write(mcpcore.FormatSSEMessage(ev)); err != nil { //nolint:gosec // G705: text/event-stream JSON payload with X-Content-Type-Options: nosniff
-				return
-			}
-			flusher.Flush()
 		}
-	}
-
-	for {
+	}()
+	return subKey, out, func() {
 		select {
-		case <-r.Context().Done():
-			return
-		case note, ok := <-ch:
-			if !ok {
-				return
-			}
-			if maxReplayed > 0 && note.seq > 0 && note.seq <= maxReplayed {
-				continue
-			}
-			raw := note.raw
-			if len(raw) == 0 {
-				var err error
-				raw, err = json.Marshal(note)
-				if err != nil {
-					continue
-				}
-			}
-			frame := mcpcore.FormatSSEMessage(mcpcore.SSEEvent{
-				Seq:   note.seq,
-				ID:    note.eventID,
-				Event: "message",
-				Data:  raw,
-			})
-			if _, err := w.Write(frame); err != nil {
-				return
-			}
-			flusher.Flush()
+		case <-done:
+		default:
+			close(done)
 		}
+		cancelSrc()
+	}, nil
+}
+
+func (a *App) serveInProcessMCPSSE(w http.ResponseWriter, r *http.Request) {
+	h := a.mcpHub()
+	handler := mcpcore.StreamableHTTPHandler(mcpcore.StreamableHTTPConfig{
+		Token:              "internal",
+		Sessions:           h.ensureSessions().core,
+		Replay:             h.ensureReplay(),
+		ResSubs:            h.ensureResSubs(),
+		Subscribe:          h.subscribeCoreNotify,
+		ClearWriteDeadline: true,
+	})
+	clone := r.Clone(r.Context())
+	clone.Method = http.MethodGet
+	clone.RemoteAddr = "127.0.0.1:0"
+	clone.Host = "127.0.0.1"
+	clone.Header = r.Header.Clone()
+	clone.Header.Set("Authorization", "Bearer internal")
+	clone.Header.Set("Accept", "text/event-stream")
+	if clean := strings.TrimSpace(r.Header.Get(MCPSessionHeader)); clean != "" {
+		clone.Header.Set(MCPSessionHeader, clean)
 	}
+	clone.Header.Del("Origin")
+	handler.ServeHTTP(w, clone)
 }

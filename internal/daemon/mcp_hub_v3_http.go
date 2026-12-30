@@ -5,194 +5,111 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/mcpcore"
 )
 
+// MCPSessionRuleConsumer is optionally implemented by MCPBackend instances that store
+// non-prod session approval rules (such as dev0d's DaemonMCPWiring backend).
+type MCPSessionRuleConsumer interface {
+	TryConsumeSessionRule(tool string, rawArgs json.RawMessage, isProd bool) bool
+}
+
+func (m *MCPHubV3) tryConsumeSessionRule(tool string, rawArgs json.RawMessage, isProd bool) bool {
+	if m == nil || m.backend == nil || isProd || !m.HasApprover() {
+		return false
+	}
+	consumer, ok := m.backend.(MCPSessionRuleConsumer)
+	if !ok {
+		return false
+	}
+	return consumer.TryConsumeSessionRule(tool, rawArgs, isProd)
+}
+
 func (m *MCPHubV3) rpcHandler(token string) http.Handler {
-	expected := []byte(token)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if !isLoopbackRemoteAddr(r.RemoteAddr) {
-			http.Error(w, "forbidden: loopback only", http.StatusForbidden)
-			return
-		}
-		if err := validateLoopbackHostOrigin(r); err != nil {
-			http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
-			return
-		}
-		presented, ok := parseBearerToken(r.Header.Get("Authorization"))
-		if !ok || subtle.ConstantTimeCompare([]byte(presented), expected) != 1 {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		switch r.Method {
-		case http.MethodGet:
-			if !wantsSSEResponse(r.Header.Get("Accept")) {
-				w.Header().Set("Allow", "GET, POST, DELETE")
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-				return
-			}
-			m.serveSSEStream(w, r)
-			return
-		case http.MethodDelete:
-			m.handleDeleteSession(w, r)
-			return
-		case http.MethodPost:
-		default:
-			w.Header().Set("Allow", "GET, POST, DELETE")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		sessID := strings.TrimSpace(r.Header.Get(MCPSessionHeader))
-		r.Body = http.MaxBytesReader(w, r.Body, maxMCPHubHTTPBodyBytes)
-		defer func() { _ = r.Body.Close() }()
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			var maxErr *http.MaxBytesError
-			if errors.As(err, &maxErr) {
-				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-				return
-			}
-			http.Error(w, "failed to read request body", http.StatusBadRequest)
-			return
-		}
-		body = bytes.TrimSpace(body)
-		if len(body) == 0 {
-			writeHubJSON(w, http.StatusBadRequest, map[string]any{
-				"jsonrpc": "2.0",
-				"id":      nil,
-				"error":   map[string]any{"code": -32700, "message": "parse error"},
-			})
-			return
-		}
-		var peek struct {
-			Method string          `json:"method"`
-			Params json.RawMessage `json:"params,omitempty"`
-		}
-		_ = json.Unmarshal(body, &peek)
-		if peek.Method == "initialize" {
-			proto := negotiateMCPProtocolVersion(peek.Params)
-			newID, sErr := m.ensureSessions().create(proto)
-			if sErr == nil {
-				sessID = newID
-				w.Header().Set(MCPSessionHeader, newID)
-			}
-		} else if sessID != "" {
-			if !m.ensureSessions().touch(sessID) {
-				http.Error(w, "session not found", http.StatusNotFound)
-				return
-			}
-			w.Header().Set(MCPSessionHeader, sessID)
-		}
-		resp, notify := m.processRequestForSession(r.Context(), body, token, sessID)
-		if notify {
-			w.WriteHeader(http.StatusAccepted)
-			return
-		}
-		if wantsSSEResponse(r.Header.Get("Accept")) {
-			if err := writeHubSSEMessage(w, resp); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-			}
-			return
-		}
-		writeHubJSON(w, http.StatusOK, resp)
+	sessions := m.ensureSessions()
+	return mcpcore.StreamableHTTPHandler(mcpcore.StreamableHTTPConfig{
+		Token:        token,
+		MaxBodyBytes: maxMCPHubHTTPBodyBytes,
+		SessionOps: mcpcore.SessionOps{
+			Create: sessions.create,
+			Touch:  sessions.touch,
+			Delete: sessions.delete,
+		},
+		Replay:  m.ensureReplay(),
+		ResSubs: m.ensureResSubs(),
+		ProcessFrame: func(ctx context.Context, body []byte, tok, sessID string) (any, bool, int) {
+			resp, notify := m.processRequestForSession(ctx, body, tok, sessID)
+			return resp, notify, http.StatusOK
+		},
+		Subscribe: m.subscribeCoreNotify,
 	})
 }
 
-func (m *MCPHubV3) serveSSEStream(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-		return
+func (m *MCPHubV3) subscribeCoreNotify(sessionID string) (string, <-chan mcpcore.Notification, func(), error) {
+	subKey, isStateless := m.ensureResSubs().ResolveConnKey(sessionID)
+	attachID := subKey
+	if isStateless {
+		attachID = ""
 	}
-	sessID := strings.TrimSpace(r.Header.Get(MCPSessionHeader))
-	if sessID != "" {
-		if !m.ensureSessions().touch(sessID) {
-			http.Error(w, "session not found", http.StatusNotFound)
-			return
-		}
-	}
-	ch, cancel, err := m.subscribeNotifyForSession(sessID)
+	src, cancelSrc, err := m.subscribeNotifyForSession(attachID)
 	if err != nil {
-		status := http.StatusServiceUnavailable
-		if strings.Contains(err.Error(), "not found") {
-			status = http.StatusNotFound
-		}
-		http.Error(w, err.Error(), status)
-		return
+		return "", nil, nil, err
 	}
-	defer cancel()
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Connection", "keep-alive")
-	if sessID != "" {
-		w.Header().Set(MCPSessionHeader, sessID)
-	}
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-	m.streamEventsLoop(w, flusher, r, sessID, ch)
-}
-
-func (m *MCPHubV3) streamEventsLoop(w http.ResponseWriter, flusher http.Flusher, r *http.Request, sessID string, ch <-chan mcpHubNotification) {
-	resSubs := m.ensureResSubs()
-	var maxReplayed uint64
-	if lastID := strings.TrimSpace(r.Header.Get("Last-Event-ID")); lastID != "" {
-		for _, ev := range m.ensureReplay().Since(lastID) {
-			if ev.Seq > maxReplayed {
-				maxReplayed = ev.Seq
+	if isStateless {
+		// Override the empty sessionID recorded on the underlying sub with the unique stateless key
+		// so resources/subscribe filtering stays isolated per connection.
+		m.mu.Lock()
+		for _, sub := range m.subs {
+			if sub.ch == src {
+				sub.sessionID = subKey
+				break
 			}
-			if uri := mcpcore.ExtractNotificationURI(ev.Data); uri != "" && strings.Contains(string(ev.Data), MCPNotifyResourcesUpdated) {
-				if !resSubs.ShouldDeliver(sessID, uri) {
-					continue
+		}
+		m.mu.Unlock()
+	}
+	out := make(chan mcpcore.Notification, mcpHubNotifyQueueSize)
+	done := make(chan struct{})
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case <-done:
+				return
+			case note, ok := <-src:
+				if !ok {
+					return
+				}
+				mapped := mcpcore.Notification{
+					JSONRPC: note.JSONRPC,
+					Method:  note.Method,
+					Params:  note.Params,
+					Seq:     note.seq,
+					EventID: note.eventID,
+					Raw:     note.raw,
+				}
+				select {
+				case out <- mapped:
+				case <-done:
+					return
 				}
 			}
-			if _, err := w.Write(mcpcore.FormatSSEMessage(ev)); err != nil { //nolint:gosec // G705: text/event-stream JSON payload with X-Content-Type-Options: nosniff
-				return
-			}
-			flusher.Flush()
 		}
-	}
-	for {
+	}()
+	return subKey, out, func() {
 		select {
-		case <-r.Context().Done():
-			return
-		case note, ok := <-ch:
-			if !ok {
-				return
-			}
-			if maxReplayed > 0 && note.seq > 0 && note.seq <= maxReplayed {
-				continue
-			}
-			raw := note.raw
-			if len(raw) == 0 {
-				var err error
-				raw, err = json.Marshal(note)
-				if err != nil {
-					continue
-				}
-			}
-			frame := mcpcore.FormatSSEMessage(mcpcore.SSEEvent{
-				Seq:   note.seq,
-				ID:    note.eventID,
-				Event: "message",
-				Data:  raw,
-			})
-			if _, err := w.Write(frame); err != nil {
-				return
-			}
-			flusher.Flush()
+		case <-done:
+		default:
+			close(done)
 		}
-	}
+		cancelSrc()
+		if isStateless {
+			m.ensureResSubs().DeleteSession(subKey)
+		}
+	}, nil
 }
 
 func (m *MCPHubV3) eventsHandler(token string) http.Handler {
@@ -200,15 +117,15 @@ func (m *MCPHubV3) eventsHandler(token string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if !isLoopbackRemoteAddr(r.RemoteAddr) {
+		if !mcpcore.IsLoopbackRemoteAddr(r.RemoteAddr) {
 			http.Error(w, "forbidden: loopback only", http.StatusForbidden)
 			return
 		}
-		if err := validateLoopbackHostOrigin(r); err != nil {
+		if err := mcpcore.ValidateLoopbackHostOrigin(r); err != nil {
 			http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
 			return
 		}
-		presented, ok := parseBearerToken(r.Header.Get("Authorization"))
+		presented, ok := mcpcore.ParseBearerToken(r.Header.Get("Authorization"))
 		if !ok || subtle.ConstantTimeCompare([]byte(presented), expected) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -260,7 +177,7 @@ func (m *MCPHubV3) processRequestForSession(ctx context.Context, frame []byte, t
 
 	switch req.Method {
 	case "initialize":
-		proto := negotiateMCPProtocolVersion(req.Params)
+		proto := mcpcore.NegotiateProtocolVersion(req.Params)
 		return map[string]any{
 			"jsonrpc": "2.0",
 			"id":      req.ID,
@@ -340,9 +257,11 @@ func (m *MCPHubV3) processRequestForSession(ctx context.Context, frame []byte, t
 				return toolErr(msg), false
 			}
 			isProd := m.backend.IsProdCall(p.Name, rawArgs)
-			if err := m.relay.RequestApproval(ctx, p.Name, rawArgs, isProd, m.timeout); err != nil {
-				m.backend.Audit(p.Name, mode, "denied", err.Error())
-				return toolErr(err.Error()), false
+			if !m.tryConsumeSessionRule(p.Name, rawArgs, isProd) {
+				if err := m.relay.RequestApproval(ctx, p.Name, rawArgs, isProd, m.timeout); err != nil {
+					m.backend.Audit(p.Name, mode, "denied", err.Error())
+					return toolErr(err.Error()), false
+				}
 			}
 		}
 		res, err := m.backend.CallTool(ctx, p.Name, argsMap)
@@ -420,83 +339,4 @@ func (m *MCPHubV3) processRequestForSession(ctx context.Context, frame []byte, t
 	default:
 		return errResp(-32601, "method not found: "+req.Method), false
 	}
-}
-
-func isLoopbackRemoteAddr(remoteAddr string) bool {
-	raw := strings.TrimSpace(remoteAddr)
-	if raw == "" {
-		return false
-	}
-	host, _, err := net.SplitHostPort(raw)
-	if err != nil {
-		host = raw
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.Equal(net.IPv4(127, 0, 0, 1)) || ip.Equal(net.IPv6loopback))
-}
-
-func isLoopbackHostHeader(rawHost string) bool {
-	raw := strings.TrimSpace(rawHost)
-	if raw == "" {
-		return false
-	}
-	host := raw
-	if h, portStr, err := net.SplitHostPort(raw); err == nil {
-		port, pErr := strconv.Atoi(portStr)
-		if pErr != nil || port < 1 || port > 65535 {
-			return false
-		}
-		host = h
-	} else if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
-		host = raw[1 : len(raw)-1]
-	} else if strings.Count(raw, ":") == 1 {
-		return false
-	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.Equal(net.IPv4(127, 0, 0, 1)) || ip.Equal(net.IPv6loopback))
-}
-
-func validateLoopbackHostOrigin(r *http.Request) error {
-	if !isLoopbackHostHeader(r.Host) {
-		return errors.New("rejected non-loopback Host header")
-	}
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin == "" {
-		return nil
-	}
-	if strings.EqualFold(origin, "null") {
-		return errors.New("rejected null Origin header")
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.User != nil {
-		return errors.New("rejected malformed Origin header")
-	}
-	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
-		return errors.New("rejected Origin scheme")
-	}
-	if !isLoopbackHostHeader(u.Host) {
-		return errors.New("rejected non-loopback Origin header")
-	}
-	return nil
-}
-
-func parseBearerToken(authHeader string) (string, bool) {
-	const prefix = "Bearer "
-	if len(authHeader) <= len(prefix) || !strings.EqualFold(authHeader[:len(prefix)], prefix) {
-		return "", false
-	}
-	tok := authHeader[len(prefix):]
-	if strings.TrimSpace(tok) == "" {
-		return "", false
-	}
-	return tok, true
-}
-
-func writeHubJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
 }

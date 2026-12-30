@@ -78,30 +78,33 @@ func TestDaemonMCPWiringCatalogAndAutoStart(t *testing.T) {
 
 	b := &dev0dMCPBackend{version: "9.2.0-test", host: host}
 	tools := b.ListTools()
-	if len(tools) != 15 {
-		t.Fatalf("expected 15 supported tools in dev0d backend, got %d", len(tools))
+	if len(tools) != 23 {
+		t.Fatalf("expected all 23 canonical tools in dev0d backend, got %d", len(tools))
 	}
 	toolNames := make(map[string]bool, len(tools))
 	for _, ts := range tools {
 		toolNames[ts.Name] = true
 	}
-	for _, unsupported := range []string{"doctor", "mailpit_list", "workspace_up", "topology_get", "proxy_recent_requests", "worktree_provision", "worktree_teardown", "http_run_collection"} {
-		if toolNames[unsupported] {
-			t.Fatalf("dev0d ListTools must not advertise unsupported tool %q", unsupported)
-		}
-	}
-	for _, supported := range []string{"redis_cmd", "redis_write_cmd", "remote_services_status", "db_explain"} {
+	for _, supported := range []string{
+		"doctor", "mailpit_list", "workspace_up", "topology_get", "proxy_recent_requests",
+		"worktree_provision", "worktree_teardown", "http_run_collection",
+		"redis_cmd", "redis_write_cmd", "remote_services_status", "db_explain",
+	} {
 		if !toolNames[supported] {
 			t.Fatalf("dev0d ListTools missing supported tool %q", supported)
 		}
 	}
 	resources := b.ListResources()
-	if len(resources) != 4 {
-		t.Fatalf("expected 4 supported resources in dev0d backend, got %d", len(resources))
+	if len(resources) != 6 {
+		t.Fatalf("expected all 6 canonical resources in dev0d backend, got %d", len(resources))
 	}
+	resURIs := make(map[string]bool, len(resources))
 	for _, r := range resources {
-		if r.URI == "dev0://topology" || r.URI == "dev0://workspace/active" {
-			t.Fatalf("dev0d ListResources must not advertise unsupported resource %q", r.URI)
+		resURIs[r.URI] = true
+	}
+	for _, wantURI := range []string{"dev0://topology", "dev0://workspace/active", "dev0://sites", "dev0://services", "dev0://logs/recent", "dev0://site/{domain}/env"} {
+		if !resURIs[wantURI] {
+			t.Fatalf("dev0d ListResources missing %q", wantURI)
 		}
 	}
 	if len(b.ListPrompts()) != 5 {

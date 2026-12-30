@@ -8,31 +8,39 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/db"
+	"github.com/dev0hq/dev0/internal/httpclient"
 	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/proxy"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/ssh"
 	"github.com/dev0hq/dev0/internal/store"
+	"github.com/dev0hq/dev0/internal/vhosts"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=...".
 var version = "10.0.0-dev"
 
 type daemonRuntimeHost struct {
-	mgr    *services.Manager
-	logBuf *logs.RingBuffer
-	logIdx *logs.SessionIndex
-	paths  config.Paths
-	db     *store.DB
-	secret store.SecretStore
-	sshMgr *ssh.Manager
-	sqlMgr *db.Manager
+	mgr          *services.Manager
+	logBuf       *logs.RingBuffer
+	logIdx       *logs.SessionIndex
+	paths        config.Paths
+	db           *store.DB
+	secret       store.SecretStore
+	sshMgr       *ssh.Manager
+	sqlMgr       *db.Manager
+	tpMu         sync.Mutex
+	trafficProxy *httpclient.TrafficProxy
+	dnsMu        sync.Mutex
+	dnsSrv       *vhosts.DNSServer
+	mailWiring   *DaemonMailWiring
 }
 
 type dev0TunnelHook struct {
@@ -478,7 +486,14 @@ func main() {
 			LoadRoutes: func(cfg config.Config) ([]proxy.Route, error) {
 				return loadDaemonProxyRoutes(paths, cfg, storeDB), nil
 			},
-			Publish: srv.Publish,
+			Publish: func(event string, payload any) error {
+				if event == daemon.EventProxyTap {
+					if ev, ok := payload.(daemon.ProxyTapEvent); ok {
+						recordDaemonProxyTap(host.TrafficProxy(), ev)
+					}
+				}
+				return srv.Publish(event, payload)
+			},
 			Log: func(level, msg string) {
 				if logFn != nil {
 					logFn("proxy", level, msg)
@@ -575,8 +590,15 @@ func main() {
 		log.Fatalf("dev0d: register pty handlers: %v", err)
 	}
 	mailWiring := newDaemonMailWiring(host, logFn)
+	if host != nil {
+		host.mailWiring = mailWiring
+		defer host.StopDNS()
+	}
 	if err := mailWiring.Register(srv); err != nil {
 		log.Fatalf("dev0d: register mail fallback handlers: %v", err)
+	}
+	if err := registerRuntimeProviderHandlers(srv, host, logFn); err != nil {
+		log.Fatalf("dev0d: register runtime provider handlers: %v", err)
 	}
 	defer func() { _ = mailWiring.Close() }()
 

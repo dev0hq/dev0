@@ -11,6 +11,7 @@ import (
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/db"
+	"github.com/dev0hq/dev0/internal/httpclient"
 	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/phpmgr"
 	"github.com/dev0hq/dev0/internal/proxy"
@@ -77,14 +78,15 @@ func initRuntimeHost(srv *daemon.Server) (*daemonRuntimeHost, error) {
 		fmt.Fprintf(os.Stderr, "dev0d: metadata store unavailable (tunnels/scheduler disabled): %v\n", dErr)
 	}
 	return &daemonRuntimeHost{
-		mgr:    mgr,
-		logBuf: logBuf,
-		logIdx: logIdx,
-		paths:  paths,
-		db:     storeDB,
-		secret: secrets,
-		sshMgr: sshMgr,
-		sqlMgr: sqlMgr,
+		mgr:          mgr,
+		logBuf:       logBuf,
+		logIdx:       logIdx,
+		paths:        paths,
+		db:           storeDB,
+		secret:       secrets,
+		sshMgr:       sshMgr,
+		sqlMgr:       sqlMgr,
+		trafficProxy: httpclient.NewTrafficProxy(store.Redact),
 	}, nil
 }
 
