@@ -311,7 +311,7 @@ func main() {
 		}
 		var result any
 		if req.Method == "plugin.hello" {
-			result = map[string]any{"protocolVersion": 6, "features": []string{}}
+			result = map[string]any{"protocolVersion": 7, "features": []string{}}
 		} else {
 			var p map[string]string
 			_ = json.Unmarshal(req.Params, &p)

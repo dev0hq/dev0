@@ -21,11 +21,11 @@ func TestSchemaV5RejectedInV10(t *testing.T) {
 	if err := fsutil.WriteAtomicTemp(p.BaseDir, "seed-*.tmp", p.ConfigFile, []byte(payload), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v9.x") {
-		t.Fatalf("expected v5 ValidateFile rejected with upgrade via v9.x, got rep=%+v err=%v", rep, err)
+	if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v10.x") {
+		t.Fatalf("expected v5 ValidateFile rejected with upgrade via v10.x, got rep=%+v err=%v", rep, err)
 	}
-	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-		t.Fatalf("expected v5 Load rejected with upgrade via v9.x, got %v", err)
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+		t.Fatalf("expected v5 Load rejected with upgrade via v10.x, got %v", err)
 	}
 }
 

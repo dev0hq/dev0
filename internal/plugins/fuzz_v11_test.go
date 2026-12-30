@@ -90,28 +90,32 @@ func FuzzPluginProtocolV8(f *testing.F) {
 		<-done
 
 		switch protoVer {
-		case ProtocolVersionV8, ProtocolVersionV7, ProtocolVersionV6:
+		case ProtocolVersionV9, ProtocolVersionV8, ProtocolVersionV7:
 			if err != nil {
-				t.Fatalf("NegotiateProtocolV8 rejected supported version %d: %v", protoVer, err)
+				t.Fatalf("NegotiateProtocolV9 rejected supported version %d: %v", protoVer, err)
 			}
 			if gotVer != protoVer {
-				t.Fatalf("NegotiateProtocolV8 returned %d, want %d", gotVer, protoVer)
+				t.Fatalf("NegotiateProtocolV9 returned %d, want %d", gotVer, protoVer)
+			}
+		case ProtocolVersionV6:
+			if !errors.Is(err, ErrPluginProtocolV6Retired) {
+				t.Fatalf("NegotiateProtocolV9(%d) err = %v, want ErrPluginProtocolV6Retired", protoVer, err)
 			}
 		case ProtocolVersionV5:
 			if !errors.Is(err, ErrPluginProtocolV5Retired) {
-				t.Fatalf("NegotiateProtocolV8(%d) err = %v, want ErrPluginProtocolV5Retired", protoVer, err)
+				t.Fatalf("NegotiateProtocolV9(%d) err = %v, want ErrPluginProtocolV5Retired", protoVer, err)
 			}
 		case ProtocolVersionV4:
 			if !errors.Is(err, ErrPluginProtocolV4Retired) {
-				t.Fatalf("NegotiateProtocolV8(%d) err = %v, want ErrPluginProtocolV4Retired", protoVer, err)
+				t.Fatalf("NegotiateProtocolV9(%d) err = %v, want ErrPluginProtocolV4Retired", protoVer, err)
 			}
 		default:
 			if protoVer <= ProtocolVersionV3 {
 				if !errors.Is(err, ErrPluginProtocolV3Retired) {
-					t.Fatalf("NegotiateProtocolV8(%d) err = %v, want ErrPluginProtocolV3Retired", protoVer, err)
+					t.Fatalf("NegotiateProtocolV9(%d) err = %v, want ErrPluginProtocolV3Retired", protoVer, err)
 				}
 			} else if err == nil {
-				t.Fatalf("NegotiateProtocolV8 accepted unsupported version %d", protoVer)
+				t.Fatalf("NegotiateProtocolV9 accepted unsupported version %d", protoVer)
 			}
 		}
 	})

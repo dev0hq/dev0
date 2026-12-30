@@ -16,23 +16,23 @@ import (
 )
 
 func TestIPCv8NegotiationAndConnVersionLock(t *testing.T) {
-	if ProtocolVersion != 9 || MinProtocolVersion != 8 {
-		t.Fatalf("unexpected IPC v9 constants: ProtocolVersion=%d MinProtocolVersion=%d", ProtocolVersion, MinProtocolVersion)
+	if ProtocolVersion != 10 || MinProtocolVersion != 9 {
+		t.Fatalf("unexpected IPC v10 constants: ProtocolVersion=%d MinProtocolVersion=%d", ProtocolVersion, MinProtocolVersion)
 	}
-	for _, old := range []int{7, 6, 5, 4} {
+	for _, old := range []int{8, 7, 6, 5, 4} {
 		_, err := NegotiateProtocolVersion(old)
-		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v9.x") {
-			t.Fatalf("expected upgrade-via-v9.x error for v%d, got %v", old, err)
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v10.x") {
+			t.Fatalf("expected upgrade-via-v10.x error for v%d, got %v", old, err)
 		}
 	}
-	if _, err := NegotiateConnVersion(9, 8); err == nil {
-		t.Fatal("expected mid-connection version downgrade v9->v8 rejected")
+	if _, err := NegotiateConnVersion(10, 9); err == nil {
+		t.Fatal("expected mid-connection version downgrade v10->v9 rejected")
 	}
-	if _, err := NegotiateConnVersion(8, 9); err == nil {
-		t.Fatal("expected mid-connection version mismatch v8->v9 rejected")
+	if _, err := NegotiateConnVersion(9, 10); err == nil {
+		t.Fatal("expected mid-connection version mismatch v9->v10 rejected")
 	}
-	if v, err := NegotiateConnVersion(0, 8); err != nil || v != 8 {
-		t.Fatalf("expected initial negotiate 0->8, got v=%d err=%v", v, err)
+	if v, err := NegotiateConnVersion(0, 9); err != nil || v != 9 {
+		t.Fatalf("expected initial negotiate 0->9, got v=%d err=%v", v, err)
 	}
 
 	ep := testEndpoint(t, "v8connlock")
@@ -40,7 +40,7 @@ func TestIPCv8NegotiationAndConnVersionLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(ServerConfig{Version: "10.0.0-test", Endpoint: ep})
+	srv := NewServer(ServerConfig{Version: "11.0.0-test", Endpoint: ep})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -53,24 +53,24 @@ func TestIPCv8NegotiationAndConnVersionLock(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	// Lock connection to v8 via hello.
+	// Lock connection to v9 via hello.
 	hello := Frame{
-		Version: 8,
+		Version: 9,
 		Type:    FrameTypeRequest,
 		ID:      "h1",
 		Method:  "hello",
-		Params:  json.RawMessage(`{"clientProtocol":8}`),
+		Params:  json.RawMessage(`{"clientProtocol":9}`),
 	}
 	if err := EncodeFrame(conn, hello); err != nil {
 		t.Fatal(err)
 	}
 	hResp, err := DecodeFrame(conn)
-	if err != nil || hResp.Version != 8 || hResp.Error != nil {
-		t.Fatalf("unexpected v8 hello resp: %+v err=%v", hResp, err)
+	if err != nil || hResp.Version != 9 || hResp.Error != nil {
+		t.Fatalf("unexpected v9 hello resp: %+v err=%v", hResp, err)
 	}
 
-	// Sending a v9 frame on a v8-locked connection must return BAD_VERSION.
-	mismatch := Frame{Version: 9, Type: FrameTypeRequest, ID: "p1", Method: "ping"}
+	// Sending a v10 frame on a v9-locked connection must return BAD_VERSION.
+	mismatch := Frame{Version: 10, Type: FrameTypeRequest, ID: "p1", Method: "ping"}
 	if err := EncodeFrame(conn, mismatch); err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestDBPoolBrokerV3SharedDataPlane(t *testing.T) {
 	if err := client.Call(ctx, "dataplane.status", nil, &rpcStatus); err != nil || !rpcStatus.Owned || rpcStatus.ActivePools != 2 {
 		t.Fatalf("dataplane.status got=%+v err=%v", rpcStatus, err)
 	}
-	hello, err := client.Hello(ctx, HelloParams{ClientProtocol: 8, RequestedCapabilities: []string{"ipc.v8", "streams.credits", "dataplane.v3"}})
+	hello, err := client.Hello(ctx, HelloParams{ClientProtocol: 9, RequestedCapabilities: []string{"ipc.v8", "streams.credits", "dataplane.v3"}})
 	if err != nil || len(hello.MatchedCapabilities) != 3 {
 		t.Fatalf("expected v8 capabilities matched, got %+v err=%v", hello, err)
 	}

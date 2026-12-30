@@ -26,6 +26,7 @@ type PathRoute struct {
 	BindAddress string `json:"bindAddress,omitempty"`
 	Target      string `json:"target,omitempty"`
 	StripPrefix bool   `json:"stripPrefix,omitempty"`
+	H2C         bool   `json:"h2c,omitempty"`
 }
 
 // Route describes a single local virtual host served by the native proxy.
@@ -37,6 +38,8 @@ type Route struct {
 	BindAddress   string      `json:"bindAddress,omitempty"`
 	ProxyPort     int         `json:"proxyPort,omitempty"`
 	PHPPort       int         `json:"phpPort,omitempty"`
+	PHPSocket     string      `json:"phpSocket,omitempty"`
+	H2C           bool        `json:"h2c,omitempty"`
 	TLSEnabled    bool        `json:"tlsEnabled,omitempty"`
 	RedirectHTTPS bool        `json:"redirectHttps,omitempty"`
 	CertFile      string      `json:"certFile,omitempty"`
@@ -177,6 +180,16 @@ func normalizeRoute(r Route) (Route, error) {
 	}
 	if r.PHPPort < 0 || r.PHPPort > 65535 {
 		return Route{}, fmt.Errorf("invalid php port %d", r.PHPPort)
+	}
+	if sock := strings.TrimSpace(r.PHPSocket); sock != "" {
+		network, target, isUnix, sErr := ParseFastCGIAddr(sock)
+		if sErr != nil {
+			return Route{}, fmt.Errorf("invalid phpSocket %q: %w", r.PHPSocket, sErr)
+		}
+		if !isUnix || network != "unix" {
+			return Route{}, fmt.Errorf("invalid phpSocket %q: must be a unix:// or absolute socket path", r.PHPSocket)
+		}
+		r.PHPSocket = "unix://" + target
 	}
 	if r.TLSEnabled && (r.CertFile == "" || r.KeyFile == "") {
 		return Route{}, errors.New("tls enabled route requires both certFile and keyFile")

@@ -105,7 +105,7 @@ func main() {
 		ID:              id,
 		Name:            "V4 Test Plugin",
 		Version:         "1.0.0",
-		ProtocolVersion: plugins.ProtocolVersionV6,
+		ProtocolVersion: plugins.ProtocolVersionV7,
 		Entry:           entryName,
 		SHA256:          hex.EncodeToString(sum[:]),
 		Capabilities:    caps,
@@ -248,7 +248,7 @@ func main() {
 		var result any
 		switch req.Method {
 		case "plugin.hello":
-			result = map[string]any{"protocolVersion": 6, "features": []string{"log:parser", "db:driver:stream"}}
+			result = map[string]any{"protocolVersion": 7, "features": []string{"log:parser", "db:driver:stream"}}
 		case "log.parse":
 			var p struct {
 				Source string   ` + "`json:\"source\"`" + `
@@ -304,7 +304,7 @@ func main() {
 		ID:              id,
 		Name:            "V5 Test Plugin",
 		Version:         "1.0.0",
-		ProtocolVersion: plugins.ProtocolVersionV6,
+		ProtocolVersion: plugins.ProtocolVersionV7,
 		Entry:           entryName,
 		SHA256:          hex.EncodeToString(sum[:]),
 		Capabilities:    caps,
@@ -338,8 +338,8 @@ func TestWave1PluginV5LogsDBStreamAndCLIV3(t *testing.T) {
 		t.Fatalf("StartPlugin: %v", err)
 	}
 	t.Cleanup(func() { _ = pm.api.StopPlugin("v5-demo") })
-	if st.ProtocolVersion != plugins.ProtocolVersionV6 || !slices.Contains(st.Features, "log:parser") {
-		t.Fatalf("expected Start to negotiate v6 and features, got %+v", st)
+	if st.ProtocolVersion != plugins.ProtocolVersionV7 || !slices.Contains(st.Features, "log:parser") {
+		t.Fatalf("expected Start to negotiate v7 and features, got %+v", st)
 	}
 
 	// Logs integration: ListLogParsers + TailLogFile via plugin:v5-demo.
@@ -399,7 +399,7 @@ func TestWave1PluginV5LogsDBStreamAndCLIV3(t *testing.T) {
 	if !ok || err != nil {
 		t.Fatalf("CLI plugin negotiate: ok=%v err=%v", ok, err)
 	}
-	if neg, isNeg := negRes.(PluginNegotiationResult); !isNeg || neg.ProtocolVersion != 6 || !slices.Contains(neg.Features, "db:driver:stream") {
+	if neg, isNeg := negRes.(PluginNegotiationResult); !isNeg || neg.ProtocolVersion != 7 || !slices.Contains(neg.Features, "db:driver:stream") {
 		t.Fatalf("unexpected CLI plugin negotiate result: %#v", negRes)
 	}
 	if _, ok, err := a.RunCLI("plugin", []string{"negotiate"}); !ok || err == nil {

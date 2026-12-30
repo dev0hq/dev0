@@ -223,7 +223,7 @@ func TestLoadRejectsLegacyV1Config(t *testing.T) {
 		if err := os.WriteFile(paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
 			t.Fatalf("expected legacy rejection error for %s, got %v", raw, err)
 		}
 	}
@@ -352,7 +352,7 @@ func TestProxyFastCGIKeepAliveDefaultAndOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Existing v6 config omitting fastCgiKeepAlive should inherit true.
-	omitted := `{"schemaVersion":6,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":8080,"httpsPort":8443}}`
+	omitted := `{"schemaVersion":7,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":8080,"httpsPort":8443}}`
 	if err := os.WriteFile(paths.ConfigFile, []byte(omitted), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestProxyFastCGIKeepAliveDefaultAndOverride(t *testing.T) {
 	}
 
 	// Explicit false must be preserved across save/load.
-	explicitFalse := `{"schemaVersion":6,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":8080,"httpsPort":8443,"fastCgiKeepAlive":false}}`
+	explicitFalse := `{"schemaVersion":7,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":8080,"httpsPort":8443,"fastCgiKeepAlive":false}}`
 	if err := os.WriteFile(paths.ConfigFile, []byte(explicitFalse), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestConfigUpdateChannelPersistenceAndValidation(t *testing.T) {
 		t.Fatalf("expected reloaded updateChannel=%q, got %q", UpdateChannelPrerelease, reloaded.UpdateChannel)
 	}
 	// Migrating v6 config without desktop.updateChannel defaults to stable.
-	v6 := `{"schemaVersion":6,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":80,"httpsPort":443}}`
+	v6 := `{"schemaVersion":7,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":80,"httpsPort":443}}`
 	if err := os.WriteFile(paths.ConfigFile, []byte(v6), 0o600); err != nil {
 		t.Fatal(err)
 	}

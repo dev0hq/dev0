@@ -20,8 +20,8 @@ func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 	}{
 		{
 			name:      "v6 preserves apache and defaults ownMCP/ownPTY/ownDataPlane false",
-			version:   6,
-			payload:   `{"schemaVersion":6,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"apache","httpPort":80,"httpsPort":443},"safety":{"safeModeDefault":false}}`,
+			version:   7,
+			payload:   `{"schemaVersion":7,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"apache","httpPort":80,"httpsPort":443},"safety":{"safeModeDefault":false}}`,
 			wantProxy: "apache",
 		},
 	}
@@ -46,8 +46,8 @@ func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 9 {
-				t.Fatalf("expected schemaVersion 9, got %d", cfg.SchemaVersion)
+			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 10 {
+				t.Fatalf("expected schemaVersion 10, got %d", cfg.SchemaVersion)
 			}
 			if cfg.Proxy.Engine != tc.wantProxy {
 				t.Fatalf("expected proxy.engine %q, got %q", tc.wantProxy, cfg.Proxy.Engine)
@@ -89,13 +89,13 @@ func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 			if err := json.Unmarshal(rawDisk, &doc); err != nil {
 				t.Fatal(err)
 			}
-			if doc["schemaVersion"] != float64(9) {
-				t.Fatalf("expected on-disk schemaVersion 9, got %v", doc["schemaVersion"])
+			if doc["schemaVersion"] != float64(10) {
+				t.Fatalf("expected on-disk schemaVersion 10, got %v", doc["schemaVersion"])
 			}
 		})
 	}
 
-	// Reject < v6 including v5, v4, v3, and v2 with clear upgrade-via-v9.x error.
+	// Reject < v6 including v5, v4, v3, and v2 with clear upgrade-via-v10.x error.
 	for _, legacy := range []string{
 		`{"theme":"dark"}`,
 		`{"schemaVersion":1,"theme":"dark"}`,
@@ -114,11 +114,11 @@ func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 		if err := fsutil.WriteAtomicTemp(p.BaseDir, "legacy-*.tmp", p.ConfigFile, []byte(legacy), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-			t.Fatalf("expected upgrade via v9.x error for %s, got %v", legacy, err)
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+			t.Fatalf("expected upgrade via v10.x error for %s, got %v", legacy, err)
 		}
-		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v9.x") {
-			t.Fatalf("expected ValidateFile upgrade via v9.x error for %s, got rep=%+v err=%v", legacy, rep, err)
+		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v10.x") {
+			t.Fatalf("expected ValidateFile upgrade via v10.x error for %s, got rep=%+v err=%v", legacy, rep, err)
 		}
 	}
 }

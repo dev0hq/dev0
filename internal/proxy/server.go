@@ -62,6 +62,8 @@ type ServerConfig struct {
 	FastCGIKeepAlive  bool
 	FastCGIMaxIdle    int
 	ForceAttemptHTTP2 bool
+	EnableH2C         bool
+	UpstreamH2C       bool
 	UpstreamCAFile    string
 	UpstreamCAPEM     []byte
 	MaxTapBodyBytes   int
@@ -76,6 +78,7 @@ type Server struct {
 	fcgi   *FCGIClient
 	tap    atomic.Pointer[TapFunc]
 	tr     *http.Transport
+	h2cTr  *http.Transport
 
 	mu          sync.Mutex
 	running     bool
@@ -156,6 +159,10 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		return nil, err
 	}
 
+	h2cProtos := new(http.Protocols)
+	h2cProtos.SetHTTP1(false)
+	h2cProtos.SetUnencryptedHTTP2(true)
+
 	s := &Server{
 		cfg:    cfg,
 		routes: rt,
@@ -168,6 +175,15 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 			ForceAttemptHTTP2:     cfg.ForceAttemptHTTP2,
 			MaxIdleConns:          128,
 			MaxIdleConnsPerHost:   32,
+			IdleConnTimeout:       90 * time.Second,
+			ResponseHeaderTimeout: 60 * time.Second,
+		},
+		h2cTr: &http.Transport{
+			Proxy:                 nil,
+			DialContext:           netguard.NewDialContext(10*time.Second, 30*time.Second, true),
+			Protocols:             h2cProtos,
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   16,
 			IdleConnTimeout:       90 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
 		},
@@ -284,10 +300,18 @@ func (s *Server) start(ctx context.Context, allowHTTPFallback bool) (httpOnly bo
 	s.boundHTTPS = ""
 	if httpLn != nil {
 		s.boundHTTP = httpLn.Addr().String()
+		var srvProtos *http.Protocols
+		if s.cfg.EnableH2C {
+			p := new(http.Protocols)
+			p.SetHTTP1(true)
+			p.SetUnencryptedHTTP2(true)
+			srvProtos = p
+		}
 		s.httpSrv = &http.Server{
 			Handler:           s,
 			ReadHeaderTimeout: s.cfg.ReadHeaderTimeout,
 			IdleTimeout:       s.cfg.IdleTimeout,
+			Protocols:         srvProtos,
 		}
 		s.serveErrGrp.Add(1)
 		go func(srv *http.Server, ln net.Listener) {
@@ -351,6 +375,7 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 	s.serveErrGrp.Wait()
 	s.tr.CloseIdleConnections()
+	s.h2cTr.CloseIdleConnections()
 	s.fcgi.CloseIdleConnections()
 	return errors.Join(errs...)
 }

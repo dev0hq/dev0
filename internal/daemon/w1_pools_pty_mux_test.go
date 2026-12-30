@@ -214,20 +214,20 @@ func TestMuxConnBackpressureCloseNoLeakAndVersionEcho(t *testing.T) {
 		t.Fatalf("possible goroutine leak: before=%d after=%d", baseGoroutines, after)
 	}
 
-	// Part B: Verify server echoes negotiated frame version (v8) on all frame types.
+	// Part B: Verify server echoes negotiated frame version (v9) on all frame types.
 	conn, err := Dial(ctx, ep)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
 
-	sendV8 := func(id, method string, params any) Frame {
+	sendV9 := func(id, method string, params any) Frame {
 		t.Helper()
 		req, err := NewRequest(id, method, params)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Version = 8
+		req.Version = 9
 		if err := EncodeFrame(conn, req); err != nil {
 			t.Fatal(err)
 		}
@@ -235,35 +235,35 @@ func TestMuxConnBackpressureCloseNoLeakAndVersionEcho(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.Version != 8 {
-			t.Fatalf("%s echoed version %d, want 8 (frame=%+v)", method, resp.Version, resp)
+		if resp.Version != 9 {
+			t.Fatalf("%s echoed version %d, want 9 (frame=%+v)", method, resp.Version, resp)
 		}
 		return resp
 	}
 
-	sendV8("v8-sub", "subscribe", map[string]any{"topics": []string{"test.ev"}})
+	sendV9("v9-sub", "subscribe", map[string]any{"topics": []string{"test.ev"}})
 	if err := srv.Publish("test.ev", map[string]string{"ok": "1"}); err != nil {
 		t.Fatal(err)
 	}
 	evFrame, err := DecodeFrame(conn)
-	if err != nil || evFrame.Type != FrameTypeEvent || evFrame.Version != 8 {
-		t.Fatalf("expected v8 event frame, got %+v err=%v", evFrame, err)
+	if err != nil || evFrame.Type != FrameTypeEvent || evFrame.Version != 9 {
+		t.Fatalf("expected v9 event frame, got %+v err=%v", evFrame, err)
 	}
 
-	sendV8("v8-open", "stream.open", map[string]any{"streamId": "st-v8", "method": "flood.stream", "params": map[string]any{"n": 2}})
+	sendV9("v9-open", "stream.open", map[string]any{"streamId": "st-v9", "method": "flood.stream", "params": map[string]any{"n": 2}})
 	seenEOF := false
 	for !seenEOF {
 		chFrame, err := DecodeFrame(conn)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if chFrame.Type != FrameTypeStream || chFrame.Version != 8 {
-			t.Fatalf("expected v8 stream frame, got %+v", chFrame)
+		if chFrame.Type != FrameTypeStream || chFrame.Version != 9 {
+			t.Fatalf("expected v9 stream frame, got %+v", chFrame)
 		}
 		seenEOF = chFrame.EOF
 	}
-	sendV8("v8-close", "stream.close", map[string]any{"streamId": "st-v8"})
-	errResp := sendV8("v8-err", "no.such.method", nil)
+	sendV9("v9-close", "stream.close", map[string]any{"streamId": "st-v9"})
+	errResp := sendV9("v9-err", "no.such.method", nil)
 	if errResp.Error == nil || !errors.Is(errResp.Error, errResp.Error) {
 		t.Fatalf("expected error response, got %+v", errResp)
 	}

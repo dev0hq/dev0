@@ -9,10 +9,10 @@ import (
 )
 
 func FuzzIPCv9CreditFlow(f *testing.F) {
-	f.Add(9, 0, 16, 4, []byte(`{"v":9,"type":"request","id":"1","method":"ipc.v9.status"}`))
-	f.Add(8, 9, 1, 10000, []byte(`{"v":9,"type":"request","id":"2","method":"stream.credit","params":{"streamId":"s1","credits":32}}`))
-	f.Add(7, 8, -5, -1, []byte(`{"v":9,"type":"request","id":"3","method":"mcp.hub.v5.status"}`))
-	f.Add(0, 9, 64, 0, []byte(`{"v":7,"type":"request","id":"4","method":"ping"}`))
+	f.Add(10, 0, 16, 4, []byte(`{"v":10,"type":"request","id":"1","method":"ipc.v10.status"}`))
+	f.Add(9, 10, 1, 10000, []byte(`{"v":10,"type":"request","id":"2","method":"stream.credit","params":{"streamId":"s1","credits":32}}`))
+	f.Add(8, 9, -5, -1, []byte(`{"v":10,"type":"request","id":"3","method":"mcp.hub.v5.status"}`))
+	f.Add(0, 10, 64, 0, []byte(`{"v":8,"type":"request","id":"4","method":"ping"}`))
 	f.Add(99, 99, 5000, 10, []byte(`not-json`))
 
 	f.Fuzz(func(t *testing.T, curVer, incVer, initial, grant int, rawJSON []byte) {

@@ -79,12 +79,12 @@ func newV6MockSupervisor(t *testing.T, caps []string, replyProto int, handler fu
 }
 
 func TestPluginProtocolV6NegotiationAndRetirement(t *testing.T) {
-	if PluginProtocolVersion != 8 || MinPluginProtocolVersion != 6 {
+	if PluginProtocolVersion != 9 || MinPluginProtocolVersion != 7 {
 		t.Fatalf("unexpected protocol constants: current=%d min=%d", PluginProtocolVersion, MinPluginProtocolVersion)
 	}
 	ctx := context.Background()
 
-	// v8 manifest accepted and EffectiveProtocolVersion == 8; omitted defaults to 6.
+	// v9 manifest accepted and EffectiveProtocolVersion == 9; omitted defaults to 7.
 	m := PluginManifest{
 		ID:              "v6-ok",
 		Name:            "V6 Stream",
@@ -95,19 +95,19 @@ func TestPluginProtocolV6NegotiationAndRetirement(t *testing.T) {
 		Capabilities:    []string{CapDBDriverStream},
 	}
 	if err := ValidateManifest(m); err != nil {
-		t.Fatalf("ValidateManifest v8: %v", err)
+		t.Fatalf("ValidateManifest v9: %v", err)
 	}
-	if m.EffectiveProtocolVersion() != 8 {
-		t.Fatalf("expected EffectiveProtocolVersion 8, got %d", m.EffectiveProtocolVersion())
+	if m.EffectiveProtocolVersion() != 9 {
+		t.Fatalf("expected EffectiveProtocolVersion 9, got %d", m.EffectiveProtocolVersion())
 	}
 	omitted := m
 	omitted.ProtocolVersion = 0
-	if omitted.EffectiveProtocolVersion() != 6 {
-		t.Fatalf("expected omitted protocolVersion to default to 6, got %d", omitted.EffectiveProtocolVersion())
+	if omitted.EffectiveProtocolVersion() != 7 {
+		t.Fatalf("expected omitted protocolVersion to default to 7, got %d", omitted.EffectiveProtocolVersion())
 	}
 
-	// Negotiate v8, v7, v6 cleanly.
-	for _, want := range []int{ProtocolVersionV8, ProtocolVersionV7, ProtocolVersionV6} {
+	// Negotiate v9, v8, v7 cleanly.
+	for _, want := range []int{ProtocolVersionV9, ProtocolVersionV8, ProtocolVersionV7} {
 		sup, cleanup := newV6MockSupervisor(t, []string{CapDBDriverStream}, want, func(enc *json.Encoder, req RPCRequest) {
 			id := req.ID
 			_ = enc.Encode(RPCResponse{
@@ -178,7 +178,7 @@ func TestPluginProtocolV6IncrementalStreamExceeds1MiB(t *testing.T) {
 	)
 	pad := strings.Repeat("x", payloadSize)
 
-	sup, cleanup := newV6MockSupervisor(t, []string{CapDBDriverStream}, ProtocolVersionV6, func(enc *json.Encoder, req RPCRequest) {
+	sup, cleanup := newV6MockSupervisor(t, []string{CapDBDriverStream}, ProtocolVersionV7, func(enc *json.Encoder, req RPCRequest) {
 		var p DBQueryStreamRequest
 		_ = json.Unmarshal(req.Params, &p)
 		id := req.ID
@@ -265,7 +265,7 @@ func TestPluginProtocolV6StreamGuardsAndLegacyRejection(t *testing.T) {
 	cleanupLegacy()
 
 	// 2. Enforce maxRows cap cleanly.
-	supCap, cleanupCap := newV6MockSupervisor(t, []string{CapDBDriverStream}, ProtocolVersionV6, func(enc *json.Encoder, req RPCRequest) {
+	supCap, cleanupCap := newV6MockSupervisor(t, []string{CapDBDriverStream}, ProtocolVersionV7, func(enc *json.Encoder, req RPCRequest) {
 		var p DBQueryStreamRequest
 		_ = json.Unmarshal(req.Params, &p)
 		id := req.ID
@@ -288,7 +288,7 @@ func TestPluginProtocolV6StreamGuardsAndLegacyRejection(t *testing.T) {
 	cleanupCap()
 
 	// 3. Redact error message in db.query.stream.end.
-	supErr, cleanupErr := newV6MockSupervisor(t, []string{CapDBDriverStream}, ProtocolVersionV6, func(enc *json.Encoder, req RPCRequest) {
+	supErr, cleanupErr := newV6MockSupervisor(t, []string{CapDBDriverStream}, ProtocolVersionV7, func(enc *json.Encoder, req RPCRequest) {
 		var p DBQueryStreamRequest
 		_ = json.Unmarshal(req.Params, &p)
 		id := req.ID

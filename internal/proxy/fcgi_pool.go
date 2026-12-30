@@ -7,11 +7,54 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/netguard"
 )
+
+// ErrUnixSocketUnsupported is returned on platforms where Unix-socket FastCGI dialing is disabled.
+var ErrUnixSocketUnsupported = errors.New("unix-socket fastcgi is not supported on this platform")
+
+// ParseFastCGIAddr classifies a FastCGI target address as either a Unix domain socket
+// ("unix:///path.sock" or absolute "/path.sock") or a TCP host:port address.
+func ParseFastCGIAddr(addr string) (network, target string, isUnix bool, err error) {
+	trimmed := strings.TrimSpace(addr)
+	if trimmed == "" {
+		return "", "", false, errors.New("empty fastcgi address")
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] < 0x20 || trimmed[i] == 0x7f {
+			return "", "", false, errors.New("invalid control character in fastcgi address")
+		}
+	}
+	if strings.HasPrefix(trimmed, "unix://") {
+		sockPath := strings.TrimPrefix(trimmed, "unix://")
+		return validateUnixSocketPath(sockPath)
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		return validateUnixSocketPath(trimmed)
+	}
+	return "tcp", trimmed, false, nil
+}
+
+func validateUnixSocketPath(raw string) (network, target string, isUnix bool, err error) {
+	if raw == "" || !strings.HasPrefix(raw, "/") {
+		return "", "", false, fmt.Errorf("unix fastcgi socket path %q must be absolute", raw)
+	}
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == ".." {
+			return "", "", false, fmt.Errorf("unix fastcgi socket path %q must not contain traversal segments", raw)
+		}
+	}
+	cleaned := path.Clean(raw)
+	if cleaned == "/" || cleaned == "." {
+		return "", "", false, fmt.Errorf("invalid unix fastcgi socket path %q", raw)
+	}
+	return "unix", cleaned, true, nil
+}
 
 const (
 	fcgiKeepConn = 1
@@ -82,9 +125,9 @@ func (c *FCGIClient) acquireConn(ctx context.Context, addr string) (net.Conn, bo
 			_ = conn.Close()
 		}
 	}
-	conn, err := fcgiDialContext(ctx, "tcp", addr)
+	conn, err := dialFastCGI(ctx, addr)
 	if err != nil {
-		return nil, false, fmt.Errorf("dial fastcgi %s: %w", addr, err)
+		return nil, false, err
 	}
 	return conn, false, nil
 }

@@ -25,10 +25,12 @@ const (
 	defaultPluginMaxNoFile    uint64 = 1024
 )
 
-// SandboxLimits configures OS-level memory and process caps for supervised Tier B plugins.
+// SandboxLimits configures OS-level memory, CPU, and process caps for supervised Tier B plugins.
 type SandboxLimits struct {
 	MemoryLimitBytes uint64
 	MaxProcesses     uint32
+	CPULimitPercent  uint32 // 1..100 hard cap (enforced natively on Windows Job Objects)
+	CPUTimeLimitSec  uint64 // optional per-process CPU time cap in seconds (RLIMIT_CPU)
 }
 
 // DefaultSandboxLimits returns safe default resource limits for Tier B plugins.
@@ -87,6 +89,9 @@ func buildDarwinRLimitScript(limits SandboxLimits) string {
 		if kib > 0 {
 			parts = append(parts, fmt.Sprintf("ulimit -d %d 2>/dev/null || true", kib))
 		}
+	}
+	if limits.CPUTimeLimitSec > 0 {
+		parts = append(parts, fmt.Sprintf("ulimit -t %d 2>/dev/null || true", limits.CPUTimeLimitSec))
 	}
 	parts = append(parts, `exec "$@"`)
 	return strings.Join(parts, "; ")
@@ -198,8 +203,8 @@ func (s *Sandbox) Close() error {
 	return s.job.Close()
 }
 
-// ApplySelfRLimitBestEffort applies a best-effort POSIX RLIMIT_DATA memory cap to the current process
-// (usable by plugin worker shims on Linux/macOS; failures are non-fatal).
+// ApplySelfRLimitBestEffort applies best-effort POSIX RLIMIT_DATA and optional RLIMIT_CPU caps
+// to the current process (usable by plugin worker shims on Linux/macOS; failures are non-fatal).
 func ApplySelfRLimitBestEffort(limits SandboxLimits) error {
 	if limits.MemoryLimitBytes == 0 {
 		limits.MemoryLimitBytes = DefaultPluginMemoryCapBytes
@@ -215,15 +220,36 @@ func ApplySelfRLimitBestEffort(limits SandboxLimits) error {
 	if next.Max != 0 && next.Cur > next.Max {
 		next.Cur = next.Max
 	}
-	return syscall.Setrlimit(syscall.RLIMIT_DATA, &next)
+	err := syscall.Setrlimit(syscall.RLIMIT_DATA, &next)
+	if limits.CPUTimeLimitSec > 0 {
+		var cpuCur syscall.Rlimit
+		if gErr := syscall.Getrlimit(syscall.RLIMIT_CPU, &cpuCur); gErr == nil {
+			cpuNext := cpuCur
+			if cpuNext.Cur == 0 || limits.CPUTimeLimitSec < cpuNext.Cur {
+				cpuNext.Cur = limits.CPUTimeLimitSec
+			}
+			if cpuNext.Max != 0 && cpuNext.Cur > cpuNext.Max {
+				cpuNext.Cur = cpuNext.Max
+			}
+			_ = syscall.Setrlimit(syscall.RLIMIT_CPU, &cpuNext)
+		}
+	}
+	return err
 }
 
-// ApplySelfRLimitFromEnv invokes ApplySelfRLimitBestEffort when executing inside a plugin worker
-// process (DEV0_PLUGIN=1), reading caps injected by Supervisor.Start. It is a safe no-op for hosts.
+// ApplySelfNoNewPrivs sets PR_SET_NO_NEW_PRIVS on Linux plugin worker processes (no-op on other POSIX).
+func ApplySelfNoNewPrivs() error {
+	return applySelfNoNewPrivs()
+}
+
+// ApplySelfRLimitFromEnv invokes ApplySelfNoNewPrivs and ApplySelfRLimitBestEffort when executing
+// inside a plugin worker process (DEV0_PLUGIN=1), reading caps injected by Supervisor.Start.
+// It is a safe no-op for hosts.
 func ApplySelfRLimitFromEnv() error {
 	if strings.TrimSpace(os.Getenv("DEV0_PLUGIN")) != "1" {
 		return nil
 	}
+	_ = ApplySelfNoNewPrivs()
 	limits := DefaultSandboxLimits()
 	if raw := strings.TrimSpace(os.Getenv("DEV0_PLUGIN_MEMORY_LIMIT_BYTES")); raw != "" {
 		if parsed, err := strconv.ParseUint(raw, 10, 64); err == nil && parsed > 0 {
@@ -233,6 +259,11 @@ func ApplySelfRLimitFromEnv() error {
 	if raw := strings.TrimSpace(os.Getenv("DEV0_PLUGIN_MAX_PROCESSES")); raw != "" {
 		if parsed, err := strconv.ParseUint(raw, 10, 32); err == nil && parsed > 0 {
 			limits.MaxProcesses = uint32(parsed)
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("DEV0_PLUGIN_CPU_TIME_LIMIT_SEC")); raw != "" {
+		if parsed, err := strconv.ParseUint(raw, 10, 64); err == nil && parsed > 0 {
+			limits.CPUTimeLimitSec = parsed
 		}
 	}
 	return ApplySelfRLimitBestEffort(limits)

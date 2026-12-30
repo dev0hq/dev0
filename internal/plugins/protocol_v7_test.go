@@ -87,18 +87,18 @@ func newV7MockSupervisor(
 }
 
 func TestProtocolV7NegotiationAndRetiresV4(t *testing.T) {
-	if PluginProtocolVersion != 8 || MinPluginProtocolVersion != 6 {
+	if PluginProtocolVersion != 9 || MinPluginProtocolVersion != 7 {
 		t.Fatalf("unexpected protocol constants: current=%d min=%d", PluginProtocolVersion, MinPluginProtocolVersion)
 	}
 	ctx := context.Background()
 
-	for _, want := range []int{ProtocolVersionV8, ProtocolVersionV7, ProtocolVersionV6} {
+	for _, want := range []int{ProtocolVersionV9, ProtocolVersionV8, ProtocolVersionV7} {
 		sup, cleanup := newV7MockSupervisor(t, []string{CapReadSites}, ProtocolVersionV7, func(enc *json.Encoder, req RPCRequest) {
 			var params HelloParams
 			if err := json.Unmarshal(req.Params, &params); err != nil {
 				t.Errorf("decode hello params: %v", err)
 			}
-			if params.ProtocolVersion != 8 || params.MinProtocolVersion != 6 {
+			if params.ProtocolVersion != 9 || params.MinProtocolVersion != 7 {
 				t.Errorf("unexpected hello params: %+v", params)
 			}
 			_ = enc.Encode(RPCResponse{

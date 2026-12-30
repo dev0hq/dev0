@@ -113,9 +113,9 @@ func (mp *managedPlugin) unregisterStream(id string, st *activeDBStream) {
 	mp.streamMu.Unlock()
 }
 
-// NegotiateProtocolV7 delegates to NegotiateProtocolV8 (supports v8/v7/v6, rejects <= v5).
+// NegotiateProtocolV7 delegates to NegotiateProtocolV9 (supports v9/v8/v7, rejects <= v6).
 func (s *Supervisor) NegotiateProtocolV7(ctx context.Context, id string) (int, []string, error) {
-	return s.NegotiateProtocolV8(ctx, id)
+	return s.NegotiateProtocolV9(ctx, id)
 }
 
 func (s *Supervisor) handleDBStreamNotification(mp *managedPlugin, method string, params json.RawMessage) {

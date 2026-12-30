@@ -35,7 +35,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, route Route) {
 		s.serveReverseProxy(w, r, route)
 		return
 	}
-	if route.PHPPort > 0 && (route.Runtime == "php" || looksLikePHPRequest(r.URL.Path)) {
+	if (route.PHPPort > 0 || route.PHPSocket != "") && (route.Runtime == "php" || looksLikePHPRequest(r.URL.Path)) {
 		s.servePHP(w, r, route)
 		return
 	}
@@ -83,6 +83,18 @@ func (s *Server) httpsRedirectURL(r *http.Request) (string, bool) {
 	return "https://" + authority + r.URL.RequestURI(), true
 }
 
+func (s *Server) transportForUpstream(useH2C bool, scheme string) *http.Transport {
+	if scheme == "http" && (useH2C || s.cfg.UpstreamH2C) && s.h2cTr != nil {
+		return s.h2cTr
+	}
+	return s.tr
+}
+
+func isGRPCWebContentType(ct string) bool {
+	lower := strings.ToLower(strings.TrimSpace(ct))
+	return strings.HasPrefix(lower, "application/grpc-web")
+}
+
 func (s *Server) servePathRoute(w http.ResponseWriter, r *http.Request, route Route, pr PathRoute) {
 	scheme := "http"
 	bindAddr := s.effectiveBindAddr(pr.BindAddress)
@@ -96,8 +108,9 @@ func (s *Server) servePathRoute(w http.ResponseWriter, r *http.Request, route Ro
 		Scheme: scheme,
 		Host:   net.JoinHostPort(bindAddr, strconv.Itoa(pr.ProxyPort)),
 	}
+	useH2C := pr.H2C || route.H2C
 	rp := &httputil.ReverseProxy{
-		Transport:     s.tr,
+		Transport:     s.transportForUpstream(useH2C, scheme),
 		FlushInterval: -1,
 		Rewrite: func(prx *httputil.ProxyRequest) {
 			prx.SetURL(target)
@@ -119,6 +132,9 @@ func (s *Server) servePathRoute(w http.ResponseWriter, r *http.Request, route Ro
 			if ip, _, err := net.SplitHostPort(prx.In.RemoteAddr); err == nil {
 				prx.Out.Header.Set("X-Real-IP", ip)
 			}
+			if isGRPCWebContentType(prx.In.Header.Get("Content-Type")) && prx.Out.Header.Get("TE") == "" {
+				prx.Out.Header.Set("TE", "trailers")
+			}
 		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
 			s.logf("path proxy %s%s -> %s error: %v", route.Domain, pr.Prefix, target.Host, proxyErr)
@@ -135,8 +151,8 @@ func (s *Server) serveReverseProxy(w http.ResponseWriter, r *http.Request, route
 		Host:   net.JoinHostPort(bindAddr, strconv.Itoa(route.ProxyPort)),
 	}
 	rp := &httputil.ReverseProxy{
-		Transport:     s.tr,
-		FlushInterval: -1, // immediate flushing for SSE/streaming responses
+		Transport:     s.transportForUpstream(route.H2C, target.Scheme),
+		FlushInterval: -1, // immediate flushing for SSE/gRPC-Web streaming responses
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = pr.In.Host
@@ -148,6 +164,9 @@ func (s *Server) serveReverseProxy(w http.ResponseWriter, r *http.Request, route
 			}
 			if ip, _, err := net.SplitHostPort(pr.In.RemoteAddr); err == nil {
 				pr.Out.Header.Set("X-Real-IP", ip)
+			}
+			if isGRPCWebContentType(pr.In.Header.Get("Content-Type")) && pr.Out.Header.Get("TE") == "" {
+				pr.Out.Header.Set("TE", "trailers")
 			}
 		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
@@ -200,7 +219,10 @@ func (s *Server) servePHP(w http.ResponseWriter, r *http.Request, route Route) {
 		return
 	}
 
-	addr := net.JoinHostPort(s.effectiveBindAddr(route.BindAddress), strconv.Itoa(route.PHPPort))
+	addr := route.PHPSocket
+	if addr == "" {
+		addr = net.JoinHostPort(s.effectiveBindAddr(route.BindAddress), strconv.Itoa(route.PHPPort))
+	}
 	stderr, headersSent, err := s.fcgi.ServeHTTP(w, r, addr, route.DocRoot, scriptFile, scriptName, pathInfo)
 	if stderr != "" {
 		s.logf("fastcgi stderr (%s): %s", route.Domain, stderr)

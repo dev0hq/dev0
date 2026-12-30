@@ -11,7 +11,7 @@ import (
 
 func TestSupervisorDoesNotDowngradeV4OrV5OnInboundEvents(t *testing.T) {
 	// Verify v6/v7/v8 negotiation and no downgrade.
-	for _, proto := range []int{ProtocolVersionV6, ProtocolVersionV7, ProtocolVersionV8} {
+	for _, proto := range []int{ProtocolVersionV7, ProtocolVersionV8, ProtocolVersionV9} {
 		t.Run("proto", func(t *testing.T) {
 			var (
 				mu    sync.Mutex
@@ -164,10 +164,10 @@ func TestSupervisorUITabUpdateValidationAndCapabilityCheck(t *testing.T) {
 		t.Fatal("expected malformed ui.tab.update JSON to be rejected")
 	}
 
-	// Valid ui.tab.update on a v3-initial plugin bumps protocolVersion to v6.
+	// Valid ui.tab.update on a v3-initial plugin bumps protocolVersion to v7.
 	sup.handleInboundNotification(mpBad, MethodUITabUpdate, json.RawMessage(`{"id":"valid-tab","title":"Valid Tab"}`))
-	if st, _ := sup.Status(mpBad.plugin.Manifest.ID); st.ProtocolVersion != ProtocolVersionV6 {
-		t.Fatalf("expected valid ui.tab.update to bump v3 -> v6, got v%d", st.ProtocolVersion)
+	if st, _ := sup.Status(mpBad.plugin.Manifest.ID); st.ProtocolVersion != ProtocolVersionV7 {
+		t.Fatalf("expected valid ui.tab.update to bump v3 -> v7, got v%d", st.ProtocolVersion)
 	}
 	mu.Lock()
 	defer mu.Unlock()

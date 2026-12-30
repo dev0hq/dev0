@@ -20,10 +20,12 @@ const (
 	DefaultPluginMaxProcesses uint32 = 8
 )
 
-// SandboxLimits configures OS-level memory and process caps for supervised Tier B plugins.
+// SandboxLimits configures OS-level memory, CPU, and process caps for supervised Tier B plugins.
 type SandboxLimits struct {
 	MemoryLimitBytes uint64
 	MaxProcesses     uint32
+	CPULimitPercent  uint32 // 1..100 hard cap on Windows Job Object when non-zero
+	CPUTimeLimitSec  uint64 // optional per-process CPU time cap in seconds when non-zero
 }
 
 // DefaultSandboxLimits returns safe default resource limits for Tier B plugins.
@@ -63,6 +65,12 @@ func NewSandbox(limits SandboxLimits) (*Sandbox, error) {
 	info.ProcessMemoryLimit = uintptr(limits.MemoryLimitBytes)
 	info.JobMemoryLimit = uintptr(limits.MemoryLimitBytes)
 
+	if limits.CPUTimeLimitSec > 0 {
+		info.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_PROCESS_TIME
+		// Windows measures job time limits in 100-nanosecond ticks.
+		info.BasicLimitInformation.PerProcessUserTimeLimit = int64(limits.CPUTimeLimitSec) * 10_000_000
+	}
+
 	_, err = windows.SetInformationJobObject(
 		h,
 		windows.JobObjectExtendedLimitInformation,
@@ -72,6 +80,28 @@ func NewSandbox(limits SandboxLimits) (*Sandbox, error) {
 	if err != nil {
 		_ = windows.CloseHandle(h)
 		return nil, fmt.Errorf("configure plugin sandbox job limits: %w", err)
+	}
+	if limits.CPULimitPercent > 0 && limits.CPULimitPercent <= 100 {
+		var cpuInfo struct {
+			ControlFlags uint32
+			CpuRate      uint32
+		}
+		const (
+			jobObjectCPURateControlEnable  uint32 = 0x1
+			jobObjectCPURateControlHardCap uint32 = 0x4
+		)
+		cpuInfo.ControlFlags = jobObjectCPURateControlEnable | jobObjectCPURateControlHardCap
+		cpuInfo.CpuRate = limits.CPULimitPercent * 100
+		_, err = windows.SetInformationJobObject(
+			h,
+			windows.JobObjectCpuRateControlInformation,
+			uintptr(unsafe.Pointer(&cpuInfo)),
+			uint32(unsafe.Sizeof(cpuInfo)),
+		)
+		if err != nil {
+			_ = windows.CloseHandle(h)
+			return nil, fmt.Errorf("configure plugin sandbox CPU rate cap: %w", err)
+		}
 	}
 	return &Sandbox{handle: h, limits: limits}, nil
 }
@@ -177,3 +207,6 @@ func ApplySelfRLimitBestEffort(_ SandboxLimits) error { return nil }
 
 // ApplySelfRLimitFromEnv is a no-op on Windows where Job Object memory limits are enforced instead.
 func ApplySelfRLimitFromEnv() error { return nil }
+
+// ApplySelfNoNewPrivs is a no-op on Windows (Linux PR_SET_NO_NEW_PRIVS equivalent).
+func ApplySelfNoNewPrivs() error { return nil }
