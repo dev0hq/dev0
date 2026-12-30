@@ -13,6 +13,7 @@ const maxProtoSourceBytes = 256 << 10
 var (
 	protoPkgRe     = regexp.MustCompile(`^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;`)
 	protoFieldRe   = regexp.MustCompile(`^\s*(repeated|optional|required)?\s*([A-Za-z_][A-Za-z0-9_.]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\d+)\b`)
+	protoMapRe     = regexp.MustCompile(`^\s*map\s*<\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z_][A-Za-z0-9_.]*)\s*>\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\d+)\b`)
 	protoEnumValRe = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(-?\d+)\b`)
 	protoRPCRe     = regexp.MustCompile(`^\s*rpc\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*(stream\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*\)\s*returns\s*\(\s*(stream\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*\)`)
 )
@@ -23,6 +24,9 @@ type ProtoFieldDef struct {
 	Type     string `json:"type"`
 	Number   uint64 `json:"number"`
 	Repeated bool   `json:"repeated,omitempty"`
+	Oneof    string `json:"oneof,omitempty"`
+	MapKey   string `json:"mapKey,omitempty"`
+	MapValue string `json:"mapValue,omitempty"`
 }
 
 // ProtoMessageDef describes one message type from a .proto schema.
@@ -207,7 +211,26 @@ func ParseProtoSchema(source string) (*GRPCProtoSchema, error) {
 		if len(stack) > 0 {
 			top := stack[len(stack)-1]
 			if top.kind == "message" || top.kind == "oneof" {
-				if m := protoFieldRe.FindStringSubmatch(line); len(m) == 5 {
+				oneofName := ""
+				if top.kind == "oneof" {
+					oneofName = top.name
+				}
+				if mm := protoMapRe.FindStringSubmatch(line); len(mm) == 5 && top.kind == "message" {
+					num, err := strconv.ParseUint(mm[4], 10, 64)
+					if err == nil && num > 0 {
+						fullMsg := currentFull()
+						def := schema.Messages[fullMsg]
+						def.Fields = append(def.Fields, ProtoFieldDef{
+							Name:     mm[3],
+							Type:     "map<" + mm[1] + "," + mm[2] + ">",
+							Number:   num,
+							Repeated: true,
+							MapKey:   mm[1],
+							MapValue: mm[2],
+						})
+						schema.Messages[fullMsg] = def
+					}
+				} else if m := protoFieldRe.FindStringSubmatch(line); len(m) == 5 {
 					num, err := strconv.ParseUint(m[4], 10, 64)
 					if err == nil && num > 0 {
 						fullMsg := currentFull()
@@ -217,6 +240,7 @@ func ParseProtoSchema(source string) (*GRPCProtoSchema, error) {
 							Type:     m[2],
 							Number:   num,
 							Repeated: m[1] == "repeated",
+							Oneof:    oneofName,
 						})
 						schema.Messages[fullMsg] = def
 					}

@@ -19,8 +19,8 @@ func TestWorkspaceManifestV5RetiredAndOverlayHelpers(t *testing.T) {
 		{"v1 rejected", `{"schemaVersion":1,"name":"old"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, err := ParseWorkspaceManifestV5([]byte(tc.raw)); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-				t.Fatalf("expected upgrade via v9.x error for %s, got %v", tc.raw, err)
+			if _, _, err := ParseWorkspaceManifestV5([]byte(tc.raw)); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+				t.Fatalf("expected upgrade via v10.x error for %s, got %v", tc.raw, err)
 			}
 		})
 	}
@@ -43,7 +43,7 @@ func TestWorkspaceManifestV5RetiredAndOverlayHelpers(t *testing.T) {
 	if err := os.WriteFile(wsPath, []byte(`{"schemaVersion":5,"name":"mig-app","domain":"mig.test"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := MigrateWorkspaceFileV5(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+	if err := MigrateWorkspaceFileV5(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
 		t.Fatalf("expected MigrateWorkspaceFileV5 to reject v5, got %v", err)
 	}
 }

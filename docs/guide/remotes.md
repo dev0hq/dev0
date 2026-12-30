@@ -49,9 +49,9 @@ Each devbox can declare local-to-remote port forwards (`tunnels`):
 - **Conflict detection & port bounds:** detects duplicate `(bindAddr, localPort)` bindings and enforces `1–65535`.
 - **Opt-in `allowAutoTunnel`:** when `remotes.allowAutoTunnel: true` in `config.json`, trusted non-production devbox tunnels start on attach and surface active tunneled DB/Redis endpoints directly in **Databases** and **Redis**. Production devboxes always require interactive confirmation.
 
-## Configuration (`config.json` v9 & `.dev0.json` v9)
+## Configuration (`config.json` v10 & `.dev0.json` v10)
 
-Global defaults in `%AppData%\dev0\config.json` (`schemaVersion: 9`):
+Global defaults in `%AppData%\dev0\config.json` (`schemaVersion: 10`):
 
 ```json
 {
@@ -62,7 +62,7 @@ Global defaults in `%AppData%\dev0\config.json` (`schemaVersion: 9`):
 }
 ```
 
-Workspace binding inside `<project>\.dev0.json` (`schemaVersion: 9`) lands untrusted on sync until SHA-256 approved:
+Workspace binding inside `<project>\.dev0.json` (`schemaVersion: 10`) lands untrusted on sync until SHA-256 approved:
 
 ```json
 {

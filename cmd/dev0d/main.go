@@ -2,37 +2,46 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/db"
+	"github.com/dev0hq/dev0/internal/httpclient"
 	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/proxy"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/ssh"
 	"github.com/dev0hq/dev0/internal/store"
+	"github.com/dev0hq/dev0/internal/vhosts"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=...".
 var version = "10.0.0-dev"
 
 type daemonRuntimeHost struct {
-	mgr    *services.Manager
-	logBuf *logs.RingBuffer
-	logIdx *logs.SessionIndex
-	paths  config.Paths
-	db     *store.DB
-	secret store.SecretStore
-	sshMgr *ssh.Manager
-	sqlMgr *db.Manager
+	mgr          *services.Manager
+	logBuf       *logs.RingBuffer
+	logIdx       *logs.SessionIndex
+	paths        config.Paths
+	db           *store.DB
+	secret       store.SecretStore
+	sshMgr       *ssh.Manager
+	sqlMgr       *db.Manager
+	tpMu         sync.Mutex
+	trafficProxy *httpclient.TrafficProxy
+	dnsMu        sync.Mutex
+	dnsSrv       *vhosts.DNSServer
+	mailWiring   *DaemonMailWiring
 }
 
 type dev0TunnelHook struct {
@@ -223,6 +232,77 @@ func (h *daemonRuntimeHost) QueryLogsV2(opts logs.QueryV2Options) ([]logs.Entry,
 	return h.logIdx.QueryV2(opts)
 }
 
+type daemonOwnershipTargets struct {
+	proxyOwner  *daemon.ProxyOwner
+	tunnelOwner *daemon.TunnelOwner
+	schedOwner  *daemon.SchedulerOwner
+	ptyMux      *daemon.PTYMux
+	dataPlane   *daemon.DataPlaneBroker
+	mcpWiring   *DaemonMCPWiring
+	logFn       services.LogSink
+}
+
+func (t *daemonOwnershipTargets) apply(cfg config.Config) {
+	enabled := cfg.Daemon.Enabled
+	if t.proxyOwner != nil {
+		t.proxyOwner.SetOwned(enabled && cfg.Daemon.OwnProxy)
+	}
+	if t.tunnelOwner != nil {
+		t.tunnelOwner.SetOwned(enabled && cfg.Daemon.OwnTunnels)
+	}
+	if t.schedOwner != nil {
+		t.schedOwner.SetOwned(enabled && cfg.Daemon.OwnScheduler)
+	}
+	if t.ptyMux != nil {
+		t.ptyMux.SetEnabled(enabled && cfg.Daemon.OwnPTY)
+	}
+	if t.dataPlane != nil {
+		t.dataPlane.SetOwned(enabled && cfg.Daemon.OwnDataPlane)
+	}
+	if t.mcpWiring != nil && t.mcpWiring.Hub != nil {
+		t.mcpWiring.Hub.SetOwned(enabled && cfg.Daemon.OwnMCP)
+	}
+}
+
+func (t *daemonOwnershipTargets) reload(rCtx context.Context, cfg config.Config, proxyHooks *daemon.LiveProxyHooks) map[string]any {
+	t.apply(cfg)
+	enabled := cfg.Daemon.Enabled
+	if proxyHooks != nil {
+		if enabled && cfg.Daemon.OwnProxy {
+			_, _ = proxyHooks.Reload(rCtx)
+		} else {
+			_ = proxyHooks.Stop(rCtx)
+		}
+	}
+	if t.mcpWiring != nil && t.mcpWiring.Hub != nil {
+		if enabled && cfg.Daemon.OwnMCP {
+			if !t.mcpWiring.Hub.Status().Running {
+				mode := resolveDaemonMCPMode(cfg)
+				if _, tok, startErr := t.mcpWiring.Hub.Start(mode, 0); startErr != nil {
+					if t.logFn != nil {
+						t.logFn("mcp", "warn", fmt.Sprintf("daemon mcp hub start on reload failed: %v", store.Redact(startErr.Error())))
+					}
+				} else {
+					t.mcpWiring.setToken(tok)
+				}
+			}
+		} else {
+			if t.mcpWiring.Hub.Status().Running {
+				_ = t.mcpWiring.Hub.Stop()
+			}
+			t.mcpWiring.setToken("")
+		}
+	}
+	return map[string]any{
+		"ownProxy":     enabled && cfg.Daemon.OwnProxy,
+		"ownTunnels":   enabled && cfg.Daemon.OwnTunnels,
+		"ownScheduler": enabled && cfg.Daemon.OwnScheduler,
+		"ownPty":       enabled && cfg.Daemon.OwnPTY,
+		"ownMcp":       enabled && cfg.Daemon.OwnMCP,
+		"ownDataPlane": t.dataPlane != nil && t.dataPlane.IsOwned(),
+	}
+}
+
 func main() {
 	socketPath := flag.String("socket", "", "override per-user IPC endpoint path (Named Pipe on Windows, Unix socket elsewhere)")
 	showVersion := flag.Bool("version", false, "print dev0d version and exit")
@@ -338,9 +418,9 @@ func main() {
 	if pErr == nil {
 		if cfg, cErr := config.Load(cfgPaths); cErr == nil {
 			initCfg = cfg
-			ownProxy = cfg.Daemon.OwnProxy
-			ownTunnels = cfg.Daemon.OwnTunnels
-			ownScheduler = cfg.Daemon.OwnScheduler
+			ownProxy = cfg.Daemon.Enabled && cfg.Daemon.OwnProxy
+			ownTunnels = cfg.Daemon.Enabled && cfg.Daemon.OwnTunnels
+			ownScheduler = cfg.Daemon.Enabled && cfg.Daemon.OwnScheduler
 			ownPTY = cfg.Daemon.Enabled && cfg.Daemon.OwnPTY
 			ownMCP = cfg.Daemon.Enabled && cfg.Daemon.OwnMCP
 			ownDataPlane = cfg.Daemon.Enabled && cfg.Daemon.OwnDataPlane
@@ -372,27 +452,11 @@ func main() {
 			})
 		}
 	}
-	var (
-		proxyOwner  *daemon.ProxyOwner
-		tunnelOwner *daemon.TunnelOwner
-		schedOwner  *daemon.SchedulerOwner
-		mcpWiring   *DaemonMCPWiring
-	)
-	applyOwnership := func(cfg config.Config) {
-		if proxyOwner != nil {
-			proxyOwner.SetOwned(cfg.Daemon.OwnProxy)
-		}
-		if tunnelOwner != nil {
-			tunnelOwner.SetOwned(cfg.Daemon.OwnTunnels)
-		}
-		if schedOwner != nil {
-			schedOwner.SetOwned(cfg.Daemon.OwnScheduler)
-		}
-		dataPlane.SetOwned(cfg.Daemon.Enabled && cfg.Daemon.OwnDataPlane)
-		if mcpWiring != nil && mcpWiring.Hub != nil {
-			mcpWiring.Hub.SetOwned(cfg.Daemon.Enabled && cfg.Daemon.OwnMCP)
-		}
+	ownership := &daemonOwnershipTargets{
+		dataPlane: dataPlane,
+		logFn:     logFn,
 	}
+	applyOwnership := ownership.apply
 	refreshOwnership := func() (config.Config, error) {
 		if host != nil {
 			cfgPaths = host.paths
@@ -423,7 +487,14 @@ func main() {
 			LoadRoutes: func(cfg config.Config) ([]proxy.Route, error) {
 				return loadDaemonProxyRoutes(paths, cfg, storeDB), nil
 			},
-			Publish: srv.Publish,
+			Publish: func(event string, payload any) error {
+				if event == daemon.EventProxyTap {
+					if ev, ok := payload.(daemon.ProxyTapEvent); ok {
+						recordDaemonProxyTap(host.TrafficProxy(), ev)
+					}
+				}
+				return srv.Publish(event, payload)
+			},
 			Log: func(level, msg string) {
 				if logFn != nil {
 					logFn("proxy", level, msg)
@@ -441,29 +512,21 @@ func main() {
 	if proxyHooks != nil {
 		proxyHook = proxyHooks
 	}
-	proxyOwner = daemon.NewProxyOwner(ownProxy, proxyHook)
-	tunnelOwner = daemon.NewTunnelOwner(ownTunnels, tunnelHook)
-	schedOwner = daemon.NewSchedulerOwner(ownScheduler, jobTrigger)
+	proxyOwner := daemon.NewProxyOwner(ownProxy, proxyHook)
+	tunnelOwner := daemon.NewTunnelOwner(ownTunnels, tunnelHook)
+	schedOwner := daemon.NewSchedulerOwner(ownScheduler, jobTrigger)
+	ownership.proxyOwner = proxyOwner
+	ownership.tunnelOwner = tunnelOwner
+	ownership.schedOwner = schedOwner
 	if err := srv.Register("daemon.config.reload", func(rCtx context.Context, _ json.RawMessage) (any, error) {
-		cfg, rErr := refreshOwnership()
+		if host != nil {
+			cfgPaths = host.paths
+		}
+		cfg, rErr := config.Load(cfgPaths)
 		if rErr != nil {
 			return nil, rErr
 		}
-		if proxyHooks != nil {
-			if cfg.Daemon.OwnProxy && cfg.Daemon.Enabled {
-				_, _ = proxyHooks.Reload(rCtx)
-			} else {
-				_ = proxyHooks.Stop(rCtx)
-			}
-		}
-		res := map[string]any{
-			"ownProxy":     cfg.Daemon.OwnProxy,
-			"ownTunnels":   cfg.Daemon.OwnTunnels,
-			"ownScheduler": cfg.Daemon.OwnScheduler,
-			"ownPty":       cfg.Daemon.Enabled && cfg.Daemon.OwnPTY,
-			"ownMcp":       cfg.Daemon.Enabled && cfg.Daemon.OwnMCP,
-			"ownDataPlane": dataPlane.IsOwned(),
-		}
+		res := ownership.reload(rCtx, cfg, proxyHooks)
 		_ = srv.Publish("daemon.ownership.reloaded", res)
 		return res, nil
 	}); err != nil {
@@ -490,10 +553,11 @@ func main() {
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v6 handlers: %v", err)
 	}
-	mcpWiring, err = wireDaemonMCPFromRuntime(srv, ownMCP, version, initCfg, host, logFn)
+	mcpWiring, err := wireDaemonMCPFromRuntime(srv, ownMCP, version, initCfg, host, logFn)
 	if err != nil {
 		log.Fatalf("dev0d: wire mcp v4: %v", err)
 	}
+	ownership.mcpWiring = mcpWiring
 	defer func() { _ = mcpWiring.Close() }()
 	if err := daemon.RegisterIPCv7Handlers(srv, daemon.IPCv7Deps{
 		Hub:    winHub,
@@ -510,13 +574,63 @@ func main() {
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v8 handlers: %v", err)
 	}
+	if err := daemon.RegisterIPCv9Handlers(srv, daemon.IPCv9Deps{
+		Hub:       winHub,
+		Broker:    broker,
+		DataPlane: dataPlane,
+		MCP:       mcpWiring.Handler,
+	}); err != nil {
+		log.Fatalf("dev0d: register ipc v9 handlers: %v", err)
+	}
+	if err := daemon.RegisterIPCv10Handlers(srv, daemon.IPCv10Deps{
+		Hub:       winHub,
+		Broker:    broker,
+		DataPlane: dataPlane,
+		MCP:       mcpWiring.Handler,
+	}); err != nil {
+		log.Fatalf("dev0d: register ipc v10 handlers: %v", err)
+	}
+	var cdcResolver CDCHandleResolver
+	if dpExec != nil && host != nil && host.sqlMgr != nil {
+		cdcResolver = func(_ context.Context, connID, _ string) (*sql.DB, string, func(), error) {
+			conn, pw, rErr := dpExec.resolveSQLConn(connID, "")
+			if rErr != nil {
+				return nil, "", nil, rErr
+			}
+			handle, release, hErr := host.sqlMgr.AcquireHandle(conn, pw)
+			if hErr != nil {
+				return nil, "", nil, scrubDPErr(hErr, pw)
+			}
+			return handle, "", release, nil
+		}
+	}
+	cdcReg, err := RegisterCDCStreamHandlers(srv, CDCWiringOptions{
+		Resolver: cdcResolver,
+	})
+	if err != nil {
+		log.Fatalf("dev0d: register cdc stream handlers: %v", err)
+	}
+	defer cdcReg.Close()
 	ptyMux := daemon.NewPTYMux(nil, srv)
+	ownership.ptyMux = ptyMux
 	ptyMux.StartReaper(time.Minute)
 	ptyMux.SetEnabled(ownPTY)
 	defer ptyMux.CloseAll()
 	if err := daemon.RegisterPTYHandlers(srv, ptyMux); err != nil {
 		log.Fatalf("dev0d: register pty handlers: %v", err)
 	}
+	mailWiring := newDaemonMailWiring(host, logFn)
+	if host != nil {
+		host.mailWiring = mailWiring
+		defer host.StopDNS()
+	}
+	if err := mailWiring.Register(srv); err != nil {
+		log.Fatalf("dev0d: register mail fallback handlers: %v", err)
+	}
+	if err := registerRuntimeProviderHandlers(srv, host, logFn); err != nil {
+		log.Fatalf("dev0d: register runtime provider handlers: %v", err)
+	}
+	defer func() { _ = mailWiring.Close() }()
 
 	fmt.Fprintf(os.Stderr, "dev0d %s listening on %s (ipc v%d)\n", version, endpoint, daemon.ProtocolVersion)
 	if err := srv.Serve(ctx, ln); err != nil {

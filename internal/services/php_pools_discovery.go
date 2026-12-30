@@ -16,14 +16,40 @@ import (
 	"github.com/dev0hq/dev0/internal/winproc"
 )
 
-const homebrewPHPRoot = "/opt/homebrew/opt"
+var homebrewPHPRoots = []string{
+	"/opt/homebrew/opt",
+	"/usr/local/opt",
+	"/home/linuxbrew/.linuxbrew/opt",
+}
 
 func isPHPFPMBinary(p string) bool {
 	return strings.HasPrefix(strings.ToLower(filepath.Base(strings.TrimSpace(p))), "php-fpm")
 }
 
-// DiscoverHomebrewPHPBins returns existing Homebrew PHP bin/sbin directories (newest first).
-func DiscoverHomebrewPHPBins() []string { return discoverHomebrewPHPBinsIn(homebrewPHPRoot) }
+// DiscoverHomebrewPHPBins returns existing Homebrew and Linuxbrew PHP bin/sbin directories (newest first).
+func DiscoverHomebrewPHPBins() []string {
+	roots := append([]string(nil), homebrewPHPRoots...)
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		roots = append(roots, filepath.Join(home, ".linuxbrew", "opt"))
+	}
+	return discoverHomebrewPHPBinsInRoots(roots)
+}
+
+func discoverHomebrewPHPBinsInRoots(roots []string) []string {
+	seen := make(map[string]struct{})
+	var dirs []string
+	for _, root := range roots {
+		for _, d := range discoverHomebrewPHPBinsIn(root) {
+			if _, dup := seen[d]; dup {
+				continue
+			}
+			seen[d] = struct{}{}
+			dirs = append(dirs, d)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(dirs)))
+	return dirs
+}
 
 func discoverHomebrewPHPBinsIn(root string) []string {
 	var dirs []string

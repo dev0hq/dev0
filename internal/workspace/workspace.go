@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -46,6 +47,16 @@ type DoctorReport struct {
 	ExtraEnvKeys   []string        `json:"extraEnvKeys,omitempty"`
 }
 
+func workspaceSourceVersion(raw []byte) int {
+	var hdr struct {
+		SchemaVersion int `json:"schemaVersion"`
+	}
+	if err := json.Unmarshal(raw, &hdr); err != nil {
+		return 0
+	}
+	return hdr.SchemaVersion
+}
+
 // Inspect loads manifest, lockfile, and fail-closed trust status for projectDir.
 func Inspect(projectDir string, trust *TrustStore) (Inspection, error) {
 	canon, err := CanonicalProjectPath(projectDir)
@@ -56,15 +67,16 @@ func Inspect(projectDir string, trust *TrustStore) (Inspection, error) {
 		Path:  canon,
 		Trust: TrustStatus{Path: canon, Trusted: false, Reason: "trust store unavailable"},
 	}
-	manifest, needsMigration, err := config.LoadWorkspaceManifestV8(canon)
+	manifest, needsMigration, err := config.LoadWorkspaceManifestV9(canon)
 	if err != nil {
 		return res, err
 	}
 	if manifest != nil {
 		res.HasManifest = true
 		res.NeedsMigration = needsMigration
-		res.Manifest = manifest
-		if raw, rerr := fsutil.ReadFileCapped(filepath.Join(canon, ".dev0.json"), maxEnvFileBytes); rerr == nil {
+		res.Manifest = manifest.ToV8()
+		if raw, rerr := fsutil.ReadFileCapped(filepath.Join(canon, config.WorkspaceManifestFilename), maxEnvFileBytes); rerr == nil {
+			res.NeedsMigration = workspaceSourceVersion(raw) < config.WorkspaceSchemaVersionV8
 			if notices, nerr := config.CheckWorkspaceDeprecations(raw); nerr == nil && len(notices) > 0 {
 				res.Deprecations = notices
 			}
@@ -103,7 +115,7 @@ func Validate(projectDir string) error {
 	if err != nil {
 		return err
 	}
-	manifest, _, err := config.LoadWorkspaceManifest(canon)
+	manifest, _, err := config.LoadWorkspaceManifestV9(canon)
 	if err != nil {
 		return err
 	}
@@ -132,7 +144,7 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 		}
 	}
 
-	manifest, needsMigration, err := config.LoadWorkspaceManifestV8(canon)
+	manifest, _, err := config.LoadWorkspaceManifestV9(canon)
 	currentSHA := ""
 	switch {
 	case err != nil:
@@ -145,13 +157,21 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 		} else {
 			currentSHA = sha
 		}
-		if needsMigration {
+		sourceVer := config.WorkspaceSchemaVersionV9
+		var rawManifest []byte
+		if raw, rerr := fsutil.ReadFileCapped(filepath.Join(canon, config.WorkspaceManifestFilename), maxEnvFileBytes); rerr == nil {
+			rawManifest = raw
+			if v := workspaceSourceVersion(raw); v > 0 {
+				sourceVer = v
+			}
+		}
+		if sourceVer < config.WorkspaceSchemaVersionV8 {
 			addCheck("manifest", "warn", "manifest uses legacy format; run migrate to upgrade to schemaVersion 8")
 		} else {
-			addCheck("manifest", "ok", "valid schemaVersion 8 manifest")
+			addCheck("manifest", "ok", fmt.Sprintf("valid schemaVersion %d manifest", sourceVer))
 		}
-		if raw, rerr := fsutil.ReadFileCapped(filepath.Join(canon, ".dev0.json"), maxEnvFileBytes); rerr == nil {
-			if notices, nerr := config.CheckWorkspaceDeprecations(raw); nerr == nil {
+		if rawManifest != nil {
+			if notices, nerr := config.CheckWorkspaceDeprecations(rawManifest); nerr == nil {
 				for _, n := range notices {
 					addCheck("deprecation", "warn", fmt.Sprintf("[%s] %s (removed in %s): %s", n.Code, n.Subject, n.RemoveIn, n.MigrationHint))
 				}

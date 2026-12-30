@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,9 @@ type updaterRuntimeState struct {
 	signatureFailed bool
 	recoveryHint    string
 	provider        *dynamicUpdaterProvider
+	pendingRelease  *updater.Release
+	stagedCoUpdate  *stagedCoUpdateState
+	coUpdateFailed  bool
 }
 
 var (
@@ -366,6 +370,7 @@ func (a *App) initUpdater(w *application.App) {
 	w.Event.On(updater.EventUpdateAvailable, func(e *application.CustomEvent) {
 		if rel, ok := decodeReleaseEvent(e); ok {
 			a.clearUpdaterError()
+			a.setPendingUpdateRelease(&rel)
 			a.setCachedUpdateRelease(rel.Version, rel.Notes)
 			a.log("updater", "info", fmt.Sprintf("update available: %s", rel.Version))
 			a.emitEvent("shell:update-available", map[string]any{
@@ -378,6 +383,7 @@ func (a *App) initUpdater(w *application.App) {
 	})
 	w.Event.On(updater.EventNoUpdate, func(_ *application.CustomEvent) {
 		a.clearUpdaterError()
+		a.setPendingUpdateRelease(nil)
 		a.setCachedUpdateRelease("", "")
 	})
 	w.Event.On(updater.EventDownloadProgress, func(e *application.CustomEvent) {
@@ -385,6 +391,9 @@ func (a *App) initUpdater(w *application.App) {
 	})
 	w.Event.On(updater.EventUpdateReady, func(e *application.CustomEvent) {
 		a.clearUpdaterError()
+		if rel, ok := decodeReleaseEvent(e); ok {
+			a.setPendingUpdateRelease(&rel)
+		}
 		a.emitEvent("shell:update-ready", e.Data)
 		a.Notify("dev0-alert", "dev0 update ready", "Restart dev0 to finish installing the update.")
 	})
@@ -481,6 +490,7 @@ func (a *App) SetUpdateChannel(channel string) (UpdateStatus, error) {
 	updaterStateMu.Lock()
 	rt.channel = normChannel
 	updaterStateMu.Unlock()
+	a.setPendingUpdateRelease(nil)
 	a.setCachedUpdateRelease("", "")
 	a.clearUpdaterError()
 
@@ -526,12 +536,14 @@ func (a *App) CheckForUpdates() (UpdateStatus, error) {
 	st.SignatureFailed = false
 	st.RecoveryHint = ""
 	if rel != nil {
+		a.setPendingUpdateRelease(rel)
 		a.setCachedUpdateRelease(rel.Version, rel.Notes)
 		st.Available = true
 		st.LatestVersion = rel.Version
 		st.Notes = rel.Notes
 		a.log("updater", "info", fmt.Sprintf("update available: %s", rel.Version))
 	} else {
+		a.setPendingUpdateRelease(nil)
 		a.setCachedUpdateRelease("", "")
 		st.Available = false
 		st.LatestVersion = ""
@@ -541,13 +553,18 @@ func (a *App) CheckForUpdates() (UpdateStatus, error) {
 	return st, nil
 }
 
-// InstallUpdate downloads, verifies, and stages the pending update release.
+// InstallUpdate downloads, verifies, and stages the pending update release,
+// including the paired dev0d binary when manifest.json advertises metadata.coUpdate.
 func (a *App) InstallUpdate() error {
 	w, _ := a.getWails()
 	if w == nil || w.Updater == nil {
 		return fmt.Errorf("updater unavailable")
 	}
-	ctx, cancel := context.WithTimeout(a.stopCtx, 5*time.Minute)
+	baseCtx := a.stopCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 5*time.Minute)
 	defer cancel()
 	if err := w.Updater.DownloadAndInstall(ctx); err != nil {
 		sigFailed, hint := classifyUpdateError(err.Error())
@@ -560,31 +577,73 @@ func (a *App) InstallUpdate() error {
 		a.log("updater", "err", fmt.Sprintf("update install failed: %v", err))
 		return err
 	}
+	if err := a.stageCoUpdateForPending(ctx, w.Updater.DownloadedPath(), nil, false); err != nil {
+		a.clearStagedCoUpdate()
+		a.setCoUpdateFailed(true)
+		sigFailed, hint := classifyUpdateError(err.Error())
+		a.setUpdaterError(err.Error(), sigFailed, hint)
+		a.emitEvent("shell:update-error", map[string]any{
+			"error":           err.Error(),
+			"signatureFailed": sigFailed,
+			"recoveryHint":    hint,
+		})
+		a.log("updater", "err", fmt.Sprintf("co-update staging failed: %v", err))
+		return err
+	}
+	a.setCoUpdateFailed(false)
 	a.clearUpdaterError()
 	a.log("updater", "ok", "update staged; restart dev0 to apply")
 	return nil
 }
 
-// RestartToUpdate gracefully stops dev0d when active, co-updates dev0d if staged alongside dev0,
-// swaps the staged binary into place, and restarts dev0.
+// RestartToUpdate gracefully stops dev0d when active, runs ApplyCoUpdate for paired
+// signed dev0 + dev0d updates (falling back to app-only restart when no coUpdate
+// entry is staged), and restarts dev0.
 func (a *App) RestartToUpdate() error {
 	w, _ := a.getWails()
 	if w == nil || w.Updater == nil {
 		return fmt.Errorf("updater unavailable")
 	}
-	if a.getConfig().Daemon.Enabled {
-		baseCtx := a.stopCtx
-		if baseCtx == nil {
-			baseCtx = context.Background()
+	if a.isCoUpdateFailed() {
+		return errors.New("refusing restart: paired dev0d co-update verification failed; check for updates again")
+	}
+	baseCtx := a.stopCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	daemonEnabled := a.getConfig().Daemon.Enabled
+	fallbackRestart := func() error {
+		a.quitting.Store(true)
+		if err := w.Updater.Restart(baseCtx); err != nil {
+			a.quitting.Store(false)
+			return err
 		}
+		return nil
+	}
+	if staged := a.getStagedCoUpdate(); staged != nil {
+		exePath, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("resolve executable for co-update: %w", err)
+		}
+		var ops CoUpdateOps
+		if daemonEnabled {
+			ops = DefaultCoUpdateOps("")
+		} else {
+			ops = CoUpdateOps{
+				ShutdownDaemon: func(ctx context.Context) error {
+					return stopDaemonGracefully(ctx, "", defaultCoUpdateShutdown)
+				},
+			}
+		}
+		return a.applyStagedCoUpdateOrFallback(baseCtx, exePath, w.Updater.DownloadedPath(), ops, fallbackRestart)
+	}
+	if daemonEnabled {
 		if err := stopDaemonGracefully(baseCtx, "", defaultCoUpdateShutdown); err != nil && a.logBuf != nil {
 			a.log("updater", "warn", fmt.Sprintf("dev0d stop before update warning: %v", err))
 		}
 	}
 	// Never opportunistically swap an unverified sibling dev0d binary from the download directory.
-	// Dual-binary co-updates require an explicit signed manifest digest via ApplyCoUpdate.
-	a.quitting.Store(true)
-	return w.Updater.Restart(a.stopCtx)
+	return fallbackRestart()
 }
 
 // SetUpdateChannel switches the active update channel (exposed on ShellAPI).

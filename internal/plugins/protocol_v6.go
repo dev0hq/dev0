@@ -3,19 +3,19 @@ package plugins
 import "context"
 
 const (
-	// ProtocolVersionV6 is the v8.0.0 Plugin Protocol v6 with incremental DB query streaming frames.
+	// ProtocolVersionV6 is the retired v8.0.0 Plugin Protocol v6 with incremental DB query streaming frames.
 	ProtocolVersionV6 = 6
-	// MinPluginProtocolVersion is the lowest supported plugin protocol version in v10.0.0 (v5 retired).
-	MinPluginProtocolVersion = ProtocolVersionV6
+	// MinPluginProtocolVersion is the lowest supported plugin protocol version in v11.0.0 (v6 retired).
+	MinPluginProtocolVersion = ProtocolVersionV7
 
 	// Protocol v6 streaming notification methods (replacing single-shot {chunks:[...]} RPC responses).
 	MethodDBQueryStreamChunk = "db.query.stream.chunk"
 	MethodDBQueryStreamEnd   = "db.query.stream.end"
 )
 
-// NegotiateProtocolV6 delegates to NegotiateProtocolV8 (supports v8/v7/v6, rejects <= v5).
+// NegotiateProtocolV6 delegates to NegotiateProtocolV9 (supports v9/v8/v7, rejects <= v6).
 func (s *Supervisor) NegotiateProtocolV6(ctx context.Context, id string) (int, []string, error) {
-	return s.NegotiateProtocolV8(ctx, id)
+	return s.NegotiateProtocolV9(ctx, id)
 }
 
 // StreamDBQueryViaPluginV6 delegates to StreamDBQueryViaPluginV7.

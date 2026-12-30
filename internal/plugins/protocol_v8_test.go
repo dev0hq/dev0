@@ -103,12 +103,12 @@ func newV8MockSupervisor(t *testing.T, caps []string, replyProto int, handle fun
 }
 
 func TestProtocolV8NegotiationAndRetiresV5(t *testing.T) {
-	if PluginProtocolVersion != 8 || MinPluginProtocolVersion != 6 {
+	if PluginProtocolVersion != 9 || MinPluginProtocolVersion != 7 {
 		t.Fatalf("unexpected protocol constants: current=%d min=%d", PluginProtocolVersion, MinPluginProtocolVersion)
 	}
 	ctx := context.Background()
 
-	// Manifest validation: v8/v7/v6/0 accepted; v5/v4/v3 rejected.
+	// Manifest validation: v9/v8/v7/0 accepted; v6/v5/v4/v3 rejected.
 	base := PluginManifest{
 		ID:              "v8-ok",
 		Name:            "V8 Plugin",
@@ -118,7 +118,7 @@ func TestProtocolV8NegotiationAndRetiresV5(t *testing.T) {
 		SHA256:          strings.Repeat("a", 64),
 		Capabilities:    []string{CapReadSites},
 	}
-	for _, ver := range []int{0, ProtocolVersionV6, ProtocolVersionV7, ProtocolVersionV8} {
+	for _, ver := range []int{0, ProtocolVersionV7, ProtocolVersionV8, ProtocolVersionV9} {
 		m := base
 		m.ProtocolVersion = ver
 		if err := ValidateManifest(m); err != nil {
@@ -127,8 +127,13 @@ func TestProtocolV8NegotiationAndRetiresV5(t *testing.T) {
 	}
 	omitted := base
 	omitted.ProtocolVersion = 0
-	if omitted.EffectiveProtocolVersion() != ProtocolVersionV6 {
-		t.Fatalf("expected omitted protocolVersion to default to 6, got %d", omitted.EffectiveProtocolVersion())
+	if omitted.EffectiveProtocolVersion() != ProtocolVersionV7 {
+		t.Fatalf("expected omitted protocolVersion to default to 7, got %d", omitted.EffectiveProtocolVersion())
+	}
+	v6 := base
+	v6.ProtocolVersion = ProtocolVersionV6
+	if err := ValidateManifest(v6); !errors.Is(err, ErrPluginProtocolV6Retired) {
+		t.Fatalf("expected ErrPluginProtocolV6Retired for v6 manifest, got %v", err)
 	}
 	v5 := base
 	v5.ProtocolVersion = ProtocolVersionV5
@@ -136,14 +141,14 @@ func TestProtocolV8NegotiationAndRetiresV5(t *testing.T) {
 		t.Fatalf("expected ErrPluginProtocolV5Retired for v5 manifest, got %v", err)
 	}
 
-	// Negotiate v8, v7, v6 cleanly.
-	for _, want := range []int{ProtocolVersionV8, ProtocolVersionV7, ProtocolVersionV6} {
+	// Negotiate v9, v8, v7 cleanly.
+	for _, want := range []int{ProtocolVersionV9, ProtocolVersionV8, ProtocolVersionV7} {
 		sup, cleanup := newV8MockSupervisor(t, []string{CapReadSites}, want, func(enc *json.Encoder, req RPCRequest) {
 			var params HelloParams
 			if err := json.Unmarshal(req.Params, &params); err != nil {
 				t.Errorf("decode hello params: %v", err)
 			}
-			if params.ProtocolVersion != 8 || params.MinProtocolVersion != 6 {
+			if params.ProtocolVersion != 9 || params.MinProtocolVersion != 7 {
 				t.Errorf("unexpected hello params: %+v", params)
 			}
 			_ = enc.Encode(RPCResponse{
@@ -160,7 +165,7 @@ func TestProtocolV8NegotiationAndRetiresV5(t *testing.T) {
 	}
 
 	// v5 retired.
-	supV5, cleanupV5 := newV8MockSupervisor(t, []string{CapReadSites}, ProtocolVersionV6, func(enc *json.Encoder, req RPCRequest) {
+	supV5, cleanupV5 := newV8MockSupervisor(t, []string{CapReadSites}, ProtocolVersionV7, func(enc *json.Encoder, req RPCRequest) {
 		_ = enc.Encode(RPCResponse{
 			JSONRPC: JSONRPCVersion,
 			ID:      &req.ID,
@@ -173,17 +178,17 @@ func TestProtocolV8NegotiationAndRetiresV5(t *testing.T) {
 	}
 	cleanupV5()
 
-	// Missing plugin.hello (-32601) returns ErrPluginProtocolV5Retired.
-	supMissing, cleanupMissing := newV8MockSupervisor(t, []string{CapReadSites}, ProtocolVersionV6, func(enc *json.Encoder, req RPCRequest) {
+	// Missing plugin.hello (-32601) returns ErrPluginProtocolV6Retired.
+	supMissing, cleanupMissing := newV8MockSupervisor(t, []string{CapReadSites}, ProtocolVersionV7, func(enc *json.Encoder, req RPCRequest) {
 		_ = enc.Encode(RPCResponse{
 			JSONRPC: JSONRPCVersion,
 			ID:      &req.ID,
 			Error:   &RPCError{Code: rpcErrMethodNotFound, Message: "not found"},
 		})
 	})
-	if _, _, err := supMissing.NegotiateProtocolV8(ctx, "p8"); !errors.Is(err, ErrPluginProtocolV5Retired) {
+	if _, _, err := supMissing.NegotiateProtocolV8(ctx, "p8"); !errors.Is(err, ErrPluginProtocolV6Retired) {
 		cleanupMissing()
-		t.Fatalf("expected ErrPluginProtocolV5Retired on -32601, got %v", err)
+		t.Fatalf("expected ErrPluginProtocolV6Retired on -32601, got %v", err)
 	}
 	cleanupMissing()
 }

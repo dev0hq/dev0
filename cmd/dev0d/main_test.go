@@ -403,3 +403,152 @@ func TestDev0dHostParityHelpers(t *testing.T) {
 		t.Fatalf("expected persisted SQLite aliases merged into route, got %+v", withAliases)
 	}
 }
+
+func TestDev0dIPCv9HandlersRegistered(t *testing.T) {
+	bin := buildDev0dBinary(t)
+	ep := testSocketEndpoint(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, bin, "-no-services", "-socket", ep)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start dev0d: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	defer func() {
+		cancel()
+		<-done //nolint:errcheck
+	}()
+
+	client := daemon.NewClient(ep, 2*time.Second)
+	deadline := time.Now().Add(5 * time.Second)
+	var ready bool
+	for time.Now().Before(deadline) {
+		pCtx, pCancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		err := client.Ping(pCtx)
+		pCancel()
+		if err == nil {
+			ready = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatalf("dev0d did not respond to ping on %s", ep)
+	}
+
+	var v9 daemon.IPCv9Status
+	var callErr error
+	for range 10 {
+		if callErr = client.Call(ctx, "ipc.v9.status", nil, &v9); callErr == nil {
+			break
+		}
+		if !strings.Contains(strings.ToLower(callErr.Error()), "cannot find the file") {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if callErr != nil {
+		t.Fatalf("ipc.v9.status failed: %v", callErr)
+	}
+	if v9.ProtocolVersion != daemon.ProtocolVersion || !v9.MandatoryStreamCredits || !v9.LegacyMCPEventsRetired {
+		t.Fatalf("unexpected ipc.v9.status: %+v", v9)
+	}
+
+	var hubV5 daemon.MCPHubV5Status
+	for range 10 {
+		if callErr = client.Call(ctx, "mcp.hub.v5.status", nil, &hubV5); callErr == nil {
+			break
+		}
+		if !strings.Contains(strings.ToLower(callErr.Error()), "cannot find the file") {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if callErr != nil {
+		t.Fatalf("mcp.hub.v5.status failed: %v", callErr)
+	}
+	if !hubV5.LegacyEventsRetired || len(hubV5.SupportedProtocolVersions) == 0 {
+		t.Fatalf("unexpected mcp.hub.v5.status: %+v", hubV5)
+	}
+	_ = client.Shutdown(ctx)
+}
+
+func TestDev0dOwnershipGatesAndReload(t *testing.T) {
+	srv := daemon.NewServer(daemon.ServerConfig{Version: "10.0.0-test"})
+	broker := daemon.NewDBPoolBroker()
+	dataPlane := daemon.NewDataPlaneBroker(broker, false)
+	proxyOwner := daemon.NewProxyOwner(false, nil)
+	tunnelOwner := daemon.NewTunnelOwner(false, nil)
+	schedOwner := daemon.NewSchedulerOwner(false, nil)
+	ptyMux := daemon.NewPTYMux(nil, srv)
+	defer ptyMux.CloseAll()
+	mcpWiring, err := wireDaemonMCPFromRuntime(srv, false, "10.0.0-test", config.Config{}, &daemonRuntimeHost{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mcpWiring.Close() }()
+
+	targets := &daemonOwnershipTargets{
+		proxyOwner:  proxyOwner,
+		tunnelOwner: tunnelOwner,
+		schedOwner:  schedOwner,
+		ptyMux:      ptyMux,
+		dataPlane:   dataPlane,
+		mcpWiring:   mcpWiring,
+	}
+
+	// Enabled=false must gate ALL owners off even when every Own* flag is true.
+	disabledCfg := config.Config{
+		Daemon: config.DaemonConfig{
+			Enabled:      false,
+			OwnProxy:     true,
+			OwnTunnels:   true,
+			OwnScheduler: true,
+			OwnPTY:       true,
+			OwnMCP:       true,
+			OwnDataPlane: true,
+		},
+	}
+	res := targets.reload(context.Background(), disabledCfg, nil)
+	if proxyOwner.IsOwned() || tunnelOwner.IsOwned() || schedOwner.IsOwned() || ptyMux.IsEnabled() || dataPlane.IsOwned() || mcpWiring.Hub.Status().Owned || mcpWiring.Hub.Status().Running {
+		t.Fatalf("expected all owners gated off when daemon.Enabled=false, res=%+v", res)
+	}
+	for _, k := range []string{"ownProxy", "ownTunnels", "ownScheduler", "ownPty", "ownMcp", "ownDataPlane"} {
+		if res[k] != false {
+			t.Fatalf("expected reload response %s=false when disabled, got %v", k, res[k])
+		}
+	}
+
+	// Flipping Enabled=true + OwnPTY=true + OwnMCP=true must enable ptyMux and auto-start MCPHub with a token.
+	enabledCfg := disabledCfg
+	enabledCfg.Daemon.Enabled = true
+	res = targets.reload(context.Background(), enabledCfg, nil)
+	if !proxyOwner.IsOwned() || !tunnelOwner.IsOwned() || !schedOwner.IsOwned() || !ptyMux.IsEnabled() || !dataPlane.IsOwned() || !mcpWiring.Hub.Status().Running {
+		t.Fatalf("expected all owners enabled and MCPHub started on reload, res=%+v hub=%+v", res, mcpWiring.Hub.Status())
+	}
+	if mcpWiring.Token() == "" {
+		t.Fatal("expected non-empty MCP bearer token after reload flipped ownMCP false -> true")
+	}
+
+	// Flipping OwnPTY=false and OwnMCP=false must disable ptyMux, stop MCPHub, and wipe the token.
+	enabledCfg.Daemon.OwnPTY = false
+	enabledCfg.Daemon.OwnMCP = false
+	targets.reload(context.Background(), enabledCfg, nil)
+	if ptyMux.IsEnabled() || mcpWiring.Hub.Status().Running || mcpWiring.Token() != "" {
+		t.Fatalf("expected ptyMux disabled and MCPHub stopped/token cleared on reload, pty=%v hub=%+v tokLen=%d", ptyMux.IsEnabled(), mcpWiring.Hub.Status(), len(mcpWiring.Token()))
+	}
+
+	// Re-enable OwnMCP, then flip Daemon.Enabled=false: running MCPHub must stop and clear token.
+	enabledCfg.Daemon.OwnMCP = true
+	targets.reload(context.Background(), enabledCfg, nil)
+	if !mcpWiring.Hub.Status().Running || mcpWiring.Token() == "" {
+		t.Fatalf("expected MCPHub running again with token, hub=%+v tokLen=%d", mcpWiring.Hub.Status(), len(mcpWiring.Token()))
+	}
+	enabledCfg.Daemon.Enabled = false
+	res = targets.reload(context.Background(), enabledCfg, nil)
+	if mcpWiring.Hub.Status().Running || mcpWiring.Hub.Status().Owned || mcpWiring.Token() != "" || res["ownMcp"] != false {
+		t.Fatalf("expected MCPHub stopped and token cleared when daemon.Enabled=false, hub=%+v tokLen=%d res=%+v", mcpWiring.Hub.Status(), len(mcpWiring.Token()), res)
+	}
+}

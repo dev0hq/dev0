@@ -41,7 +41,7 @@
       <rect x="468" y="56" width="388" height="72" rx="6" class="d0-box d0-box-accent" />
       <text x="486" y="80" class="d0-box-title">frontend/bindings + HandleStream</text>
       <text x="486" y="100" class="d0-box-sub">wails3 generated TS RPC · binary/JSON streams</text>
-      <text x="486" y="116" class="d0-box-meta">pty:local · pty:ssh · logs:live</text>
+      <text x="486" y="116" class="d0-box-meta">pty:local · pty:ssh · logs:live · redis:pubsub</text>
 
       <!-- main.go & internal/app row -->
       <rect x="24" y="168" width="246" height="98" rx="6" class="d0-box" />
@@ -96,7 +96,7 @@
         Arrows denote import/call direction. The privileged UAC helper (--sync-hosts) runs in an isolated
       </text>
       <text x="24" y="464" class="d0-box-meta">
-        one-shot processes launched only when explicitly requested by the user.
+        one-shot process launched only when explicitly requested by the user.
       </text>
     </svg>
   </figure>

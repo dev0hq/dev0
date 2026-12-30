@@ -86,6 +86,11 @@ func RenderCaddySite(site Site, bindAddr, certsDir string, phpPort int) (string,
 	if site.TLSEnabled {
 		fmt.Fprintf(&b, "    tls \"%s\" \"%s\"\n", certFile, keyFile)
 	}
+	b.WriteString("    @blocked_dotfiles {\n")
+	b.WriteString("        not path /.well-known/*\n")
+	b.WriteString("        path_regexp blocked_dotfiles (?i)/\\.(?:env|git(?:/|$)|ht)\n")
+	b.WriteString("    }\n")
+	b.WriteString("    respond @blocked_dotfiles 404\n")
 	switch {
 	case site.Runtime == "php":
 		fmt.Fprintf(&b, "    root * \"%s\"\n", docRoot)

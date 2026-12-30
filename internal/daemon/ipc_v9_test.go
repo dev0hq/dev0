@@ -12,21 +12,21 @@ import (
 )
 
 func TestIPCv9NegotiationMandatoryCreditsAndUnifiedMCP(t *testing.T) {
-	if ProtocolVersion != 9 || MinProtocolVersion != 8 {
-		t.Fatalf("unexpected IPC v9 constants: ProtocolVersion=%d MinProtocolVersion=%d", ProtocolVersion, MinProtocolVersion)
+	if ProtocolVersion != 10 || MinProtocolVersion != 9 {
+		t.Fatalf("unexpected IPC v10 constants: ProtocolVersion=%d MinProtocolVersion=%d", ProtocolVersion, MinProtocolVersion)
 	}
 
-	// Retired versions (v7 and older) fail with upgrade-via-v9.x hint.
-	for _, old := range []int{7, 6, 5, 4, 0 - 1} {
+	// Retired versions (v8 and older) fail with upgrade-via-v10.x hint.
+	for _, old := range []int{8, 7, 6, 5, 4, 0 - 1} {
 		_, err := NegotiateProtocolVersion(old)
 		if err == nil {
 			t.Fatalf("expected version %d rejected", old)
 		}
-		if old > 0 && !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v9.x") {
-			t.Fatalf("expected upgrade-via-v9.x hint for v%d, got %v", old, err)
+		if old > 0 && !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v10.x") {
+			t.Fatalf("expected upgrade-via-v10.x hint for v%d, got %v", old, err)
 		}
 	}
-	for _, okVer := range []int{8, 9} {
+	for _, okVer := range []int{9, 10} {
 		got, err := NegotiateProtocolVersion(okVer)
 		if err != nil || got != okVer {
 			t.Fatalf("expected v%d accepted, got=%d err=%v", okVer, got, err)
@@ -77,7 +77,7 @@ func TestIPCv9NegotiationMandatoryCreditsAndUnifiedMCP(t *testing.T) {
 	if err := client.Call(ctx, "ipc.v9.status", nil, &st); err != nil {
 		t.Fatalf("ipc.v9.status: %v", err)
 	}
-	if st.ProtocolVersion != 9 || st.MinProtocolVersion != 8 || !st.MandatoryStreamCredits || !st.LegacyMCPEventsRetired {
+	if st.ProtocolVersion != 10 || st.MinProtocolVersion != 9 || !st.MandatoryStreamCredits || !st.LegacyMCPEventsRetired {
 		t.Fatalf("unexpected ipc.v9.status: %+v", st)
 	}
 
@@ -183,5 +183,117 @@ func TestIPCv9NegotiationMandatoryCreditsAndUnifiedMCP(t *testing.T) {
 	_ = goneResp.Body.Close()
 	if goneResp.StatusCode != http.StatusGone {
 		t.Fatalf("expected 410 Gone for /mcp/events, got %d", goneResp.StatusCode)
+	}
+}
+
+func TestStreamCleanupPreservesReplacedStream(t *testing.T) {
+	ep := testEndpoint(t, "stream-replace")
+	ln, err := Listen(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(ServerConfig{Version: "10.0.0-test", Endpoint: ep})
+	oldExited := make(chan struct{})
+	var callNum atomic.Int32
+	if err := srv.RegisterStream("replace.test", func(ctx context.Context, _ json.RawMessage, send func(any, bool) error) error {
+		n := callNum.Add(1)
+		if n == 1 {
+			<-ctx.Done()
+			close(oldExited)
+			return ctx.Err()
+		}
+		<-ctx.Done()
+		return send(nil, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
+
+	rawConn, err := Dial(ctx, ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rawConn.Close() }()
+	_ = rawConn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	sendOpen := func(reqID, streamID string) Frame {
+		req, _ := NewRequest(reqID, "stream.open", map[string]any{
+			"streamId":       streamID,
+			"method":         "replace.test",
+			"initialCredits": 2,
+		})
+		if err := EncodeFrame(rawConn, req); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			fr, err := DecodeFrame(rawConn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fr.Type == FrameTypeResponse && fr.ID == reqID {
+				return fr
+			}
+		}
+	}
+
+	if ack1 := sendOpen("r1", "dup-s"); ack1.Error != nil {
+		t.Fatalf("open 1 failed: %+v", ack1.Error)
+	}
+	if ack2 := sendOpen("r2", "dup-s"); ack2.Error != nil {
+		t.Fatalf("open 2 failed: %+v", ack2.Error)
+	}
+	select {
+	case <-oldExited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for replaced stream 1 to exit")
+	}
+	// Give old goroutine defer cleanupStream a moment to run.
+	time.Sleep(50 * time.Millisecond)
+
+	// New stream dup-s must still be registered for credit grants and close.
+	credReq, _ := NewRequest("r3", "stream.credit", map[string]any{
+		"streamId": "dup-s",
+		"credits":  1,
+	})
+	if err := EncodeFrame(rawConn, credReq); err != nil {
+		t.Fatal(err)
+	}
+	var credResp Frame
+	for {
+		fr, err := DecodeFrame(rawConn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fr.Type == FrameTypeResponse && fr.ID == "r3" {
+			credResp = fr
+			break
+		}
+	}
+	if credResp.Error != nil {
+		t.Fatalf("expected replaced stream dup-s still registered after old cleanup, got %+v", credResp.Error)
+	}
+
+	closeReq, _ := NewRequest("r4", "stream.close", map[string]any{"streamId": "dup-s"})
+	if err := EncodeFrame(rawConn, closeReq); err != nil {
+		t.Fatal(err)
+	}
+	var closeResp Frame
+	for {
+		fr, err := DecodeFrame(rawConn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fr.Type == FrameTypeResponse && fr.ID == "r4" {
+			closeResp = fr
+			break
+		}
+	}
+	if closeResp.Error != nil || !strings.Contains(string(closeResp.Result), `"closed":true`) {
+		t.Fatalf("expected stream.close closed=true for replacement stream, got %+v", closeResp)
 	}
 }

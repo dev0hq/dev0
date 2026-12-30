@@ -102,16 +102,16 @@ func (m *DBModule) rollbackAndUnpinTx(sqlMgr *db.Manager, deps Deps, connID stri
 	}
 }
 
-func (m *DBModule) reportPoolTelemetry(deps Deps, conn store.DBConnection, deltaQueries uint64) {
+func (m *DBModule) recordLocalPoolUsage(conn store.DBConnection, deltaQueries uint64) daemon.PoolEntry {
 	id := strings.TrimSpace(conn.ID)
 	if id == "" {
-		return
+		return daemon.PoolEntry{}
 	}
 	m.mu.RLock()
 	broker := m.poolBroker
 	m.mu.RUnlock()
 	if broker == nil {
-		return
+		return daemon.PoolEntry{}
 	}
 	m.poolMu.Lock()
 	if m.poolCounts == nil {
@@ -132,6 +132,18 @@ func (m *DBModule) reportPoolTelemetry(deps Deps, conn store.DBConnection, delta
 	}
 	if _, err := broker.RecordTelemetry(id, deltaQueries, 1, 0, 0); err != nil {
 		_ = broker.Upsert(entry)
+	}
+	return entry
+}
+
+func (m *DBModule) reportPoolTelemetry(deps Deps, conn store.DBConnection, deltaQueries uint64) {
+	id := strings.TrimSpace(conn.ID)
+	if id == "" {
+		return
+	}
+	entry := m.recordLocalPoolUsage(conn, deltaQueries)
+	if entry.ID == "" {
+		return
 	}
 	if m.daemonPoolEnabled(deps) {
 		ep := m.brokerEndpoint()
@@ -173,11 +185,17 @@ func (m *DBModule) evictPoolV2(deps Deps, connID string, force bool) (bool, erro
 	m.poolMu.Unlock()
 	if m.daemonPoolEnabled(deps) {
 		ep := m.brokerEndpoint()
+		useDP := DaemonOwnDataPlane(deps.Config().Daemon)
 		m.bgWG.Add(1)
 		go func() {
 			defer m.bgWG.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
 			defer cancel()
+			if useDP {
+				if _, err := EvictDaemonDataPlanePool(ctx, ep, id, force); err == nil || !shouldFallbackDataPlaneErr(err) {
+					return
+				}
+			}
 			_, _ = EvictDaemonDBPoolForce(ctx, ep, id, force)
 		}()
 	}

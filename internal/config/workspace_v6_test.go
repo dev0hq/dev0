@@ -21,30 +21,31 @@ func TestWorkspaceManifestV6ParseMigrateAndValidation(t *testing.T) {
 			name:        "v5 rejected",
 			raw:         `{"schemaVersion":5,"name":"v5-app","overlays":{"staging":{"env":"staging"}}}`,
 			wantErr:     true,
-			errContains: "upgrade via v9.x",
+			errContains: "upgrade via v10.x",
 		},
 		{
 			name:        "v4 rejected",
 			raw:         `{"schemaVersion":4,"name":"v4-app","domain":"v4.test"}`,
 			wantErr:     true,
-			errContains: "upgrade via v9.x",
+			errContains: "upgrade via v10.x",
 		},
 		{
 			name:        "v6 valid queriesDir and worktree template",
-			raw:         `{"schemaVersion":6,"name":"v6-app","queriesDir":".dev0/queries","worktree":{"baseDir":".worktrees","domainSuffix":"wt.test","cloneDb":true,"envOverrides":{"APP_ENV":"branch"},"postCreate":["composer install"]}}`,
-			wantMigrate: false,
+			raw:         `{"schemaVersion":7,"name":"v6-app","queriesDir":".dev0/queries","worktree":{"baseDir":".worktrees","domainSuffix":"wt.test","cloneDb":true,"envOverrides":{"APP_ENV":"branch"},"postCreate":["composer install"]}}`,
+			wantErr:     true,
+			errContains: "unsupported workspace schemaVersion 7",
 		},
 		{
 			name:        "v3 rejected",
 			raw:         `{"schemaVersion":3,"name":"old"}`,
 			wantErr:     true,
-			errContains: "upgrade via v9.x",
+			errContains: "upgrade via v10.x",
 		},
 		{
 			name:        "v2 rejected",
 			raw:         `{"schemaVersion":2,"name":"old"}`,
 			wantErr:     true,
-			errContains: "upgrade via v9.x",
+			errContains: "upgrade via v10.x",
 		},
 		{
 			name:        "v7 rejected",
@@ -54,17 +55,17 @@ func TestWorkspaceManifestV6ParseMigrateAndValidation(t *testing.T) {
 		},
 		{
 			name:    "queriesDir traversal rejected",
-			raw:     `{"schemaVersion":6,"name":"bad","queriesDir":"../secrets"}`,
+			raw:     `{"schemaVersion":7,"name":"bad","queriesDir":"../secrets"}`,
 			wantErr: true,
 		},
 		{
 			name:    "worktree env credential rejected",
-			raw:     `{"schemaVersion":6,"name":"bad","worktree":{"envOverrides":{"DATABASE_URL":"mysql://user:pw@host/db"}}}`,
+			raw:     `{"schemaVersion":7,"name":"bad","worktree":{"envOverrides":{"DATABASE_URL":"mysql://user:pw@host/db"}}}`,
 			wantErr: true,
 		},
 		{
 			name:    "worktree blocked env key rejected",
-			raw:     `{"schemaVersion":6,"name":"bad","worktree":{"envOverrides":{"PATH":"/evil"}}}`,
+			raw:     `{"schemaVersion":7,"name":"bad","worktree":{"envOverrides":{"PATH":"/evil"}}}`,
 			wantErr: true,
 		},
 	}
@@ -99,7 +100,7 @@ func TestWorkspaceManifestV6ParseMigrateAndValidation(t *testing.T) {
 	if err := fsutil.WriteAtomicTemp(dir, "seed-*.tmp", wsPath, []byte(`{"schemaVersion":5,"name":"mig-v6","overlays":{"local":{"env":"local"}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := MigrateWorkspaceFileV6(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+	if err := MigrateWorkspaceFileV6(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
 		t.Fatalf("expected MigrateWorkspaceFileV6 to reject v5, got %v", err)
 	}
 }

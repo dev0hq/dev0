@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { UiButton, UiCodeEditor, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { onDestroy } from 'svelte';
+  import { UiButton, UiCodeEditor, UiSelect, type UiSelectItem } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import { databaseApi, type AnalyticsSourceSummary, type FileAnalyticsResult } from '../../modules/database/api';
+  import DbFileAnalyticsTable from './DbFileAnalyticsTable.svelte';
   import { formatAnalyticsCSV, formatAnalyticsJSON } from './fileAnalyticsExport';
 
   interface Props {
@@ -14,7 +16,7 @@
     id: number;
     table: string;
     path: string;
-    format: 'auto' | 'csv' | 'jsonl' | 'redis_jsonl';
+    format: 'auto' | 'csv' | 'jsonl' | 'redis_jsonl' | 'parquet';
   }
 
   const formatItems: UiSelectItem[] = [
@@ -22,10 +24,12 @@
     { value: 'csv', label: 'CSV' },
     { value: 'jsonl', label: 'JSONL' },
     { value: 'redis_jsonl', label: 'Redis JSONL' },
+    { value: 'parquet', label: 'Parquet' },
   ];
 
   let nextId = 2;
   let reqSeq = 0;
+  let activeQueryId = '';
   let sources = $state<SourceRow[]>([{ id: 1, table: 'data', path: '', format: 'auto' }]);
   let sql = $state('SELECT * FROM data LIMIT 50');
   let maxRows = $state(500);
@@ -34,6 +38,14 @@
   let errMsg = $state('');
   let inspected = $state.raw<Record<number, AnalyticsSourceSummary>>({});
   let result = $state.raw<FileAnalyticsResult | null>(null);
+
+  onDestroy(() => {
+    if (activeQueryId) {
+      const qid = activeQueryId;
+      activeQueryId = '';
+      void databaseApi.cancelFileAnalyticsQuery(qid).catch(() => false);
+    }
+  });
 
   function addSource() {
     if (sources.length >= 8) return;
@@ -47,7 +59,11 @@
 
   async function pickSourceFile(row: SourceRow) {
     try {
-      const picked = await coreApi.pickFile('Select analytics file', 'CSV / JSONL', '*.csv;*.jsonl;*.ndjson;*.json');
+      const picked = await coreApi.pickFile(
+        'Select analytics file',
+        'CSV / JSONL / Parquet',
+        '*.csv;*.jsonl;*.ndjson;*.json;*.parquet',
+      );
       if (!picked) return;
       sources = sources.map((s) => (s.id === row.id ? { ...s, path: picked } : s));
     } catch (err) {
@@ -69,9 +85,29 @@
     }
   }
 
+  function buildAnalyticsRequest(queryId?: string) {
+    const valid = sources.filter((s) => s.path.trim() !== '');
+    const rowCap = Math.max(1, Math.min(5000, Math.round(Number(maxRows) || 500)));
+    const timeCap = Math.max(1, Math.min(60, Math.round(Number(timeoutSec) || 15)));
+    return {
+      queryId,
+      sources: valid.map((s) => ({
+        table: s.table.trim() || 'data',
+        path: s.path.trim(),
+        format: s.format,
+      })),
+      sql: sql.trim(),
+      maxRows: rowCap,
+      timeoutSec: timeCap,
+    };
+  }
+
   function cancelQuery() {
+    const qid = activeQueryId;
+    activeQueryId = '';
     reqSeq++;
     busy = false;
+    if (qid) void databaseApi.cancelFileAnalyticsQuery(qid).catch(() => false);
     onLog?.('db', 'info', 'Cancelled file analytics query');
   }
 
@@ -79,27 +115,19 @@
     const valid = sources.filter((s) => s.path.trim() !== '');
     if (valid.length === 0 || !sql.trim() || busy) return;
     const seq = ++reqSeq;
-    const rowCap = Math.max(1, Math.min(5000, Math.round(Number(maxRows) || 500)));
-    const timeCap = Math.max(1, Math.min(60, Math.round(Number(timeoutSec) || 15)));
+    const qid = `fa-${Date.now()}-${seq}`;
+    activeQueryId = qid;
     busy = true;
     errMsg = '';
     try {
-      const res = await databaseApi.runFileAnalyticsQuery({
-        sources: valid.map((s) => ({
-          table: s.table.trim() || 'data',
-          path: s.path.trim(),
-          format: s.format,
-        })),
-        sql: sql.trim(),
-        maxRows: rowCap,
-        timeoutSec: timeCap,
-      });
+      const res = await databaseApi.runFileAnalyticsQuery(buildAnalyticsRequest(qid));
       if (seq !== reqSeq) return;
       result = res;
       onLog?.('db', 'ok', `File analytics returned ${res.rowCount} row(s) in ${res.durationMs} ms`);
     } catch (err) {
       if (seq === reqSeq) errMsg = String(err);
     } finally {
+      if (activeQueryId === qid) activeQueryId = '';
       if (seq === reqSeq) busy = false;
     }
   }
@@ -121,10 +149,26 @@
     }
   }
 
-  function formatCell(v: unknown): string {
-    if (v === null || v === undefined) return 'NULL';
-    if (typeof v === 'object') return JSON.stringify(v);
-    return String(v);
+  async function exportStreamingFile(fmt: 'ndjson' | 'parquet') {
+    const valid = sources.filter((s) => s.path.trim() !== '');
+    if (valid.length === 0 || !sql.trim() || busy) return;
+    errMsg = '';
+    busy = true;
+    try {
+      const ext = fmt === 'ndjson' ? 'ndjson' : 'parquet';
+      const outPath = await coreApi.pickSavePath(`Export analytics ${fmt.toUpperCase()}`, `analytics-result.${ext}`);
+      if (!outPath) return;
+      const req = buildAnalyticsRequest();
+      const exp =
+        fmt === 'ndjson'
+          ? await databaseApi.exportFileAnalyticsNDJSON(req, outPath)
+          : await databaseApi.exportFileAnalyticsParquet(req, outPath);
+      onLog?.('db', 'ok', `Exported ${exp.rowCount} row(s) to ${exp.path} (${exp.format})`);
+    } catch (err) {
+      errMsg = String(err);
+    } finally {
+      busy = false;
+    }
   }
 </script>
 
@@ -181,7 +225,7 @@
           type="text"
           aria-label="Local file path"
           bind:value={row.path}
-          placeholder="C:\dumps\users.csv or redis-snapshot.jsonl (no UNC/traversal)"
+          placeholder="C:\dumps\users.csv, events.parquet, or redis-snapshot.jsonl"
         />
         <UiSelect
           compact
@@ -221,44 +265,12 @@
     <div class="inline-banner err" role="alert">{errMsg}</div>
   {/if}
 
-  <div class="fa-results">
-    {#if !result}
-      <UiEmptyState
-        centered
-        icon="table"
-        title="Join local CSV, JSONL, and Redis snapshots"
-        description="Mount exported files as temporary tables and run read-only SELECT/WITH queries without Docker or DuckDB."
-      />
-    {:else}
-      <div class="fa-meta-bar mono muted">
-        <span>{result.rowCount} row(s){result.truncated ? ' (truncated)' : ''} · {result.durationMs} ms</span>
-        <div class="row-gap-sm">
-          <UiButton size="sm" variant="ghost" onclick={() => void exportResult('csv')}>Export CSV</UiButton>
-          <UiButton size="sm" variant="ghost" onclick={() => void exportResult('json')}>Export JSON</UiButton>
-        </div>
-      </div>
-      <div class="fa-table-wrap">
-        <table class="fa-table mono">
-          <thead>
-            <tr>
-              {#each result.columns as col (col)}
-                <th>{col}</th>
-              {/each}
-            </tr>
-          </thead>
-          <tbody>
-            {#each result.rows as r, ri (ri)}
-              <tr>
-                {#each r as cell, ci (ci)}
-                  <td>{formatCell(cell)}</td>
-                {/each}
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-  </div>
+  <DbFileAnalyticsTable
+    {result}
+    {busy}
+    onExportClient={(fmt) => void exportResult(fmt)}
+    onExportStream={(fmt) => void exportStreamingFile(fmt)}
+  />
 </div>
 
 <style>
@@ -321,16 +333,6 @@
     height: var(--input-h-sm);
     padding: 0 6px;
   }
-  .fa-meta-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 0.7143rem;
-    padding: 3px 8px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
-  }
   .fa-schema {
     font-size: 0.7143rem;
     padding: 0 2px;
@@ -341,37 +343,5 @@
     border-radius: var(--radius-sm);
     overflow: hidden;
     flex: none;
-  }
-  .fa-results {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    overflow: hidden;
-  }
-  .fa-table-wrap {
-    flex: 1;
-    overflow: auto;
-  }
-  .fa-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.7857rem;
-  }
-  .fa-table th,
-  .fa-table td {
-    text-align: left;
-    padding: 4px 8px;
-    border-bottom: 1px solid var(--border);
-    white-space: nowrap;
-  }
-  .fa-table th {
-    position: sticky;
-    top: 0;
-    background: var(--surface);
-    color: var(--text-2);
-    font-weight: 600;
   }
 </style>

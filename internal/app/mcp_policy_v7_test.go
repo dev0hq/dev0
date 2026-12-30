@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -10,11 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/store"
 )
 
 func TestMCPPolicySessionRulesNonProdAndFailClosedGuards(t *testing.T) {
 	a, _ := newTestApp(t)
+	cfg := a.getConfig()
+	cfg.Daemon.OwnMCP = false
+	a.setConfig(cfg)
 	shell := &ShellAPI{a: a}
 
 	sqlitePath := filepath.Join(t.TempDir(), "policy.db")
@@ -299,7 +304,7 @@ func TestIsMCPArgsTargetingProdExpanded(t *testing.T) {
 	if err := os.MkdirAll(wsOverlay, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(wsOverlay, ".dev0.json"), []byte(`{"schemaVersion":6,"name":"ov-app","overlays":{"live":{"env":"staging","dbConnId":"p_db"}}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(wsOverlay, ".dev0.json"), []byte(`{"schemaVersion":7,"name":"ov-app","overlays":{"live":{"env":"staging","dbConnId":"p_db"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := a.getConfig()
@@ -341,6 +346,9 @@ func TestIsMCPArgsTargetingProdExpanded(t *testing.T) {
 
 func TestMCPPolicyConfigEnforcedRedisGuardAndV7Manifest(t *testing.T) {
 	a, base := newTestApp(t)
+	initCfg := a.getConfig()
+	initCfg.Daemon.OwnMCP = false
+	a.setConfig(initCfg)
 	shell := &ShellAPI{a: a}
 	a.SetMCPApproverConnected(true)
 
@@ -416,5 +424,114 @@ func TestMCPPolicyConfigEnforcedRedisGuardAndV7Manifest(t *testing.T) {
 	a.setConfig(cfg)
 	if !a.isWorkspacePathTargetingProd(wsV7) {
 		t.Fatal("expected v7 workspace manifest overlay referencing prod Redis conn to target prod")
+	}
+
+	// 5. v9 workspace manifest with per-workspace activeOverlay="prod" triggers prod guard even when global ActiveOverlay is empty.
+	wsV9 := filepath.Join(base, "www", "ws-v9")
+	if err := os.MkdirAll(wsV9, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v9JSON := `{"schemaVersion":9,"name":"v9-app","activeOverlay":"prod","overlays":{"prod":{"env":"production"}}}`
+	if err := os.WriteFile(filepath.Join(wsV9, ".dev0.json"), []byte(v9JSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ActiveOverlay = ""
+	a.setConfig(cfg)
+	if !a.isWorkspacePathTargetingProd(wsV9) {
+		t.Fatal("expected v9 workspace manifest activeOverlay=prod to target prod")
+	}
+}
+
+func TestMCPDaemonIPCBridgeNotifyRulesAndAudit(t *testing.T) {
+	ep := testTopEndpoint(t)
+	ln, err := daemon.Listen(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := daemon.NewServer(daemon.ServerConfig{Version: "10.1.0-test", Endpoint: ep})
+	var notified []string
+	var rules []MCPToolSessionRule
+	auditEntries := []MCPAuditEntry{
+		{ID: "aud-1", Time: time.Now().UTC().Format(time.RFC3339), Tool: "db_query", Mode: MCPModeReadOnly, Status: "ok", Summary: "daemon row"},
+	}
+	_ = srv.Register("mcp.status", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return daemon.MCPDaemonStatus{Owned: true, Running: true, URL: "http://127.0.0.1:1/mcp", Mode: MCPModeReadOnly}, nil
+	})
+	_ = srv.Register("mcp.notify", func(_ context.Context, params json.RawMessage) (any, error) {
+		var req struct {
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+		notified = append(notified, req.Method+":"+string(req.Params))
+		return map[string]any{"method": req.Method, "delivered": 2}, nil
+	})
+	_ = srv.Register("mcp.audit.list", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return map[string]any{"entries": auditEntries, "total": len(auditEntries)}, nil
+	})
+	_ = srv.Register("mcp.policy.rule.set", func(_ context.Context, params json.RawMessage) (any, error) {
+		var req struct {
+			Tool       string `json:"tool"`
+			Scope      string `json:"scope"`
+			TTLMinutes int    `json:"ttlMinutes"`
+		}
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+		r := MCPToolSessionRule{Tool: req.Tool, Scope: req.Scope, NonProdOnly: true, TTLMinutes: req.TTLMinutes, UsesRemaining: 1}
+		rules = []MCPToolSessionRule{r}
+		return r, nil
+	})
+	_ = srv.Register("mcp.policy.rule.list", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return rules, nil
+	})
+	_ = srv.Register("mcp.policy.rule.clear", func(_ context.Context, _ json.RawMessage) (any, error) {
+		rules = nil
+		return map[string]any{"cleared": true}, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
+
+	a, _ := newTestApp(t)
+	cfg := a.getConfig()
+	cfg.Daemon.Enabled = true
+	cfg.Daemon.OwnMCP = true
+	cfg.MCP.Enabled = true
+	cfg.MCP.Policy.AllowNonProdSessionRules = true
+	a.setConfig(cfg)
+	a.mcpHub().daemonEndpoint = ep
+
+	if n := a.NotifyMCPToolsListChanged(); n != 2 {
+		t.Fatalf("expected 2 delivered from daemon mcp.notify tools/list_changed, got %d", n)
+	}
+	if n := a.NotifyMCPResourcesUpdated("dev0://sites"); n != 2 {
+		t.Fatalf("expected 2 delivered from daemon mcp.notify resources/updated, got %d", n)
+	}
+	if len(notified) != 2 || !strings.Contains(notified[0], MCPNotifyToolsListChanged) || !strings.Contains(notified[1], "dev0://sites") {
+		t.Fatalf("unexpected bridged notifications: %v", notified)
+	}
+
+	if got := a.GetMCPHubStatus(); got.AuditCount != 1 {
+		t.Fatalf("expected GetMCPHubStatus AuditCount=1 from daemon, got %+v", got)
+	}
+	if got := a.ListMCPAuditLog(); len(got) != 1 || got[0].ID != "aud-1" {
+		t.Fatalf("expected ListMCPAuditLog bridged from daemon, got %+v", got)
+	}
+
+	r, err := a.SetMCPToolSessionRuleWithTTL("db_write_query", MCPPolicyAllowOnce, 10)
+	if err != nil || r.Tool != "db_write_query" || r.TTLMinutes != 10 {
+		t.Fatalf("SetMCPToolSessionRuleWithTTL bridge failed: r=%+v err=%v", r, err)
+	}
+	if got := a.ListMCPToolSessionRules(); len(got) != 1 || got[0].Tool != "db_write_query" {
+		t.Fatalf("ListMCPToolSessionRules bridge failed: %+v", got)
+	}
+	a.ClearMCPToolSessionRules("db_write_query")
+	if got := a.ListMCPToolSessionRules(); len(got) != 0 {
+		t.Fatalf("expected daemon session rules cleared, got %+v", got)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -336,8 +338,8 @@ func TestDev0dLiveDataPlaneSQLRedisCreditsAndTeardown(t *testing.T) {
 	defer func() { sqlMS.Close(); _ = sqlMC.Close() }()
 	fr1 := <-sqlMS.Chunks()
 	var ch1 daemon.DataPlaneSQLStreamChunk
-	if err := json.Unmarshal(fr1.Params, &ch1); err != nil || len(ch1.Rows) != 2 || ch1.TotalRows != 6 {
-		t.Fatalf("unexpected first SQL stream chunk: %+v err=%v", ch1, err)
+	if err := json.Unmarshal(fr1.Params, &ch1); err != nil || len(ch1.Rows) != 2 || ch1.RowIndex != 0 || ch1.Done || ch1.TotalRows != 0 || len(ch1.Columns) != 2 {
+		t.Fatalf("unexpected first cursor SQL stream chunk: %+v err=%v", ch1, err)
 	}
 	select {
 	case <-sqlMS.Chunks():
@@ -348,6 +350,7 @@ func TestDev0dLiveDataPlaneSQLRedisCreditsAndTeardown(t *testing.T) {
 		t.Fatalf("GrantCredits SQL: %v", err)
 	}
 	totalRows := len(ch1.Rows)
+	var finalChunk daemon.DataPlaneSQLStreamChunk
 	for fr := range sqlMS.Chunks() {
 		if fr.EOF {
 			continue
@@ -357,9 +360,12 @@ func TestDev0dLiveDataPlaneSQLRedisCreditsAndTeardown(t *testing.T) {
 			t.Fatal(err)
 		}
 		totalRows += len(ch.Rows)
+		if ch.Done {
+			finalChunk = ch
+		}
 	}
-	if totalRows != 6 {
-		t.Fatalf("expected 6 streamed rows total, got %d", totalRows)
+	if totalRows != 6 || !finalChunk.Done || finalChunk.TotalRows != 6 {
+		t.Fatalf("expected 6 streamed rows total with done=true/totalRows=6, got rows=%d final=%+v", totalRows, finalChunk)
 	}
 
 	// 3. Live Redis exec honors KeyringStore auth, Safe Mode, ReadOnly, and scrubs secrets.
@@ -508,5 +514,232 @@ monDone:
 	time.Sleep(100 * time.Millisecond)
 	if after := runtime.NumGoroutine(); after > baseG+4 {
 		t.Fatalf("possible goroutine leak after stream teardown: before=%d after=%d", baseG, after)
+	}
+}
+
+func TestRESP2LineCapAppErrorPreservesConnAndHonorsContext(t *testing.T) {
+	// 1. Line cap rejects oversized RESP simple strings without unbounded allocation.
+	oversized := "+" + strings.Repeat("A", maxRESPLineBytes+64) + "\r\n"
+	if _, err := readRESPValue(bufio.NewReader(strings.NewReader(oversized)), 0); err == nil || !strings.Contains(err.Error(), "maximum length") {
+		t.Fatalf("expected line-length cap error, got %v", err)
+	}
+	// Top-level error returns *respReplyError; nested array error does not.
+	var replyErr *respReplyError
+	if _, err := readRESPValue(bufio.NewReader(strings.NewReader("-WRONGTYPE bad\r\n")), 0); err == nil {
+		t.Fatal("expected error for -WRONGTYPE")
+	} else if !errors.As(err, &replyErr) {
+		t.Fatalf("expected *respReplyError at depth 0, got %T", err)
+	}
+	replyErr = nil
+	if _, err := readRESPValue(bufio.NewReader(strings.NewReader("*2\r\n-ERR boom\r\n+OK\r\n")), 0); err == nil {
+		t.Fatal("expected error for array containing error")
+	} else if errors.As(err, &replyErr) {
+		t.Fatalf("expected non-*respReplyError for nested array error, got %T", err)
+	}
+
+	// 2. Fake server counting accepted connections to prove -ERR/-WRONGTYPE preserve pooled conn
+	// and SLOW sleeps to prove caller ctx deadline is honored.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	var accepts atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepts.Add(1)
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					line = strings.TrimRight(line, "\r\n")
+					if !strings.HasPrefix(line, "*") {
+						continue
+					}
+					var n int
+					_, _ = fmt.Sscanf(line[1:], "%d", &n)
+					args := make([]string, 0, n)
+					for range n {
+						hdr, err := r.ReadString('\n')
+						if err != nil {
+							return
+						}
+						var l int
+						_, _ = fmt.Sscanf(strings.TrimRight(hdr, "\r\n")[1:], "%d", &l)
+						buf := make([]byte, l+2)
+						for off := 0; off < len(buf); {
+							rd, err := r.Read(buf[off:])
+							if err != nil {
+								return
+							}
+							off += rd
+						}
+						args = append(args, string(buf[:l]))
+					}
+					switch strings.ToUpper(args[0]) {
+					case "BAD":
+						_, _ = fmt.Fprint(conn, "-ERR unknown command BAD\r\n")
+					case "WRONG":
+						_, _ = fmt.Fprint(conn, "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n")
+					case "SLOW":
+						time.Sleep(400 * time.Millisecond)
+						_, _ = fmt.Fprint(conn, "+DONE\r\n")
+					default:
+						_, _ = fmt.Fprint(conn, "+PONG\r\n")
+					}
+				}
+			}(c)
+		}
+	}()
+
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "dev0.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	var port int
+	_, _ = fmt.Sscanf(portStr, "%d", &port)
+	if err := st.SaveRedisConnection(store.RedisConnection{ID: "r-pool", Label: "Pool Test", Host: host, Port: port, Env: "local"}); err != nil {
+		t.Fatal(err)
+	}
+
+	exec := newDev0DataPlaneExecutor(st, nil, nil, nil)
+	defer exec.Close()
+	ctx := context.Background()
+
+	if _, _, err := exec.ExecRedis(ctx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "PING"}); err != nil {
+		t.Fatalf("PING 1: %v", err)
+	}
+	if _, _, err := exec.ExecRedis(ctx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "BAD"}); err == nil || !strings.Contains(err.Error(), "unknown command") {
+		t.Fatalf("expected -ERR, got %v", err)
+	}
+	if _, _, err := exec.ExecRedis(ctx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "WRONG"}); err == nil || !strings.Contains(err.Error(), "WRONGTYPE") {
+		t.Fatalf("expected -WRONGTYPE, got %v", err)
+	}
+	if _, _, err := exec.ExecRedis(ctx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "PING"}); err != nil {
+		t.Fatalf("PING 2: %v", err)
+	}
+	if got := accepts.Load(); got != 1 {
+		t.Fatalf("expected 1 pooled TCP connection preserved across -ERR/-WRONGTYPE, got %d accepts", got)
+	}
+
+	// Concurrent PINGs exercise pooledRESPConn.lastUsed under -race.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 5 {
+				_, _, _ = exec.ExecRedis(ctx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "PING"})
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Caller ctx deadline (80ms) must abort SLOW (400ms) well before the 8s default.
+	shortCtx, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, _, err := exec.ExecRedis(shortCtx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "SLOW"}); err == nil {
+		t.Fatal("expected short caller ctx deadline to abort SLOW command")
+	}
+	if elapsed := time.Since(start); elapsed > 300*time.Millisecond {
+		t.Fatalf("expected SLOW aborted near 80ms caller deadline, took %v", elapsed)
+	}
+}
+
+func TestStreamSQLCursorEdgeCasesAndCancel(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "dev0.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	sqlitePath := filepath.Join(tmp, "cursor.sqlite")
+	if err := os.WriteFile(sqlitePath, []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sqlMgr := db.NewManager(nil)
+	t.Cleanup(sqlMgr.ClosePools)
+	conn := store.DBConnection{ID: "sql-cur", Label: "Cursor DB", Engine: "sqlite", FilePath: sqlitePath, Env: "local"}
+	roConn := store.DBConnection{ID: "sql-cur-ro", Label: "Cursor RO", Engine: "sqlite", FilePath: sqlitePath, Env: "local", ReadOnly: true}
+	if err := st.SaveDBConnection(conn); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveDBConnection(roConn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlMgr.RunQuery("seed", conn, "", "CREATE TABLE nums (n INTEGER PRIMARY KEY)", false, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	exec := newDev0DataPlaneExecutor(st, nil, sqlMgr, nil)
+	defer exec.Close()
+	ctx := context.Background()
+
+	// 1. 0 rows emits single done chunk with columns.
+	var emptyChunks []daemon.DataPlaneSQLStreamChunk
+	_, _, _, err = exec.StreamSQL(ctx, "s-empty", daemon.DataPlaneSQLQueryRequest{ConnID: conn.ID, SQL: "SELECT n FROM nums", BatchSize: 5}, func(ch daemon.DataPlaneSQLStreamChunk) error {
+		emptyChunks = append(emptyChunks, ch)
+		return nil
+	})
+	if err != nil || len(emptyChunks) != 1 || !emptyChunks[0].Done || emptyChunks[0].TotalRows != 0 || len(emptyChunks[0].Columns) != 1 {
+		t.Fatalf("unexpected empty cursor stream: chunks=%+v err=%v", emptyChunks, err)
+	}
+
+	// 2. Write statement uses ExecContext and returns affected_rows chunk.
+	var writeChunks []daemon.DataPlaneSQLStreamChunk
+	_, _, _, err = exec.StreamSQL(ctx, "s-write", daemon.DataPlaneSQLQueryRequest{ConnID: conn.ID, SQL: "INSERT INTO nums (n) VALUES (1),(2),(3)"}, func(ch daemon.DataPlaneSQLStreamChunk) error {
+		writeChunks = append(writeChunks, ch)
+		return nil
+	})
+	if err != nil || len(writeChunks) != 1 || !writeChunks[0].Done || writeChunks[0].AffectedRows != 3 {
+		t.Fatalf("unexpected write cursor stream: chunks=%+v err=%v", writeChunks, err)
+	}
+
+	// 3. ReadOnly and SafeMode guards enforced before query execution.
+	if _, _, _, err := exec.StreamSQL(ctx, "s-ro", daemon.DataPlaneSQLQueryRequest{ConnID: roConn.ID, SQL: "DELETE FROM nums WHERE n = 1"}, func(daemon.DataPlaneSQLStreamChunk) error { return nil }); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("expected read-only guard error, got %v", err)
+	}
+	safeOn := true
+	if _, _, _, err := exec.StreamSQL(ctx, "s-safe", daemon.DataPlaneSQLQueryRequest{ConnID: conn.ID, SQL: "DROP TABLE nums", SafeMode: &safeOn}, func(daemon.DataPlaneSQLStreamChunk) error { return nil }); err == nil || !strings.Contains(err.Error(), "Safe Mode") {
+		t.Fatalf("expected Safe Mode guard error, got %v", err)
+	}
+
+	// 4. Mid-stream cancellation on a 200-row recursive CTE stops cursor after batch 1.
+	sCtx, cancel := context.WithCancel(ctx)
+	var seen int
+	_, _, _, err = exec.StreamSQL(sCtx, "s-cancel", daemon.DataPlaneSQLQueryRequest{
+		ConnID:    conn.ID,
+		SQL:       "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 200) SELECT x FROM cnt",
+		BatchSize: 5,
+		Limit:     200,
+	}, func(ch daemon.DataPlaneSQLStreamChunk) error {
+		seen++
+		if ch.Done || ch.TotalRows != 0 || len(ch.Rows) != 5 {
+			t.Fatalf("expected unbuffered first batch of 5 rows with Done=false TotalRows=0, got %+v", ch)
+		}
+		cancel()
+		return sCtx.Err()
+	})
+	if err == nil || seen != 1 {
+		t.Fatalf("expected cancel after 1 batch, got seen=%d err=%v", seen, err)
+	}
+
+	// 5. dpReturnsResultRows matches query vs exec statements (comments, literals, RETURNING).
+	if !dpReturnsResultRows("-- comment\nSELECT 1") || !dpReturnsResultRows("/* block */ WITH x AS (SELECT 1) SELECT * FROM x") || !dpReturnsResultRows("INSERT INTO t VALUES (1) RETURNING id") {
+		t.Fatal("expected query statements and RETURNING to return rows")
+	}
+	if dpReturnsResultRows("INSERT INTO t VALUES ('SELECT 1')") || dpReturnsResultRows("UPDATE t SET v = 'RETURNING'") {
+		t.Fatal("expected plain DML with keywords inside string literals not to return rows")
 	}
 }

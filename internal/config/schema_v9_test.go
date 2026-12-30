@@ -15,8 +15,8 @@ func TestSchemaV9DefaultsAndRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	def := Defaults(p)
-	if def.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 9 {
-		t.Fatalf("expected CurrentSchemaVersion=9, got %d (const=%d)", def.SchemaVersion, CurrentSchemaVersion)
+	if def.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 10 {
+		t.Fatalf("expected CurrentSchemaVersion=10, got %d (const=%d)", def.SchemaVersion, CurrentSchemaVersion)
 	}
 	if !def.Daemon.OwnDataPlane || !def.Daemon.OwnMCP {
 		t.Fatalf("expected fresh installs to default daemon.ownDataPlane=true and daemon.ownMCP=true, got %+v", def.Daemon)
@@ -36,12 +36,12 @@ func TestSchemaV9DefaultsAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load v9: %v", err)
 	}
-	if got.SchemaVersion != 9 || got.Daemon.OwnDataPlane || got.Daemon.OwnMCP || got.ActiveOverlay != "staging" {
-		t.Fatalf("unexpected v9 round-trip: %+v", got)
+	if got.SchemaVersion != 10 || got.Daemon.OwnDataPlane || got.Daemon.OwnMCP || got.ActiveOverlay != "staging" {
+		t.Fatalf("unexpected v10 round-trip: %+v", got)
 	}
 	rep, err := ValidateFile(p)
-	if err != nil || !rep.Valid || rep.NeedsMigrate || rep.SchemaVersion != 9 {
-		t.Fatalf("ValidateFile v9: rep=%+v err=%v", rep, err)
+	if err != nil || !rep.Valid || rep.NeedsMigrate || rep.SchemaVersion != 10 {
+		t.Fatalf("ValidateFile v10: rep=%+v err=%v", rep, err)
 	}
 }
 
@@ -57,11 +57,11 @@ func TestSchemaV9RejectsBelowV6AndMigratesV6V7V8(t *testing.T) {
 		if err := os.WriteFile(p.ConfigFile, []byte(`{"schemaVersion":`+string(rune('0'+oldVer))+`}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-			t.Fatalf("v%d Load expected upgrade-via-v9.x error, got %v", oldVer, err)
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+			t.Fatalf("v%d Load expected upgrade-via-v10.x error, got %v", oldVer, err)
 		}
-		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(err.Error(), "upgrade via v9.x") {
-			t.Fatalf("v%d ValidateFile expected upgrade-via-v9.x error, got rep=%+v err=%v", oldVer, rep, err)
+		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(err.Error(), "upgrade via v10.x") {
+			t.Fatalf("v%d ValidateFile expected upgrade-via-v10.x error, got rep=%+v err=%v", oldVer, rep, err)
 		}
 	}
 
@@ -72,10 +72,11 @@ func TestSchemaV9RejectsBelowV6AndMigratesV6V7V8(t *testing.T) {
 		wantOwnMCP       bool
 		wantOwnDataPlane bool
 	}{
-		{6, true, true, false, false},
 		{7, true, true, true, false},
 		{8, false, false, false, false},
 		{8, true, true, true, true},
+		{9, false, false, false, false},
+		{9, true, true, true, true},
 	} {
 		p, err := ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
 		if err != nil {
@@ -111,7 +112,7 @@ func TestSchemaV9RejectsBelowV6AndMigratesV6V7V8(t *testing.T) {
 		if err != nil {
 			t.Fatalf("v%d Load migrate: %v", tc.srcVer, err)
 		}
-		if cfg.SchemaVersion != 9 || cfg.Proxy.Engine != "caddy" || !cfg.MCP.Enabled || cfg.Daemon.AutoStart {
+		if cfg.SchemaVersion != 10 || cfg.Proxy.Engine != "caddy" || !cfg.MCP.Enabled || cfg.Daemon.AutoStart {
 			t.Fatalf("v%d migration mismatch: %+v", tc.srcVer, cfg)
 		}
 		if cfg.Daemon.OwnMCP != tc.wantOwnMCP || cfg.Daemon.OwnDataPlane != tc.wantOwnDataPlane {
@@ -136,6 +137,38 @@ func TestSchemaV9RejectsBelowV6AndMigratesV6V7V8(t *testing.T) {
 			t.Fatalf("expected backup matching %s*.bak.json for v%d migration", wantPrefix, tc.srcVer)
 		}
 	}
+
+	// Omitted daemon.ownMCP / daemon.ownDataPlane in v7/v8 MUST stay false during v9 migration.
+	for _, srcVer := range []int{7, 8} {
+		p, err := ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.EnsureDirs(); err != nil {
+			t.Fatal(err)
+		}
+		raw := map[string]any{
+			"schemaVersion": srcVer,
+			"ui":            map[string]any{"theme": "dark", "density": "compact", "fontSize": 13},
+			"network":       map[string]any{"tld": "test", "bindAddress": "127.0.0.1", "wwwRoots": []string{p.BaseDir}},
+			"daemon": map[string]any{
+				"enabled":        true,
+				"autoStart":      true,
+				"idleTimeoutSec": 300,
+			},
+		}
+		b, _ := json.MarshalIndent(raw, "", "  ")
+		if err := os.WriteFile(p.ConfigFile, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(p)
+		if err != nil {
+			t.Fatalf("v%d omitted-flags Load: %v", srcVer, err)
+		}
+		if cfg.Daemon.OwnMCP || cfg.Daemon.OwnDataPlane {
+			t.Fatalf("v%d migration flipped omitted flags to true: %+v", srcVer, cfg.Daemon)
+		}
+	}
 }
 
 func TestWorkspaceManifestV9RejectsBelowV6MigratesV6V7V8AndActiveOverlay(t *testing.T) {
@@ -144,11 +177,11 @@ func TestWorkspaceManifestV9RejectsBelowV6MigratesV6V7V8AndActiveOverlay(t *test
 		if err := os.WriteFile(filepath.Join(dir, WorkspaceManifestFilename), []byte(`{"schemaVersion":`+oldVer+`}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := LoadWorkspaceManifestV9(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-			t.Fatalf("v%s LoadWorkspaceManifestV9 expected upgrade-via-v9.x error, got %v", oldVer, err)
+		if _, _, err := LoadWorkspaceManifestV9(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+			t.Fatalf("v%s LoadWorkspaceManifestV9 expected upgrade-via-v10.x error, got %v", oldVer, err)
 		}
-		if err := MigrateWorkspaceFileV9(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-			t.Fatalf("v%s MigrateWorkspaceFileV9 expected upgrade-via-v9.x error, got %v", oldVer, err)
+		if err := MigrateWorkspaceFileV9(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+			t.Fatalf("v%s MigrateWorkspaceFileV9 expected upgrade-via-v10.x error, got %v", oldVer, err)
 		}
 	}
 
@@ -160,8 +193,8 @@ func TestWorkspaceManifestV9RejectsBelowV6MigratesV6V7V8AndActiveOverlay(t *test
 		t.Fatal("expected traversal activeOverlay rejected")
 	}
 
-	// Lossless v6/v7/v8 -> v9 auto-migration with 0600 backup.
-	for _, srcVer := range []string{"6", "7", "8"} {
+	// Lossless v7/v8 -> v9 auto-migration with 0600 backup (v6 retired in v11).
+	for _, srcVer := range []string{"7", "8"} {
 		dir := t.TempDir()
 		raw := `{"schemaVersion":` + srcVer + `,"name":"demo","domain":"demo.test","overlays":{"local":{"env":"dev","safeMode":true}}}`
 		if err := os.WriteFile(filepath.Join(dir, WorkspaceManifestFilename), []byte(raw), 0o644); err != nil {

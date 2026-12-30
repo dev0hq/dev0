@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -118,5 +119,42 @@ func TestPlanDriftMultiEngineNormalizationAndSeverity(t *testing.T) {
 	)
 	if msRep.Verdict != "regression" || msRep.Severity != "critical" {
 		t.Fatalf("expected critical mssql regression, got %+v", msRep)
+	}
+}
+
+func TestSavePlanDriftSnapshotFileRejectsTraversalAndSymlink(t *testing.T) {
+	tmp := t.TempDir()
+	snap := PlanDriftSnapshot{ID: "s1", Engine: "sqlite", SchemaHash: "abc"}
+	for _, bad := range []string{
+		filepath.Join(tmp, "sub") + "/../escape.json",
+		`\\server\share\snap.json`,
+		"bad\x00snap.json",
+		"bad\nsnap.json",
+	} {
+		if err := SavePlanDriftSnapshotFile(bad, snap); err == nil {
+			t.Fatalf("expected path %q to be rejected", bad)
+		}
+	}
+	target := filepath.Join(tmp, "real.json")
+	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(tmp, "link.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable in this environment: %v", err)
+	}
+	if err := SavePlanDriftSnapshotFile(link, snap); err == nil {
+		t.Fatal("expected symlink target to be rejected")
+	}
+	dirLink := filepath.Join(tmp, "dirlink")
+	realDir := filepath.Join(tmp, "realdir")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir, dirLink); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	if err := SavePlanDriftSnapshotFile(filepath.Join(dirLink, "snap.json"), snap); err == nil {
+		t.Fatal("expected symlink ancestor directory to be rejected")
 	}
 }

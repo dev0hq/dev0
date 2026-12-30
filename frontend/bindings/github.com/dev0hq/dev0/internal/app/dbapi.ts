@@ -908,6 +908,7 @@ export function RunDBQueryWithTimeout(queryID: string, connID: string, sqlText: 
  * RunFileAnalyticsQuery runs an ad-hoc read-only SQL query joining local CSV/JSONL/Redis-snapshot/Parquet
  * files in bounded streaming batches using pure-Go modernc.org/sqlite (zero CGO, zero Docker).
  * Passing req.QueryID allows CancelFileAnalyticsQuery to interrupt execution via sqlite3_interrupt.
+ * Concurrent queries with the same non-empty QueryID are rejected safely without clobbering cancel handles.
  */
 export function RunFileAnalyticsQuery(req: db$0.FileAnalyticsRequest): $CancellablePromise<db$0.FileAnalyticsResult> {
     return $Call.ByID(2514069121, req).then(($result: any) => {
@@ -997,8 +998,8 @@ export function SnapshotDB(connID: string): $CancellablePromise<db$0.BackupInfo>
 }
 
 /**
- * StartDBCDCSession starts an opt-in pure-Go local CDC watcher (SQLite PRAGMA data_version delta
- * or safe RO SQL polling fallback) against connID.
+ * StartDBCDCSession starts an opt-in pure-Go local CDC watcher (SQLite PRAGMA data_version delta,
+ * safe RO SQL polling fallback, or injected Redis stream hook) against connID or streamKey.
  */
 export function StartDBCDCSession(req: $models.DBCDCStartRequest): $CancellablePromise<db$0.CDCStatus> {
     return $Call.ByID(654602368, req).then(($result: any) => {

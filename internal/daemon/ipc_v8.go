@@ -35,7 +35,7 @@ func NegotiateConnVersion(current, incoming int) (int, error) {
 		return current, nil
 	}
 	if incoming < MinProtocolVersion {
-		return 0, fmt.Errorf("%w: client protocol version %d is retired (supported: %d..%d); upgrade via dev0 v9.x (IPC v%d or newer)", ErrInvalidFrame, incoming, MinProtocolVersion, ProtocolVersion, MinProtocolVersion)
+		return 0, fmt.Errorf("%w: client protocol version %d is retired (supported: %d..%d); upgrade via dev0 v10.x (IPC v%d or newer)", ErrInvalidFrame, incoming, MinProtocolVersion, ProtocolVersion, MinProtocolVersion)
 	}
 	if incoming != current {
 		return 0, fmt.Errorf("%w: connection version mismatch (negotiated v%d, got v%d)", ErrInvalidFrame, current, incoming)

@@ -4,7 +4,7 @@
 
 ## 1. Services & Stack Topology
 
-Manage Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, and any custom `services.d/*.json` daemon (`ServiceManifest` v2), plus the pure-Go **native** reverse proxy (default on fresh installs).
+Manage Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, and any custom `services.d/*.json` daemon (`ServiceManifest` v3), plus the pure-Go **native** reverse proxy (default on fresh installs).
 
 ![dev0 Services view in dark theme](../assets/services-dark.png)
 
@@ -38,7 +38,7 @@ Multi-tab SSH client with bastion host support, TOFU `known_hosts` verification,
 - Passwords and passphrases live in Windows Credential Manager.
 - Interactive terminals stream over `pty:ssh`.
 
-## 5. Databases (`v7.0.0` HeidiSQL Workbench & DB Pro v2)
+## 5. Databases (HeidiSQL Workbench & DB Pro)
 
 Explore **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, and **SQLite** databases directly or tunneled over SSH (`internal/db/`, `frontend/src/views/database/`).
 
@@ -49,14 +49,14 @@ Explore **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, a
 - **Database Pro v1 + v2 (`v6.0.0` – `v7.0.0`):** MariaDB (`3306`) & MSSQL (`1433`) drivers, row-level **Data Diff & Sync**, **AES-256-GCM `.sql.gz.enc` backups**, **`Ctrl+P` Quick Jump**, grid selection stats, **inline FK lookup autocomplete & `Ctrl+Click` jump**, **visual multi-engine `EXPLAIN` viewer** (`confirmProd` on `ANALYZE`), **`.dev0/queries/*.sql` repo SQL**, **scheduled encrypted backups**, **parameterized query prompts**, **pinned result tabs**, and **`formatter:sql` plugin** action.
 - **Safe Mode** is enabled by default and blocks destructive DDL; marking a connection **Read-only** blocks writes, and **Production** targets enforce `confirmProd`.
 
-## 6. Redis (`v7.0.0` Redis v2 + Plugin Formatters)
+## 6. Redis (Redis Studio v3 & Plugin Formatters)
 
 Cursor-based `SCAN` namespace browser, key/TTL editor, and safe-mode console backed by dedicated `redis_connections` (`standalone`, `sentinel`, `cluster`, opt-in RESP3).
 
 - **Redis v2 (`v6.0.0` – `v7.0.0`):** Folder grouping, pre-save draft connection testing (`RedisTestConnectionDraft`), **Lua script & Pipeline batch runner**, `:` prefix memory tree (`RedisAnalyzePrefixMemory`), bounded live **`MONITOR`** streaming (`confirmProd` required on prod, 200-line client cap, 5-min auto-stop), and **`formatter:redis` plugin** action.
 - Uses `SCAN` instead of blocking `KEYS`; Safe Mode blocks `FLUSHDB`, `FLUSHALL`, `CONFIG`, `SHUTDOWN`, `DEBUG`, `SLAVEOF`, `REPLICAOF`, `EVAL`, `EVALSHA`, and `SCRIPT`.
 
-## 7. HTTP & Webhooks (`v7.0.0` HTTP Studio v3 & Request Trace)
+## 7. HTTP & Webhooks (HTTP Studio v4 & Request Trace)
 
 Local API request tester, GraphQL/WS/SSE realtime client, opt-in loopback traffic inspector, webhook catcher/replayer, and local Request Trace correlation drawer.
 
@@ -78,13 +78,13 @@ Local Windows ConPTY tabs rooted at any project directory, streamed over `pty:lo
 
 ## 10. Workspaces, Remotes & Plugins
 
-- **Workspaces (`.dev0.json` v9):** Declarative runtimes, services, routes, watchers, tasks, `overlays` (`local`/`staging`/`prod-tunneled` with `confirmProd` + Safe Mode auto-arming), per-workspace `activeOverlay`, `queriesDir` (`.dev0/queries/*.sql`), `worktree` stack templates, path-free `.dev0.lock` v2, `.dev0.vault` encrypted secrets, and SHA-256 verified zero-secret **`.dev0.bundle`** team bundles. See [Declarative Workspaces](/guide/workspaces).
+- **Workspaces (`.dev0.json` v10):** Declarative runtimes, services, routes, watchers, tasks, `overlays` (`local`/`staging`/`prod-tunneled` with `confirmProd` + Safe Mode auto-arming), per-workspace `activeOverlay`, `queriesDir` (`.dev0/queries/*.sql`), `worktree` stack templates, path-free `.dev0.lock` v2, `.dev0.vault` encrypted secrets, and SHA-256 verified zero-secret **`.dev0.bundle`** team bundles. See [Declarative Workspaces](/guide/workspaces).
 - **Remotes (`Devbox` v5):** Canonical `SSHHostID`-linked remote SSH devboxes with `systemd`/`supervisord`/`docker-compose`/`pm2` control, bounded redacted log streaming, and loopback-only tunnel matrices. See [Remote SSH Devboxes](/guide/remotes).
-- **Plugins (opt-in, Protocol v8):** Tier A declarative `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC plugins (`v8`/`v7`/`v6` negotiation, legacy `v5` retired, mandatory Ed25519/TOFU registries, macOS sandbox; live `ui:tab`, `formatter:sql`, `formatter:redis`, `mcp:tool`, `log:parser`, and `db:driver:stream` with cancel/credits). See [Packs & Plugins](/guide/plugins).
+- **Plugins (opt-in, Protocol v9):** Tier A declarative `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC plugins (`v9`/`v8`/`v7` negotiation, legacy `v6` retired, capability-scoped session tokens, Linux `PR_SET_NO_NEW_PRIVS`, mandatory Ed25519/Cosign or TOFU registries, macOS sandbox; live `ui:tab`, `formatter:sql`, `formatter:redis`, `mcp:tool`, `log:parser`, and `db:driver:stream` with cancel/credits). See [Packs & Plugins](/guide/plugins).
 
 ## 11. Settings, Global Search v2, Multi-Window Sync v3, Doctor & Mailpit
 
 - **Settings:** Configure `theme` (`system` / `dark` / `light`), `accentOverride`, `density` (`compact` / `comfortable`), `fontSize`, `wwwRoots`, `tld`, `bindAddress`, `proxy`, `daemon` (`ownProxy`/`ownTunnels`/`ownScheduler`/`ownPTY`, `ownMCP` & `ownDataPlane` default `true`), `worktrees`, `windowSync`, `mcp` (incl. session-scoped non-prod approval rules & redacted audit export), backups, profiles, custom editors, hooks, tray behavior, global hotkey, and updater preferences.
 - **Global Search v2 (`Ctrl+K`):** Server-backed `GlobalSearchV2` across sites, services, DB objects, Redis connections, HTTP collections, workspaces, and commands.
-- **Multi-Window Sync v3 (`v10.0.0`):** Pop out modules into independent windows synchronized via `dev0d` IPC v9 `WindowSyncHub` v3 (`window.state.{set,get,push}`, lease-heartbeat locks, active workspace/overlay, detached panes, and connection lock presence).
+- **Multi-Window Sync v3 (`v10.0.0`+):** Pop out modules into independent windows synchronized via `dev0d` IPC v10 `WindowSyncHub` v3 (`window.state.{set,get,push}`, lease-heartbeat locks, active workspace/overlay, detached panes, and connection lock presence).
 - **Doctor & Mailpit:** Titlebar diagnostics modal (or `dev0.exe --cli doctor`) and local unread Mailpit quick-jump inbox viewer in `ShellStatusBar`.

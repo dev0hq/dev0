@@ -5,6 +5,7 @@
   import type { SFTPEntry, SFTPTransferProgress, SSHHost } from '../../lib/types';
   import { fileIconKind, formatSftpSize } from './sshDrawerHelpers';
   import { formatEntryOctalMode } from './sshSftpState.svelte';
+  import SshSftpBulkBar from './SshSftpBulkBar.svelte';
   import SshSftpPromptDialog, { type SftpPromptState } from './SshSftpPromptDialog.svelte';
   import SshSftpTransferBar from './SshSftpTransferBar.svelte';
 
@@ -16,6 +17,7 @@
     sftpBusy?: boolean;
     sftpError: string;
     sftpTransfers?: SFTPTransferProgress[];
+    sftpSelectedPaths?: string[];
     sftpErrorEntry?: SFTPEntry | null;
     onSftpDirChange: (v: string) => void;
     onSftpUp: () => void;
@@ -23,8 +25,14 @@
     onSftpOpen: (entry: SFTPEntry) => void;
     onSftpUpload: () => void;
     onSftpDownload: (entry: SFTPEntry) => void;
+    onSftpDownloadSelected?: () => void;
+    onSftpToggleSelect?: (path: string) => void;
+    onSftpSelectAll?: () => void;
+    onSftpClearSelection?: () => void;
     onSftpCancelTransfer?: (id: string) => void;
     onSftpDismissTransfer?: (id: string) => void;
+    onSftpClearFinished?: () => void;
+    onSftpRetryTransfer?: (transfer: SFTPTransferProgress) => void;
     onSftpOpenTransferFolder?: (localPath: string) => void;
     onSftpMkdir: (name: string) => string | null;
     onSftpRename: (entry: SFTPEntry, nextName: string) => string | null;
@@ -40,6 +48,7 @@
     sftpBusy = false,
     sftpError,
     sftpTransfers = [],
+    sftpSelectedPaths = [],
     sftpErrorEntry = null,
     onSftpDirChange,
     onSftpUp,
@@ -47,14 +56,22 @@
     onSftpOpen,
     onSftpUpload,
     onSftpDownload,
+    onSftpDownloadSelected = () => {},
+    onSftpToggleSelect = () => {},
+    onSftpSelectAll = () => {},
+    onSftpClearSelection = () => {},
     onSftpCancelTransfer = () => {},
     onSftpDismissTransfer = () => {},
+    onSftpClearFinished,
+    onSftpRetryTransfer,
     onSftpOpenTransferFolder = () => {},
     onSftpMkdir,
     onSftpRename,
     onSftpChmod,
     onSftpDelete,
   }: Props = $props();
+
+  const fileEntriesCount = $derived(sftpEntries.filter((e) => !e.isDir).length);
 
   let prompt = $state<SftpPromptState | null>(null);
 
@@ -154,7 +171,18 @@
     transfers={sftpTransfers}
     onCancel={onSftpCancelTransfer}
     onDismiss={onSftpDismissTransfer}
+    onClearFinished={onSftpClearFinished}
+    onRetry={onSftpRetryTransfer}
     onOpenFolder={onSftpOpenTransferFolder}
+  />
+
+  <SshSftpBulkBar
+    totalFiles={fileEntriesCount}
+    selectedCount={sftpSelectedPaths.length}
+    disabled={!activeHost || sftpBusy}
+    onSelectAll={onSftpSelectAll}
+    onDownloadSelected={onSftpDownloadSelected}
+    onClearSelection={onSftpClearSelection}
   />
 
   {#if sftpError}
@@ -187,6 +215,15 @@
       {#each sftpEntries as e (e.path)}
         {const kind = $derived(fileIconKind(e))}
         <div class="sftp-item">
+          {#if !e.isDir}
+            <input
+              type="checkbox"
+              class="sftp-check"
+              aria-label="Select {e.name}"
+              checked={sftpSelectedPaths.includes(e.path)}
+              onchange={() => onSftpToggleSelect(e.path)}
+            />
+          {/if}
           <button
             class="sftp-row mono"
             type="button"
@@ -306,6 +343,12 @@
   .sftp-item:hover,
   .sftp-item:focus-within {
     background: var(--surface-hover);
+  }
+  .sftp-check {
+    flex: none;
+    margin: 0 2px 0 4px;
+    accent-color: var(--accent);
+    cursor: pointer;
   }
   .sftp-row {
     flex: 1;

@@ -137,3 +137,141 @@ func TestSyncVhostsNativeWritesNoExternalFiles(t *testing.T) {
 		t.Fatalf("native SyncVhosts should not create conf/ directory, stat err=%v", err)
 	}
 }
+
+func TestSyncNginxVhostsWritesDefaultServer(t *testing.T) {
+	base := t.TempDir()
+	sites := []Site{
+		{Domain: "alpha.test", Runtime: "php", DocRoot: filepath.Join(base, "alpha", "public")},
+	}
+	res, err := SyncNginxVhosts(base, filepath.Join(base, "certs"), "127.0.0.1", sites, nil)
+	if err != nil {
+		t.Fatalf("SyncNginxVhosts(no-tls): %v", err)
+	}
+	if res.SitesCount != 1 {
+		t.Fatalf("SitesCount = %d, want 1 (must not count _00-default.conf)", res.SitesCount)
+	}
+	defPath := filepath.Join(res.NginxDir, "sites-enabled", defaultNginxServerConf)
+	raw, err := os.ReadFile(defPath)
+	if err != nil {
+		t.Fatalf("read _00-default.conf: %v", err)
+	}
+	got := string(raw)
+	if !strings.Contains(got, "listen 127.0.0.1:80 default_server;") || strings.Contains(got, "443 ssl default_server") {
+		t.Fatalf("unexpected non-TLS _00-default.conf:\n%s", got)
+	}
+
+	// With at least one TLS site, port 443 catch-all rejects unmatched handshakes.
+	sites = append(sites, Site{Domain: "secure.test", Runtime: "php", DocRoot: filepath.Join(base, "secure", "public"), TLSEnabled: true})
+	res, err = SyncNginxVhosts(base, filepath.Join(base, "certs"), "127.0.0.1", sites, nil)
+	if err != nil {
+		t.Fatalf("SyncNginxVhosts(with-tls): %v", err)
+	}
+	if res.SitesCount != 2 {
+		t.Fatalf("SitesCount = %d, want 2", res.SitesCount)
+	}
+	raw, err = os.ReadFile(defPath)
+	if err != nil {
+		t.Fatalf("read TLS _00-default.conf: %v", err)
+	}
+	got = string(raw)
+	if !strings.Contains(got, "listen 127.0.0.1:80 default_server;") ||
+		!strings.Contains(got, "listen 127.0.0.1:443 ssl default_server;") ||
+		!strings.Contains(got, "ssl_reject_handshake on;") {
+		t.Fatalf("unexpected TLS _00-default.conf:\n%s", got)
+	}
+}
+
+func TestVhostSecurityDotfileParityAndLegacyApachePreservation(t *testing.T) {
+	base := t.TempDir()
+	certsDir := filepath.Join(base, "certs")
+	site := Site{
+		Domain:     "sec.test",
+		Aliases:    []string{"www.sec.test"},
+		DocRoot:    filepath.Join(base, "sec", "public"),
+		Runtime:    "php",
+		TLSEnabled: true,
+	}
+
+	nginxConf, err := RenderNginxVhost(site, "127.0.0.1", certsDir, 9001)
+	if err != nil {
+		t.Fatalf("RenderNginxVhost: %v", err)
+	}
+	for _, want := range []string{"location ^~ /.well-known/", "allow all;", `location ~* /\.(?:env|git(?:/|$)|ht)`, "deny all;", "return 404;"} {
+		if !strings.Contains(nginxConf, want) {
+			t.Fatalf("Nginx vhost missing %q:\n%s", want, nginxConf)
+		}
+	}
+
+	caddyConf, err := RenderCaddySite(site, "127.0.0.1", certsDir, 9001)
+	if err != nil {
+		t.Fatalf("RenderCaddySite: %v", err)
+	}
+	for _, want := range []string{"@blocked_dotfiles", "not path /.well-known/*", `path_regexp blocked_dotfiles (?i)/\.(?:env|git(?:/|$)|ht)`, "respond @blocked_dotfiles 404"} {
+		if !strings.Contains(caddyConf, want) {
+			t.Fatalf("Caddy vhost missing %q:\n%s", want, caddyConf)
+		}
+	}
+
+	apacheConf, err := RenderApacheVhost(site, "127.0.0.1", certsDir, 9001)
+	if err != nil {
+		t.Fatalf("RenderApacheVhost: %v", err)
+	}
+	for _, want := range []string{"RewriteCond %{REQUEST_URI} !^/\\.well-known/ [NC]", `RewriteRule (^|/)\.(?:env|git(?:/|$)|ht) - [F,L,NC]`, `<FilesMatch "^\.(?:env|git|ht)">`, "Require all denied"} {
+		if !strings.Contains(apacheConf, want) {
+			t.Fatalf("Apache vhost missing %q:\n%s", want, apacheConf)
+		}
+	}
+
+	// SyncApacheVhosts writes full httpd-vhosts.conf; SyncNginxVhosts must NOT overwrite it.
+	fullApache, count, err := SyncApacheVhosts(base, certsDir, "127.0.0.1", []Site{site}, func(Site) int { return 9001 })
+	if err != nil || count != 1 {
+		t.Fatalf("SyncApacheVhosts: count=%d err=%v", count, err)
+	}
+	beforeBytes, err := os.ReadFile(fullApache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := SyncNginxVhosts(base, certsDir, "127.0.0.1", []Site{site}, func(Site) int { return 9001 })
+	if err != nil {
+		t.Fatalf("SyncNginxVhosts: %v", err)
+	}
+	if filepath.Base(res.ApacheFile) != "httpd-vhosts-legacy.conf" {
+		t.Fatalf("expected legacy apache companion file, got %q", res.ApacheFile)
+	}
+	afterBytes, err := os.ReadFile(fullApache)
+	if err != nil || string(afterBytes) != string(beforeBytes) {
+		t.Fatalf("SyncNginxVhosts overwrote full httpd-vhosts.conf:\nbefore:\n%s\nafter:\n%s", string(beforeBytes), string(afterBytes))
+	}
+}
+
+func TestSyncNginxVhostsCustomTemplateReceivesServerNames(t *testing.T) {
+	base := t.TempDir()
+	nginxDir := filepath.Join(base, "conf", "nginx")
+	if err := os.MkdirAll(nginxDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tpl := "server {\n    listen {{.BindAddr}}:80;\n    server_name {{.ServerNames}};\n}\n"
+	if err := os.WriteFile(filepath.Join(nginxDir, "vhost.tmpl"), []byte(tpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	site := Site{
+		Domain:  "alias.test",
+		Aliases: []string{"api.alias.test", "ADMIN.alias.test"},
+		DocRoot: filepath.Join(base, "alias"),
+		Runtime: "php",
+	}
+	// Note: ValidateAliases requires lowercase; check valid lowercase aliases.
+	site.Aliases = []string{"api.alias.test", "admin.alias.test", "alias.test"}
+	res, err := SyncNginxVhosts(base, filepath.Join(base, "certs"), "127.0.0.1", []Site{site}, func(Site) int { return 9000 })
+	if err != nil {
+		t.Fatalf("SyncNginxVhosts custom tpl: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(res.NginxDir, "sites-enabled", "alias.test.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLine := "server_name alias.test api.alias.test admin.alias.test;"
+	if !strings.Contains(string(got), wantLine) {
+		t.Fatalf("expected %q in custom template output:\n%s", wantLine, string(got))
+	}
+}

@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  clearTerminalTransfers,
   formatBytesCompact,
   formatTransferEta,
   formatTransferSpeed,
   parentLocalDir,
   sanitizeDownloadName,
+  summarizeTransferQueue,
+  toggleSelectedPath,
   upsertSftpTransfer,
 } from './sshTransferHelpers.ts';
 
@@ -70,4 +73,38 @@ test('upsertSftpTransfer keeps active transfers and caps recent terminal entries
     list.slice(1).map((t) => t.transferId),
     ['d4', 'd3', 'd2'],
   );
+});
+
+test('queue helpers summarize, clear finished transfers, and toggle selection', () => {
+  const base = {
+    hostId: 'h1',
+    direction: 'download' as const,
+    remotePath: '/f',
+    localPath: '/tmp/f',
+    fileName: 'f',
+    bytesDone: 0,
+    totalBytes: 100,
+    percent: 0,
+    bytesPerSecond: 0,
+  };
+  const queue = [
+    { ...base, transferId: '1', status: 'running' },
+    { ...base, transferId: '2', status: 'queued' },
+    { ...base, transferId: '3', status: 'completed' },
+    { ...base, transferId: '4', status: 'error' },
+  ];
+  assert.deepEqual(summarizeTransferQueue(queue), {
+    total: 4,
+    active: 1,
+    queued: 1,
+    completed: 1,
+    failed: 1,
+    terminal: 2,
+  });
+  assert.deepEqual(
+    clearTerminalTransfers(queue).map((t) => t.transferId),
+    ['1', '2'],
+  );
+  assert.deepEqual(toggleSelectedPath(['/a'], '/b'), ['/a', '/b']);
+  assert.deepEqual(toggleSelectedPath(['/a', '/b'], '/a'), ['/b']);
 });

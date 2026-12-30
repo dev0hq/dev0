@@ -8,9 +8,9 @@ Upgrading an existing `v2`/`v3`/`v4` `config.json` preserves your saved `"nginx"
 
 ## Selecting the Engine
 
-### Global (`config.json` `schemaVersion: 9`)
+### Global (`config.json` `schemaVersion: 10`)
 
-`config.json` v9 configures the proxy under `proxy.engine` (`/schemas/config.v9.schema.json`):
+`config.json` v10 configures the proxy under `proxy.engine` (`/schemas/config.v10.schema.json`):
 
 ```json
 {
@@ -25,7 +25,7 @@ Upgrading an existing `v2`/`v3`/`v4` `config.json` preserves your saved `"nginx"
 
 Valid engines: `"native"` *(fresh default)*, `"nginx"`, `"caddy"`, `"apache"`. Port bounds: `1–65535`. If port `80`/`443` is busy, `dev0` reports the exact owning PID from `internal/ports` and lets you configure fallback ports (e.g. `8080`/`8443`).
 
-### Per-Project (`.dev0.json` `schemaVersion: 9`)
+### Per-Project (`.dev0.json` `schemaVersion: 10`)
 
 ```json
 {
@@ -63,6 +63,9 @@ For routes with `proxyPort > 0`, `serveReverseProxy` forwards to the configured 
 ### 5. PHP FastCGI v1 Client, Front-Controller Fallback & Keep-Alive Pool
 
 [`internal/proxy/fcgi.go`](../../internal/proxy/fcgi.go) implements FastCGI v1 directly in pure Go:
+
+- **Unix-socket FastCGI (`v11.0.0`):** Supports `unix:///path.sock` FastCGI dialing on macOS/Linux (`fcgi_dial_other.go`) alongside TCP pools.
+- **Cleartext `h2c` & gRPC-Web (`v11.0.0`):** Supports stdlib `http.Protocols` cleartext HTTP/2 (`h2c`) and gRPC-Web upstream proxying.
 
 - **Front-controller `/index.php` fallback:** cleanly routes Laravel, Symfony, and WordPress pretty URLs (e.g. `/users/42` → `public/index.php`) with accurate `SCRIPT_FILENAME` and `PATH_INFO`.
 - **Streaming `FCGI_STDIN` & optional `FCGI_KEEP_CONN` pool:** streams request bodies in chunks instead of pre-buffering and reuses FastCGI connections safely across concurrent PHP-CGI workers.

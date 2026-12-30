@@ -169,3 +169,51 @@ func TestBindNamedParamsUsesSharedLexer(t *testing.T) {
 		t.Fatalf("unexpected bound SQL: %s", got)
 	}
 }
+
+func TestSQLLexerNestedCommentsDialectGated(t *testing.T) {
+	payload := "SELECT 1 /* /* */ ; DROP TABLE users -- */"
+
+	for _, d := range []SQLDialect{DialectSQLite, DialectMySQL, DialectMariaDB} {
+		toks, unclosed, flags := LexSQL(payload, sqlScanModeForDialect(d))
+		if unclosed {
+			t.Fatalf("dialect=%s: expected comment closed on first */, got unclosed", d)
+		}
+		if !flags.sawNestedBlockComment {
+			t.Fatalf("dialect=%s: expected sawNestedBlockComment=true", d)
+		}
+		sawSemi, sawDrop := false, false
+		for _, tok := range toks {
+			if tok.Kind == SQLTokSemicolon {
+				sawSemi = true
+			}
+			if tok.Kind == SQLTokWord && tok.Upper == "DROP" {
+				sawDrop = true
+			}
+		}
+		if !sawSemi || !sawDrop {
+			t.Fatalf("dialect=%s: expected semicolon and DROP after first */, got %+v", d, toks)
+		}
+		// /*/*/ must close cleanly on non-nesting dialects.
+		if _, uncl, _ := LexSQL("SELECT /*/*/ 1", sqlScanModeForDialect(d)); uncl {
+			t.Fatalf("dialect=%s: expected /*/*/ to close cleanly", d)
+		}
+	}
+
+	for _, d := range []SQLDialect{DialectPostgres, DialectMSSQL} {
+		toks, unclosed, flags := LexSQL(payload, sqlScanModeForDialect(d))
+		if unclosed {
+			t.Fatalf("dialect=%s: expected nested comment closed cleanly", d)
+		}
+		if !flags.sawNestedBlockComment {
+			t.Fatalf("dialect=%s: expected sawNestedBlockComment=true", d)
+		}
+		for _, tok := range toks {
+			if tok.Kind == SQLTokSemicolon || (tok.Kind == SQLTokWord && tok.Upper == "DROP") {
+				t.Fatalf("dialect=%s: expected nested comment to hide %+v", d, tok)
+			}
+		}
+		if _, uncl, _ := LexSQL("SELECT 1 /* /* */", sqlScanModeForDialect(d)); !uncl {
+			t.Fatalf("dialect=%s: expected /* /* */ to be reported unclosed", d)
+		}
+	}
+}

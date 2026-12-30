@@ -243,6 +243,7 @@ func (api *SitesAPI) RegisterSite(site store.RegisteredSite) (store.RegisteredSi
 		return store.RegisteredSite{}, err
 	}
 	vhosts.InvalidateSitesCache()
+	api.m.autoSyncWebServer(true)
 	deps.Log("sites", "ok", fmt.Sprintf("registered site %s -> %s", site.Domain, site.Path))
 	if deps.OnMCPResourceUpdated != nil {
 		deps.OnMCPResourceUpdated("dev0://sites")
@@ -260,6 +261,7 @@ func (api *SitesAPI) RemoveRegisteredSite(id string) error {
 		return err
 	}
 	vhosts.InvalidateSitesCache()
+	api.m.autoSyncWebServer(true)
 	deps.Log("sites", "info", "removed manually registered site")
 	if deps.OnMCPResourceUpdated != nil {
 		deps.OnMCPResourceUpdated("dev0://sites")
@@ -315,7 +317,7 @@ func (api *SitesAPI) EnableSiteTLS(domain string) (string, error) {
 		return "", err
 	}
 	vhosts.InvalidateSitesCache()
-	api.m.reloadNativeProxyIfRunning()
+	api.m.autoSyncWebServer(true)
 	deps.Log("tls", "ok", fmt.Sprintf("generated local cert for %s", domain))
 	return crt, nil
 }
@@ -578,6 +580,7 @@ func (api *SitesAPI) GitCreateWorktree(repoDir, branch string) (string, error) {
 	target, err := gitlocal.AddWorktree(clean, branch, cfg.WWWRoots[0])
 	if err == nil {
 		vhosts.InvalidateSitesCache()
+		api.m.autoSyncWebServer(true)
 		deps.Log("git", "ok", fmt.Sprintf("created worktree %s", target))
 		if deps.OnMCPResourceUpdated != nil {
 			deps.OnMCPResourceUpdated("dev0://sites")

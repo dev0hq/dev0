@@ -2,11 +2,16 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/dev0hq/dev0/internal/db"
 )
+
+type analyticsCancelEntry struct {
+	cancel context.CancelFunc
+}
 
 var activeAnalyticsCancels sync.Map
 
@@ -29,6 +34,7 @@ func (api *DBAPI) InspectAnalyticsFile(path, format string) (db.AnalyticsSourceS
 // RunFileAnalyticsQuery runs an ad-hoc read-only SQL query joining local CSV/JSONL/Redis-snapshot/Parquet
 // files in bounded streaming batches using pure-Go modernc.org/sqlite (zero CGO, zero Docker).
 // Passing req.QueryID allows CancelFileAnalyticsQuery to interrupt execution via sqlite3_interrupt.
+// Concurrent queries with the same non-empty QueryID are rejected safely without clobbering cancel handles.
 func (api *DBAPI) RunFileAnalyticsQuery(req db.FileAnalyticsRequest) (db.FileAnalyticsResult, error) {
 	_, deps, err := api.m.state()
 	if err != nil {
@@ -42,9 +48,13 @@ func (api *DBAPI) RunFileAnalyticsQuery(req db.FileAnalyticsRequest) (db.FileAna
 	if qid := strings.TrimSpace(req.QueryID); qid != "" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(parentCtx)
-		activeAnalyticsCancels.Store(qid, cancel)
+		entry := &analyticsCancelEntry{cancel: cancel}
+		if _, loaded := activeAnalyticsCancels.LoadOrStore(qid, entry); loaded {
+			cancel()
+			return db.FileAnalyticsResult{}, fmt.Errorf("analytics query id %q is already running", qid)
+		}
 		defer func() {
-			activeAnalyticsCancels.Delete(qid)
+			activeAnalyticsCancels.CompareAndDelete(qid, entry)
 			cancel()
 		}()
 	}
@@ -64,8 +74,8 @@ func (api *DBAPI) CancelFileAnalyticsQuery(queryID string) bool {
 	if !ok {
 		return false
 	}
-	if cancel, ok := v.(context.CancelFunc); ok {
-		cancel()
+	if entry, ok := v.(*analyticsCancelEntry); ok && entry != nil && entry.cancel != nil {
+		entry.cancel()
 		return true
 	}
 	return false

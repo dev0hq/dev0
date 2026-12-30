@@ -47,6 +47,41 @@ func daemonMCPStatusToHub(st daemon.MCPDaemonStatus, pendingCount, auditCount in
 	}
 }
 
+func (a *App) fetchDaemonMCPAudit(limit, offset int) ([]MCPAuditEntry, int, bool) {
+	ep, err := a.daemonMCPEndpoint()
+	if err != nil {
+		return nil, 0, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+	defer cancel()
+	var resp struct {
+		Entries []MCPAuditEntry `json:"entries"`
+		Total   int             `json:"total"`
+	}
+	if err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Call(ctx, "mcp.audit.list", map[string]any{
+		"limit":  limit,
+		"offset": offset,
+	}, &resp); err != nil {
+		return nil, 0, false
+	}
+	if resp.Entries == nil {
+		resp.Entries = []MCPAuditEntry{}
+	}
+	return resp.Entries, resp.Total, true
+}
+
+func (a *App) localMCPAuditCount() int {
+	h := a.existingMCPHub()
+	if h == nil {
+		return 0
+	}
+	a.hydrateMCPAudit(h)
+	h.mu.Lock()
+	n := len(h.audit)
+	h.mu.Unlock()
+	return n
+}
+
 func (a *App) getDaemonMCPHubStatus() MCPHubStatus {
 	ep, err := a.daemonMCPEndpoint()
 	if err != nil {
@@ -66,10 +101,10 @@ func (a *App) getDaemonMCPHubStatus() MCPHubStatus {
 	var pending []daemon.MCPApprovalRequest
 	_ = client.Call(ctx, "mcp.approval.pending", nil, &pending)
 	auditCount := 0
-	if h := a.existingMCPHub(); h != nil {
-		h.mu.Lock()
-		auditCount = len(h.audit)
-		h.mu.Unlock()
+	if _, total, ok := a.fetchDaemonMCPAudit(1, 0); ok {
+		auditCount = total
+	} else {
+		auditCount = a.localMCPAuditCount()
 	}
 	return daemonMCPStatusToHub(v4.MCPDaemonStatus, len(pending), auditCount)
 }
@@ -91,7 +126,11 @@ func (a *App) startDaemonMCPHub(mode string, port int) (MCPHubStatus, string, er
 	}, &ack); err != nil {
 		return a.getDaemonMCPHubStatus(), "", err
 	}
-	st := daemonMCPStatusToHub(ack.Status, 0, 0)
+	auditCount := 0
+	if _, total, ok := a.fetchDaemonMCPAudit(1, 0); ok {
+		auditCount = total
+	}
+	st := daemonMCPStatusToHub(ack.Status, 0, auditCount)
 	a.emitMCPHubUpdated(st)
 	return st, ack.Token, nil
 }
@@ -107,7 +146,11 @@ func (a *App) stopDaemonMCPHub() error {
 	if err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Call(ctx, "mcp.hub.stop", nil, &st); err != nil {
 		return err
 	}
-	a.emitMCPHubUpdated(daemonMCPStatusToHub(st, 0, 0))
+	auditCount := 0
+	if _, total, ok := a.fetchDaemonMCPAudit(1, 0); ok {
+		auditCount = total
+	}
+	a.emitMCPHubUpdated(daemonMCPStatusToHub(st, 0, auditCount))
 	return nil
 }
 
@@ -218,7 +261,6 @@ func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus,
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", a.NewMCPLoopbackHandlerWithPolicy(token, policy))
-	mux.Handle("/mcp/events", a.newMCPEventsHandler(token))
 
 	srv := &http.Server{
 		Handler:           mux,
@@ -401,9 +443,23 @@ func (a *App) GetMCPHubStatus() MCPHubStatus {
 
 // ListMCPAuditLog returns up to the last 1,000 persisted redacted MCP audit entries, newest first.
 func (a *App) ListMCPAuditLog() []MCPAuditEntry {
+	if a.useDaemonMCP() {
+		if entries, _, ok := a.fetchDaemonMCPAudit(maxMCPAuditRingRows, 0); ok {
+			return entries
+		}
+	}
 	h := a.mcpHub()
 	if h == nil {
 		return []MCPAuditEntry{}
+	}
+	if a.db != nil && a.db.SQL() != nil {
+		if entries, err := loadMCPAuditEntriesSQL(a.db, maxMCPAuditEntries); err == nil {
+			out := make([]MCPAuditEntry, len(entries))
+			for i := range entries {
+				out[i] = entries[len(entries)-1-i]
+			}
+			return out
+		}
 	}
 	a.hydrateMCPAudit(h)
 	h.mu.Lock()
@@ -558,6 +614,22 @@ func (a *App) broadcastMCPNotification(method string, params json.RawMessage) in
 			}
 		}
 		h.mu.Unlock()
+	}
+	if a.useDaemonMCP() {
+		if ep, err := a.daemonMCPEndpoint(); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+			payload := map[string]any{"method": method}
+			if len(params) > 0 {
+				payload["params"] = params
+			}
+			var ack struct {
+				Delivered int `json:"delivered"`
+			}
+			if err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Call(ctx, "mcp.notify", payload, &ack); err == nil {
+				delivered += ack.Delivered
+			}
+			cancel()
+		}
 	}
 	Publish(a.MCPBus(), "mcp:notification", note)
 	a.emitEvent("mcp:notification", note)

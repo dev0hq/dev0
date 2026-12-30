@@ -30,6 +30,13 @@ server {
     server_name {{.ServerNames}};
 {{- end}}
     client_max_body_size 100m;
+    location ^~ /.well-known/ {
+        allow all;
+    }
+    location ~* /\.(?:env|git(?:/|$)|ht) {
+        deny all;
+        return 404;
+    }
 {{- if eq .Runtime "php"}}
     root "{{.DocRoot}}";
     index index.php index.html;
@@ -65,11 +72,7 @@ func formatListenAddr(bindAddr string) string {
 	return bindAddr
 }
 
-// RenderNginxVhost generates a loopback-bound Nginx virtual host config.
-func RenderNginxVhost(site Site, bindAddr, certsDir string, phpPort int) (string, error) {
-	if err := ValidateDomain(site.Domain); err != nil {
-		return "", err
-	}
+func nginxServerNames(site Site) (string, error) {
 	validatedAliases, err := ValidateAliases(site.Aliases)
 	if err != nil {
 		return "", err
@@ -84,6 +87,18 @@ func RenderNginxVhost(site Site, bindAddr, certsDir string, phpPort int) (string
 		}
 		seen[low] = struct{}{}
 		serverNames = append(serverNames, a)
+	}
+	return strings.Join(serverNames, " "), nil
+}
+
+// RenderNginxVhost generates a loopback-bound Nginx virtual host config.
+func RenderNginxVhost(site Site, bindAddr, certsDir string, phpPort int) (string, error) {
+	if err := ValidateDomain(site.Domain); err != nil {
+		return "", err
+	}
+	serverNames, err := nginxServerNames(site)
+	if err != nil {
+		return "", err
 	}
 	if strings.TrimSpace(bindAddr) == "" {
 		bindAddr = "127.0.0.1"
@@ -113,7 +128,7 @@ func RenderNginxVhost(site Site, bindAddr, certsDir string, phpPort int) (string
 	data := map[string]any{
 		"BindAddr":    formatListenAddr(validatedBind),
 		"Domain":      site.Domain,
-		"ServerNames": strings.Join(serverNames, " "),
+		"ServerNames": serverNames,
 		"TLSEnabled":  site.TLSEnabled,
 		"CertFile":    certFile,
 		"KeyFile":     keyFile,

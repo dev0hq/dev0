@@ -62,6 +62,7 @@ type TrafficProxyStatus struct {
 type TrafficProxy struct {
 	mu                    sync.Mutex
 	srv                   *http.Server
+	transport             *http.Transport
 	listenAddr, targetURL string
 	ring                  []CapturedExchange
 	head, count           int
@@ -269,11 +270,12 @@ func (p *TrafficProxy) Start(listenAddr, targetURL string) error {
 	if err != nil {
 		return fmt.Errorf("listen traffic proxy %s: %w", addr, err)
 	}
+	tr := &http.Transport{
+		DialContext: p.loopbackDialContext(10 * time.Second), MaxIdleConnsPerHost: 10,
+		IdleConnTimeout: 60 * time.Second, TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	}
 	rp := &httputil.ReverseProxy{
-		Transport: &http.Transport{
-			DialContext: p.loopbackDialContext(10 * time.Second), MaxIdleConnsPerHost: 10,
-			IdleConnTimeout: 60 * time.Second, TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
+		Transport: tr,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			eff := target
 			if st, ok := pr.In.Context().Value(captureContextKey{}).(*captureState); ok && st != nil && st.target != nil {
@@ -306,7 +308,7 @@ func (p *TrafficProxy) Start(listenAddr, targetURL string) error {
 		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
 		Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { p.serve(rw, r, target, rp) }),
 	}
-	p.srv, p.listenAddr, p.targetURL = srv, ln.Addr().String(), target.String()
+	p.srv, p.transport, p.listenAddr, p.targetURL = srv, tr, ln.Addr().String(), target.String()
 	go func(s *http.Server, l net.Listener) { _ = s.Serve(l) }(srv, ln)
 	return nil
 }
@@ -353,14 +355,22 @@ func (p *TrafficProxy) serve(rw http.ResponseWriter, r *http.Request, defaultTar
 func (p *TrafficProxy) Stop() error {
 	p.mu.Lock()
 	srv := p.srv
-	p.srv, p.listenAddr = nil, ""
+	tr := p.transport
+	p.srv, p.transport, p.listenAddr = nil, nil, ""
 	p.mu.Unlock()
+	if tr != nil {
+		tr.CloseIdleConnections()
+	}
 	if srv == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return srv.Shutdown(ctx)
+	err := srv.Shutdown(ctx)
+	if tr != nil {
+		tr.CloseIdleConnections()
+	}
+	return err
 }
 
 // Status returns the current listener and buffer status snapshot.

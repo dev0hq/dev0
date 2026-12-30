@@ -215,6 +215,9 @@ func (api *RedisAPI) RedisStartMonitor(connID string, confirmProd bool) error {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	if handled, dpErr := api.m.startDaemonMonitor(parentCtx, deps, id, confirmProd); handled {
+		return dpErr
+	}
 	return client.StartMonitor(parentCtx, id, c, pw, func(line string) {
 		ev := RedisMonitorEvent{
 			ConnID:    id,
@@ -234,6 +237,7 @@ func (api *RedisAPI) RedisStopMonitor(connID string) error {
 	if err != nil {
 		return err
 	}
+	api.m.stopDaemonMonitor(connID)
 	client.StopMonitor(connID)
 	return nil
 }

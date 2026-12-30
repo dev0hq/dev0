@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/plugins"
 )
 
@@ -682,6 +683,19 @@ func TestArchVersionParity(t *testing.T) {
 		appVer,
 		"FALLBACK_APP_VERSION",
 	)
+	fePkgData, err := os.ReadFile(filepath.Join(root, "frontend", "package.json"))
+	if err != nil {
+		t.Fatalf("read frontend/package.json: %v", err)
+	}
+	var fePkg struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(fePkgData, &fePkg); err != nil {
+		t.Fatalf("parse frontend/package.json: %v", err)
+	}
+	if fePkg.Version != appVer {
+		t.Errorf("frontend/package.json version = %q, want %q (AppVersion=%q)", fePkg.Version, appVer, appVer)
+	}
 	checkMatch(
 		"build/windows/installer/dev0.nsi",
 		`!define\s+APP_VERSION\s+"([^"]+)"`,
@@ -777,7 +791,7 @@ func extractStructJSONTags(t *testing.T, path string, structName string) map[str
 }
 
 // TestArchJSONSchemaParity ensures published JSON schemas exist, parse as valid JSON Schema,
-// and recursively match the Go struct json tags for config v9, workspace v9, service v2/v3, and plugin v8.
+// and recursively match the Go struct json tags for config v10, workspace v10, service v2/v3, and plugin v9.
 func TestArchJSONSchemaParity(t *testing.T) {
 	root := repoRoot(t)
 
@@ -795,11 +809,11 @@ func TestArchJSONSchemaParity(t *testing.T) {
 
 	specs := []schemaSpec{
 		{
-			relPath:   "docs/public/schemas/config.v9.schema.json",
-			schemaVer: 9,
+			relPath:   "docs/public/schemas/config.v10.schema.json",
+			schemaVer: 10,
 			root: schemaNode{
-				goFile:   "internal/config/schema_v9.go",
-				goStruct: "configFileV9",
+				goFile:   "internal/config/schema_v10.go",
+				goStruct: "configFileV10",
 				nested: map[string]schemaNode{
 					"ui":      {goFile: "internal/config/schema_v8.go", goStruct: "configUISection"},
 					"network": {goFile: "internal/config/schema_v8.go", goStruct: "configNetworkSection"},
@@ -824,11 +838,11 @@ func TestArchJSONSchemaParity(t *testing.T) {
 			},
 		},
 		{
-			relPath:   "docs/public/schemas/dev0.v9.schema.json",
-			schemaVer: 9,
+			relPath:   "docs/public/schemas/dev0.v10.schema.json",
+			schemaVer: 10,
 			root: schemaNode{
-				goFile:   "internal/config/workspace_v9.go",
-				goStruct: "WorkspaceManifestV9",
+				goFile:   "internal/config/workspace_v10.go",
+				goStruct: "WorkspaceManifestV10",
 				nested: map[string]schemaNode{
 					"runtimes": {goFile: "internal/config/workspace_base.go", goStruct: "WorkspaceRuntimes"},
 					"watchers": {goFile: "internal/config/config_clone.go", goStruct: "WatcherSpec"},
@@ -863,7 +877,7 @@ func TestArchJSONSchemaParity(t *testing.T) {
 			},
 		},
 		{
-			relPath: "docs/public/schemas/plugin.v8.schema.json",
+			relPath: "docs/public/schemas/plugin.v9.schema.json",
 			root: schemaNode{
 				goFile:   "internal/plugins/manifest.go",
 				goStruct: "PluginManifest",
@@ -971,20 +985,75 @@ func TestArchJSONSchemaParity(t *testing.T) {
 
 		checkNode(spec.relPath, doc.Properties, spec.root)
 
-		if spec.relPath == "docs/public/schemas/plugin.v8.schema.json" {
+		if spec.relPath == "docs/public/schemas/plugin.v9.schema.json" {
 			var caps struct {
 				Items struct {
 					Enum []string `json:"enum"`
 				} `json:"items"`
 			}
 			if err := json.Unmarshal(doc.Properties["capabilities"], &caps); err != nil {
-				t.Fatalf("parse plugin.v8.schema.json capabilities: %v", err)
+				t.Fatalf("parse plugin.v9.schema.json capabilities: %v", err)
 			}
 			want := plugins.AllowedCapabilities()
 			got := append([]string(nil), caps.Items.Enum...)
 			sort.Strings(got)
 			if strings.Join(got, ",") != strings.Join(want, ",") {
-				t.Errorf("plugin.v8.schema.json capabilities enum = %v, want %v", got, want)
+				t.Errorf("plugin.v9.schema.json capabilities enum = %v, want %v", got, want)
+			}
+
+			var proto struct {
+				Enum []int `json:"enum"`
+			}
+			rawProto, ok := doc.Properties["protocolVersion"]
+			if !ok {
+				t.Fatalf("plugin.v9.schema.json is missing properties.protocolVersion")
+			}
+			if err := json.Unmarshal(rawProto, &proto); err != nil {
+				t.Fatalf("parse plugin.v9.schema.json protocolVersion: %v", err)
+			}
+			wantProto := []int{plugins.ProtocolVersionV7, plugins.ProtocolVersionV8, plugins.ProtocolVersionV9}
+			if len(proto.Enum) != len(wantProto) {
+				t.Errorf("plugin.v9.schema.json protocolVersion.enum = %v, want %v", proto.Enum, wantProto)
+			} else {
+				for i := range wantProto {
+					if proto.Enum[i] != wantProto[i] {
+						t.Errorf("plugin.v9.schema.json protocolVersion.enum = %v, want %v", proto.Enum, wantProto)
+						break
+					}
+				}
+				if proto.Enum[0] != plugins.MinPluginProtocolVersion {
+					t.Errorf("plugin.v9.schema.json protocolVersion.enum[0] = %d, want MinPluginProtocolVersion=%d", proto.Enum[0], plugins.MinPluginProtocolVersion)
+				}
+			}
+		}
+
+		if spec.relPath == "docs/public/schemas/config.v10.schema.json" {
+			var daemonSec struct {
+				Properties map[string]struct {
+					Default *bool `json:"default"`
+				} `json:"properties"`
+			}
+			rawDaemon, ok := doc.Properties["daemon"]
+			if !ok {
+				t.Fatalf("config.v10.schema.json is missing properties.daemon")
+			}
+			if err := json.Unmarshal(rawDaemon, &daemonSec); err != nil {
+				t.Fatalf("parse config.v10.schema.json daemon: %v", err)
+			}
+			defs := config.Defaults(config.Paths{})
+			wantDefaults := map[string]bool{
+				"ownMCP":       defs.Daemon.OwnMCP,
+				"ownDataPlane": defs.Daemon.OwnDataPlane,
+			}
+			for key, want := range wantDefaults {
+				prop, exists := daemonSec.Properties[key]
+				if !exists {
+					t.Errorf("config.v10.schema.json daemon.properties.%s missing", key)
+					continue
+				}
+				if prop.Default == nil || *prop.Default != want {
+					t.Errorf("config.v10.schema.json daemon.properties.%s.default = %v, want %v", key, prop.Default, want)
+				}
 			}
 		}
 	}

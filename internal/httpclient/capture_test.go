@@ -58,7 +58,9 @@ func TestTrafficProxyLifecycleAndCapture(t *testing.T) {
 	req.Header.Set("X-API-Key", "k-12345")
 	req.Header.Set("X-Custom", "hello my-secret-value")
 
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("request through traffic proxy failed: %v", err)
 	}
@@ -202,7 +204,9 @@ func TestTrafficProxyForwardModeAndTruncationAndRingCap(t *testing.T) {
 
 	// Large request + response body must be truncated at 256 KiB while forwarding completely.
 	largeReq := strings.Repeat("q", MaxCapturedBodyBytes+1024)
-	resp, err := http.Post("http://"+st.ListenAddr+"/big", "text/plain", strings.NewReader(largeReq))
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	defer client.CloseIdleConnections()
+	resp, err := client.Post("http://"+st.ListenAddr+"/big", "text/plain", strings.NewReader(largeReq))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -111,7 +111,7 @@ func (api *RedisAPI) SaveRedisConnection(c store.RedisConnection, password strin
 		}
 		return store.RedisConnection{}, err
 	}
-	redisx.EvictPool(c.ID)
+	api.m.evictRedisPool(deps, c.ID)
 	return c, nil
 }
 
@@ -130,10 +130,11 @@ func (api *RedisAPI) DeleteRedisConnection(id string) error {
 	if client != nil {
 		client.StopMonitor(id)
 	}
+	api.m.stopDaemonMonitor(id)
 	if c, ok, err := deps.DB.GetRedisConnection(id); err == nil && ok && c.SecretRef != "" {
 		_ = deps.Secrets.Delete(c.SecretRef)
 	}
-	redisx.EvictPool(id)
+	api.m.evictRedisPool(deps, id)
 	return deps.DB.DeleteRedisConnection(id)
 }
 

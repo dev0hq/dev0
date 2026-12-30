@@ -123,6 +123,47 @@ func (m *SitesModule) sitesWithAliases(deps Deps) []vhosts.Site {
 	return sites
 }
 
+// syncWebServerForStart writes vhost configuration for an explicitly started external web server
+// ("nginx", "caddy", or "apache") even when the active proxy engine is "native".
+func (m *SitesModule) syncWebServerForStart(server string) {
+	_, deps, err := m.state()
+	if err != nil || deps.Paths.BaseDir == "" || deps.Config == nil {
+		return
+	}
+	target := strings.ToLower(strings.TrimSpace(server))
+	if target != "nginx" && target != "caddy" && target != "apache" {
+		return
+	}
+	if _, sErr := m.api.GenerateWebServerConfig(target); sErr != nil && deps.Log != nil {
+		deps.Log("vhosts", "warn", fmt.Sprintf("auto-sync %s vhosts failed: %v", target, sErr))
+	}
+}
+
+func (m *SitesModule) autoSyncWebServer(reload bool) {
+	_, deps, err := m.state()
+	if err != nil || deps.Paths.BaseDir == "" || deps.Config == nil {
+		return
+	}
+	cfg := deps.Config()
+	if isNativeProxyActive(cfg) {
+		if daemonOwnsProxy(deps, cfg) {
+			ctx := deps.StopCtx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			if _, dErr := ReloadDaemonProxy(ctx, ""); dErr != nil && deps.Log != nil {
+				deps.Log("proxy", "warn", fmt.Sprintf("auto-reload dev0d proxy failed: %v", dErr))
+			}
+			return
+		}
+		m.reloadNativeProxyIfRunning()
+		return
+	}
+	if _, sErr := m.api.SyncVhostsNow(reload); sErr != nil && deps.Log != nil {
+		deps.Log("vhosts", "warn", fmt.Sprintf("auto-sync vhosts failed: %v", sErr))
+	}
+}
+
 func (m *SitesModule) refreshRunningDNSDomains(deps Deps) {
 	sitesDNSMu.Lock()
 	srv := sitesDNSServers[m]
@@ -249,7 +290,7 @@ func (api *SitesAPI) SetSiteAliases(siteID string, aliases []string) error {
 	}
 	vhosts.InvalidateSitesCache()
 	api.m.refreshRunningDNSDomains(deps)
-	api.m.reloadNativeProxyIfRunning()
+	api.m.autoSyncWebServer(true)
 	deps.Log("sites", "ok", fmt.Sprintf("updated %d alias(es) for site %s", len(validated), id))
 	return nil
 }

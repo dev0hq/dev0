@@ -88,12 +88,13 @@ type managedPlugin struct {
 // Supervisor launches, isolates, queries, and stops Tier B stdio JSON-RPC plugins.
 type Supervisor struct {
 	cfg      SupervisorConfig
+	tokens   *SessionTokenManager
 	mu       sync.Mutex
 	plugins  map[string]*managedPlugin
 	starting map[string]struct{}
 }
 
-// NewSupervisor creates a plugin Supervisor with safe defaults.
+// NewSupervisor creates a plugin Supervisor with safe defaults and ephemeral session tokens.
 func NewSupervisor(cfg SupervisorConfig) *Supervisor {
 	if cfg.Redact == nil {
 		cfg.Redact = func(s string) string { return s }
@@ -107,11 +108,21 @@ func NewSupervisor(cfg SupervisorConfig) *Supervisor {
 	if cfg.MaxStderrBytes <= 0 {
 		cfg.MaxStderrBytes = defaultMaxStderrBytes
 	}
+	tokens, _ := NewSessionTokenManager(DefaultSessionTokenTTL, MaxSessionTokenTTL)
 	return &Supervisor{
 		cfg:      cfg,
+		tokens:   tokens,
 		plugins:  make(map[string]*managedPlugin),
 		starting: make(map[string]struct{}),
 	}
+}
+
+// VerifySessionToken validates a short-lived capability-scoped plugin session token issued by s.
+func (s *Supervisor) VerifySessionToken(encodedToken, expectedPluginID, requiredCap string) (SessionToken, error) {
+	if s == nil || s.tokens == nil {
+		return SessionToken{}, ErrSessionTokenInvalid
+	}
+	return s.tokens.Verify(encodedToken, expectedPluginID, requiredCap)
 }
 
 // Start verifies the plugin binary SHA-256 digest and launches it inside a hidden Windows Job Object.
@@ -169,7 +180,13 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 	cmd.Env = append(cmd.Env,
 		fmt.Sprintf("DEV0_PLUGIN_MEMORY_LIMIT_BYTES=%d", sandbox.Limits().MemoryLimitBytes),
 		fmt.Sprintf("DEV0_PLUGIN_MAX_PROCESSES=%d", sandbox.Limits().MaxProcesses),
+		fmt.Sprintf("DEV0_PLUGIN_CPU_TIME_LIMIT_SEC=%d", sandbox.Limits().CPUTimeLimitSec),
 	)
+	if s.tokens != nil {
+		if tok, _, tErr := s.tokens.Issue(plugin.Manifest.ID, plugin.Manifest.Capabilities, DefaultSessionTokenTTL); tErr == nil {
+			cmd.Env = append(cmd.Env, EnvPluginSessionToken+"="+tok)
+		}
+	}
 	sandbox.ConfigureCmd(cmd)
 
 	stdin, err := cmd.StdinPipe()
@@ -235,11 +252,11 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 		negTimeout = 2 * time.Second
 	}
 	negCtx, negCancel := context.WithTimeout(ctx, negTimeout)
-	protoVer, features, negErr := s.NegotiateProtocolV8(negCtx, mp.plugin.Manifest.ID)
+	protoVer, features, negErr := s.NegotiateProtocolV9(negCtx, mp.plugin.Manifest.ID)
 	negCancel()
 	if negErr != nil {
 		if s.cfg.OnLog != nil {
-			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v8 negotiation failed (stopping plugin): %s", s.cfg.Redact(negErr.Error())))
+			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v9 negotiation failed (stopping plugin): %s", s.cfg.Redact(negErr.Error())))
 		}
 		_ = s.stopManaged(mp)
 		s.mu.Lock()
@@ -328,8 +345,8 @@ func (s *Supervisor) handleInboundNotification(mp *managedPlugin, method string,
 			return
 		}
 		mp.mu.Lock()
-		if mp.protocolVersion < ProtocolVersionV6 {
-			mp.protocolVersion = ProtocolVersionV6
+		if mp.protocolVersion < ProtocolVersionV7 {
+			mp.protocolVersion = ProtocolVersionV7
 		}
 		tabCopy := spec
 		mp.latestTab = &tabCopy
@@ -359,6 +376,9 @@ func (s *Supervisor) LatestTabSpec(id string) (PluginTabSpec, bool) {
 func (s *Supervisor) waitProcess(mp *managedPlugin) {
 	err := mp.cmd.Wait()
 	mp.stderr.Flush()
+	if s.tokens != nil {
+		s.tokens.RevokePlugin(mp.plugin.Manifest.ID)
+	}
 	_ = mp.client.Close()
 	_ = mp.sandbox.Close()
 	mp.streamMu.Lock()
@@ -417,6 +437,9 @@ func (s *Supervisor) StopAll() {
 }
 
 func (s *Supervisor) stopManaged(mp *managedPlugin) error {
+	if s.tokens != nil {
+		s.tokens.RevokePlugin(mp.plugin.Manifest.ID)
+	}
 	_ = mp.client.Close()
 	_ = winproc.SendGracefulStop(mp.cmd)
 

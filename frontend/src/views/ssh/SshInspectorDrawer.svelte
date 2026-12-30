@@ -22,6 +22,7 @@
     sftpBusy?: boolean;
     sftpError?: string;
     sftpTransfers?: SFTPTransferProgress[];
+    sftpSelectedPaths?: string[];
     sftpErrorEntry?: SFTPEntry | null;
     tunnels: SSHTunnelStatus[];
     savedTunnels?: SavedTunnel[];
@@ -45,8 +46,14 @@
     onSftpOpen: (entry: SFTPEntry) => void;
     onSftpUpload: () => void;
     onSftpDownload: (entry: SFTPEntry) => void;
+    onSftpDownloadSelected?: () => void;
+    onSftpToggleSelect?: (path: string) => void;
+    onSftpSelectAll?: () => void;
+    onSftpClearSelection?: () => void;
     onSftpCancelTransfer?: (id: string) => void;
     onSftpDismissTransfer?: (id: string) => void;
+    onSftpClearFinished?: () => void;
+    onSftpRetryTransfer?: (transfer: SFTPTransferProgress) => void;
     onSftpOpenTransferFolder?: (localPath: string) => void;
     onSftpMkdir: (name: string) => string | null;
     onSftpRename: (entry: SFTPEntry, nextName: string) => string | null;
@@ -82,6 +89,7 @@
     sftpBusy = false,
     sftpError = '',
     sftpTransfers = [],
+    sftpSelectedPaths = [],
     sftpErrorEntry = null,
     tunnels,
     savedTunnels = [],
@@ -105,8 +113,14 @@
     onSftpOpen,
     onSftpUpload,
     onSftpDownload,
+    onSftpDownloadSelected = () => {},
+    onSftpToggleSelect = () => {},
+    onSftpSelectAll = () => {},
+    onSftpClearSelection = () => {},
     onSftpCancelTransfer = () => {},
     onSftpDismissTransfer = () => {},
+    onSftpClearFinished,
+    onSftpRetryTransfer,
     onSftpOpenTransferFolder = () => {},
     onSftpMkdir,
     onSftpRename,
@@ -149,6 +163,7 @@
       {sftpBusy}
       {sftpError}
       {sftpTransfers}
+      {sftpSelectedPaths}
       {sftpErrorEntry}
       {onSftpDirChange}
       {onSftpUp}
@@ -156,8 +171,14 @@
       {onSftpOpen}
       {onSftpUpload}
       {onSftpDownload}
+      {onSftpDownloadSelected}
+      {onSftpToggleSelect}
+      {onSftpSelectAll}
+      {onSftpClearSelection}
       {onSftpCancelTransfer}
       {onSftpDismissTransfer}
+      {onSftpClearFinished}
+      {onSftpRetryTransfer}
       {onSftpOpenTransferFolder}
       {onSftpMkdir}
       {onSftpRename}

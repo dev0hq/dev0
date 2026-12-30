@@ -42,56 +42,56 @@ func (api *SSHAPI) SFTPReadFile(hostID, path string) (string, error) {
 	return data, wrapTOFU(err)
 }
 
-func (api *SSHAPI) SFTPWriteFile(hostID, path, content string) error {
+func (api *SSHAPI) SFTPWriteFile(hostID, path, content string, confirmProd bool) error {
 	mgr, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
-	if err := checkSSHProdConfirm(deps, hostID, "SFTP write", false); err != nil {
+	if err := checkSSHProdConfirm(deps, hostID, "SFTP write", confirmProd); err != nil {
 		return err
 	}
 	return wrapTOFU(mgr.SFTPWriteFile(hostID, path, content))
 }
 
-func (api *SSHAPI) SFTPMkdir(hostID, dir string) error {
+func (api *SSHAPI) SFTPMkdir(hostID, dir string, confirmProd bool) error {
 	mgr, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
-	if err := checkSSHProdConfirm(deps, hostID, "SFTP mkdir", false); err != nil {
+	if err := checkSSHProdConfirm(deps, hostID, "SFTP mkdir", confirmProd); err != nil {
 		return err
 	}
 	return wrapTOFU(mgr.SFTPMkdir(hostID, dir))
 }
 
-func (api *SSHAPI) SFTPRename(hostID, oldPath, newPath string) error {
+func (api *SSHAPI) SFTPRename(hostID, oldPath, newPath string, confirmProd bool) error {
 	mgr, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
-	if err := checkSSHProdConfirm(deps, hostID, "SFTP rename", false); err != nil {
+	if err := checkSSHProdConfirm(deps, hostID, "SFTP rename", confirmProd); err != nil {
 		return err
 	}
 	return wrapTOFU(mgr.SFTPRename(hostID, oldPath, newPath))
 }
 
-func (api *SSHAPI) SFTPDelete(hostID, path string, isDir bool) error {
+func (api *SSHAPI) SFTPDelete(hostID, path string, isDir, confirmProd bool) error {
 	mgr, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
-	if err := checkSSHProdConfirm(deps, hostID, "SFTP delete", false); err != nil {
+	if err := checkSSHProdConfirm(deps, hostID, "SFTP delete", confirmProd); err != nil {
 		return err
 	}
 	return wrapTOFU(mgr.SFTPDelete(hostID, path, isDir))
 }
 
-func (api *SSHAPI) SFTPChmod(hostID, path string, mode uint32) error {
+func (api *SSHAPI) SFTPChmod(hostID, path string, mode uint32, confirmProd bool) error {
 	mgr, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
-	if err := checkSSHProdConfirm(deps, hostID, "SFTP chmod", false); err != nil {
+	if err := checkSSHProdConfirm(deps, hostID, "SFTP chmod", confirmProd); err != nil {
 		return err
 	}
 	return wrapTOFU(mgr.SFTPChmod(hostID, path, mode))
@@ -157,16 +157,16 @@ func makeSFTPProgressEmitter(deps Deps, base ssh.SFTPTransferProgress, start tim
 }
 
 func (api *SSHAPI) SFTPUploadFile(hostID, localPath, remotePath string) error {
-	return api.SFTPUploadFileWithID("", hostID, localPath, remotePath)
+	return api.SFTPUploadFileWithID("", hostID, localPath, remotePath, false)
 }
 
 // SFTPUploadFileWithID uploads a local regular file while emitting ssh:sftp-progress events.
-func (api *SSHAPI) SFTPUploadFileWithID(transferID, hostID, localPath, remotePath string) error {
+func (api *SSHAPI) SFTPUploadFileWithID(transferID, hostID, localPath, remotePath string, confirmProd bool) error {
 	mgr, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
-	if err := checkSSHProdConfirm(deps, hostID, "SFTP upload", false); err != nil {
+	if err := checkSSHProdConfirm(deps, hostID, "SFTP upload", confirmProd); err != nil {
 		return err
 	}
 	cleanLocal, err := validateRegularFilePath("SFTP upload file", localPath)

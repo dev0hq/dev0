@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,20 +58,27 @@ func resolveNativeProxyAddrs(cfg config.Config) (bindAddr, httpAddr, httpsAddr s
 	return proxy.ResolveAddrs(cfg)
 }
 
-// Start launches the native pure-Go proxy on boot when configured as the active engine.
+// Start launches the native pure-Go proxy on boot when configured as the active engine,
+// or auto-syncs external web server vhosts (Nginx/Caddy/Apache) when WWWRoots are configured.
 func (m *SitesModule) Start(ctx context.Context) {
 	_, deps, err := m.state()
 	if err != nil {
 		return
 	}
 	cfg := deps.Config()
-	if isNativeProxyActive(cfg) && !daemonOwnsProxy(deps, cfg) {
-		_, _ = m.syncNativeProxy(ctx, true)
+	if isNativeProxyActive(cfg) {
+		if !daemonOwnsProxy(deps, cfg) {
+			_, _ = m.syncNativeProxy(ctx, true)
+		}
+		return
+	}
+	if deps.Paths.BaseDir != "" && len(cfg.WWWRoots) > 0 {
+		m.autoSyncWebServer(true)
 	}
 }
 
 // OnConfigChanged reacts to Settings saves by refreshing daemon ownership flags and
-// starting, reloading, or stopping the native proxy.
+// starting, reloading, or stopping the native proxy (or auto-syncing external web configs).
 func (m *SitesModule) OnConfigChanged(prev, next config.Config) {
 	_, deps, err := m.state()
 	if err != nil {
@@ -79,7 +87,19 @@ func (m *SitesModule) OnConfigChanged(prev, next config.Config) {
 	if !deps.InProcess && (prev.Daemon != next.Daemon || prev.Proxy != next.Proxy || prev.BindAddress != next.BindAddress) {
 		notifyDaemonConfigReload(prev.Daemon, next.Daemon)
 	}
-	if !isNativeProxyActive(next) || daemonOwnsProxy(deps, next) {
+	if !isNativeProxyActive(next) {
+		m.stopNativeProxy()
+		changed := prev.Proxy.Engine != next.Proxy.Engine ||
+			prev.TLD != next.TLD ||
+			prev.BindAddress != next.BindAddress ||
+			prev.ActivePHP != next.ActivePHP ||
+			!slices.Equal(prev.WWWRoots, next.WWWRoots)
+		if changed && deps.Paths.BaseDir != "" {
+			m.autoSyncWebServer(true)
+		}
+		return
+	}
+	if daemonOwnsProxy(deps, next) {
 		m.stopNativeProxy()
 		return
 	}

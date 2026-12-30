@@ -153,4 +153,8 @@ func TestDBAPIPlanDriftSQLitePersistenceAndFileRoundTrip(t *testing.T) {
 	if err != nil || loaded.SchemaHash != snap.SchemaHash {
 		t.Fatalf("LoadDBPlanDriftSnapshotFile: loaded=%+v err=%v", loaded, err)
 	}
+	// Traversal segments must be rejected before filepath.Abs cleans them.
+	if _, err := m2.api.SaveDBPlanDriftSnapshotFile(conn.ID, filepath.Join(tmp, "sub")+"/../escape.json"); err == nil {
+		t.Fatal("expected raw '..' traversal to be rejected")
+	}
 }

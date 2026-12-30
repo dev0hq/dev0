@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import { UiAlertDialog, UiButton, UiStatusDot } from '../../components/ui';
+  import { coreApi } from '../../lib/coreApi';
   import { workspacesApi, type WorkspaceOverlayInfo, type WorkspaceOverlayResult } from './api';
 
   interface Props {
@@ -75,12 +78,31 @@
     void manifestSha;
     void loadOverlays();
   });
+
+  let offOverlayTunnels: (() => void) | null = null;
+  onMount(() => {
+    if (!coreApi.isDesktop()) return;
+    offOverlayTunnels = Events.On('workspace:overlay-tunnels', (event) => {
+      const payload = (event.data ?? {}) as { projectDir?: string; overlay?: string; tunnels?: string[] };
+      const curDir = projectDir.trim().toLowerCase();
+      const evtDir = (payload.projectDir ?? '').trim().toLowerCase();
+      if (curDir && evtDir && curDir !== evtDir) return;
+      const list = Array.isArray(payload.tunnels) ? payload.tunnels.filter(Boolean) : [];
+      if (list.length === 0) return;
+      const ovLabel = payload.overlay ? `"${payload.overlay}"` : 'active';
+      onLog('workspaces', 'warn', `Overlay ${ovLabel} requests SSH tunnel(s): ${list.join(', ')}`);
+    });
+  });
+  onDestroy(() => {
+    offOverlayTunnels?.();
+    offOverlayTunnels = null;
+  });
 </script>
 
 <section class="ov-section" aria-label="Workspace overlays">
   <header class="ov-head">
     <div class="row-gap-sm">
-      <h3 class="ov-title">Overlays (.dev0.json v5)</h3>
+      <h3 class="ov-title">Overlays (.dev0.json v10)</h3>
       {#if activeOverlay}
         <span class="badge ok mono">{activeOverlay.name}</span>
       {/if}
@@ -121,7 +143,7 @@
     <div class="ov-empty muted">Loading overlays…</div>
   {:else if overlays.length === 0}
     <div class="ov-empty muted">
-      No overlays declared. Add an <code class="mono">overlays</code> map in <code class="mono">.dev0.json</code> v5.
+      No overlays declared. Add an <code class="mono">overlays</code> map in <code class="mono">.dev0.json</code> v9.
     </div>
   {:else}
     {#each overlays as ov (ov.name)}

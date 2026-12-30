@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -84,5 +85,15 @@ func TestTraceTimelineExportsOTLPAndChromeJSON(t *testing.T) {
 	evs, ok := chrome["traceEvents"].([]any)
 	if !ok || len(evs) < 8 { // 5 metadata threads + 3 spans
 		t.Fatalf("expected >=8 chrome trace events, got %d", len(evs))
+	}
+}
+
+func TestMarshalCappedTracePropagatesErrors(t *testing.T) {
+	sentinel := errors.New("marshal boom")
+	_, err := marshalCappedTrace(RequestTraceDetail{}, maxTraceBundleBytes, func(RequestTraceDetail) ([]byte, error) {
+		return nil, sentinel
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("expected sentinel marshal error propagated, got %v", err)
 	}
 }

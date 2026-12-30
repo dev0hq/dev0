@@ -1,6 +1,6 @@
 # Database Workbench
 
-Starting in **`v5.0.0`** (and expanded through **`v7.0.0`**), the **Databases** module uses a HeidiSQL-style workbench split designed for fast multi-database browsing, inline schema design, FK lookup autocomplete, visual multi-engine `EXPLAIN`, bulk data inspection, row-level data diff/sync, scheduled encrypted backups, workspace-shared repo SQL, and server administration across **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, and **SQLite** (including SSH-tunneled connections).
+Starting in **`v5.0.0`** (and expanded through **`v11.0.0`**), the **Databases** module uses a HeidiSQL-style workbench split designed for fast multi-database browsing, inline schema design, FK lookup autocomplete, visual multi-engine `EXPLAIN`, bulk data inspection, row-level data diff/sync, scheduled encrypted backups, workspace-shared repo SQL, and server administration across **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, and **SQLite** (including SSH-tunneled connections).
 
 ## Workbench Layout
 
@@ -32,8 +32,9 @@ Starting in **`v5.0.0`** (and expanded through **`v7.0.0`**), the **Databases** 
 | **Backups** | View, restore, delete, prune, and restore **AES-256-GCM encrypted `.sql.gz.enc`** backups (`v6.0.0`; passphrases cleared immediately after each RPC). |
 | **Server** | Server Admin console (`Processes`, `Variables`, `Status`, `Users`) with live summary metrics (`Uptime`, `Conns`, `User`, `Host`), optional auto-refresh, case-insensitive filter, and process kill action. |
 
-## Database Pro Additions (`v6.0.0` – `v10.0.0`)
+## Database Pro Additions (`v6.0.0` – `v11.0.0`)
 
+- **AST SQL Policy Engine, Parquet v2 Codecs & SQLite vtab (`v11.0.0`):** Adds an AST-based SQL policy engine, Parquet v2 codecs with disk spill, pure-Go CDC stream enhancements, and SQLite virtual table support.
 - **Streaming Parquet/NDJSON Local File SQL Analytics (`v10.0.0`):** Chunked constant-RAM reader with `context` + `sqlite3_interrupt` cancellation, native file picker, and `.parquet`/NDJSON/CSV/JSON export (with bounds-checked Thrift/Parquet decoding, `CGO_ENABLED=0`, strict UNC/traversal/symlink refusal).
 - **Pure-Go Local CDC (`v10.0.0`):** Opt-in pure-Go change-data-capture readers (`pglogrepl`, MySQL binlog, SQLite WAL/`data_version`, Redis streams) feeding the lazy **Live Changes** pane (`DbLiveChangesPane.svelte`).
 - **Multi-Engine Persisted Plan Drift & `--cli db plan-check` (`v10.0.0`):** SQLite-backed baseline history and regression diffs across SQLite, PostgreSQL, MySQL, and MSSQL with a CI exit-code gate (`dev0 --cli db plan-check`).
@@ -87,4 +88,4 @@ When the [Local MCP Bridge](./mcp.md) is enabled, three additional read-only too
 - `db_list_objects` — list tables, views, triggers, routines, and events (capped at `500` objects)
 - `db_table_schema` — inspect full table structure (`columns`, `indexes`, `foreignKeys`, `triggers`, `CREATE` SQL; triggers capped at `200`)
 
-See [Upgrading v7 → v8](../migration/v7-to-v8.md) for the v8.0 delta, [Upgrading v6 → v7](../migration/v6-to-v7.md) for v7.0, [Upgrading v4/v5 → v6](../migration/v5-to-v6.md) for v6.0, and [Upgrading v4 → v5](../migration/v4-to-v5.md) for the v5.0 workbench transition.
+See [Upgrading v10 → v11](../migration/v10-to-v11.md) for the v11.0 delta, [Upgrading v9 → v10](../migration/v9-to-v10.md) for v10.0, [Upgrading v8 → v9](../migration/v8-to-v9.md) for v9.0, [Upgrading v7 → v8](../migration/v7-to-v8.md) for v8.0, [Upgrading v6 → v7](../migration/v6-to-v7.md) for v7.0, [Upgrading v4/v5 → v6](../migration/v5-to-v6.md) for v6.0, and [Upgrading v4 → v5](../migration/v4-to-v5.md) for the v5.0 workbench transition.

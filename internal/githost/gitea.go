@@ -59,18 +59,24 @@ func (g *giteaProvider) ListPRs(ctx context.Context, acct store.GitAccount, toke
 }
 
 func (g *giteaProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, token, scope string, page int) ([]PullRequest, error) {
+	items, _, err := g.ListPRsPageWithLimit(ctx, acct, token, scope, page, defaultCursorLimit)
+	return items, err
+}
+
+func (g *giteaProvider) ListPRsPageWithLimit(ctx context.Context, acct store.GitAccount, token, scope string, page, limit int) ([]PullRequest, string, error) {
 	if page < 1 {
 		page = 1
 	}
+	limit = normalizeCursorLimit(limit)
 	base, err := g.apiBase(acct)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	normScope := normalizeScope(scope)
 	params := url.Values{}
 	params.Set("type", "pulls")
 	params.Set("state", "open")
-	params.Set("limit", "30")
+	params.Set("limit", fmt.Sprintf("%d", limit))
 	params.Set("page", fmt.Sprintf("%d", page))
 	switch normScope {
 	case "review":
@@ -82,9 +88,9 @@ func (g *giteaProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, 
 	reqURL := fmt.Sprintf("%s/repos/issues/search?%s", base, params.Encode())
 	headers := g.authHeaders(token)
 	client := g.httpClient()
-	body, err := doCachedGET(ctx, client, acct.ID, reqURL, headers)
+	body, respHdr, err := doCachedGETWithHeaders(ctx, client, acct.ID, reqURL, headers)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var items []struct {
 		Number    int    `json:"number"`
@@ -103,7 +109,7 @@ func (g *giteaProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, 
 		} `json:"pull_request"`
 	}
 	if err := json.Unmarshal(body, &items); err != nil {
-		return nil, fmt.Errorf("parse %s pull requests: %w", g.name, err)
+		return nil, "", fmt.Errorf("parse %s pull requests: %w", g.name, err)
 	}
 	out := make([]PullRequest, 0, len(items))
 	for _, it := range items {
@@ -181,7 +187,13 @@ func (g *giteaProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, 
 		}
 		wg.Wait()
 	}
-	return out, nil
+	nextCursor := ""
+	if nextPage, ok := parseNextPageFromLinkHeader(respHdr.Get("Link")); ok {
+		nextCursor = formatPageCursor(nextPage)
+	} else if len(out) >= limit {
+		nextCursor = formatPageCursor(page + 1)
+	}
+	return out, nextCursor, nil
 }
 
 func giteaMapCIState(state string) string {

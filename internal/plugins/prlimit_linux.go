@@ -38,6 +38,25 @@ func applyChildPrlimit(pid int, limits SandboxLimits) {
 		}
 		_ = unix.Prlimit(pid, unix.RLIMIT_NOFILE, &next, nil)
 	}
+	if limits.CPUTimeLimitSec > 0 {
+		var cpu unix.Rlimit
+		if err := unix.Prlimit(pid, unix.RLIMIT_CPU, nil, &cpu); err == nil {
+			next := cpu
+			if next.Cur == 0 || limits.CPUTimeLimitSec < next.Cur {
+				next.Cur = limits.CPUTimeLimitSec
+			}
+			if next.Max != 0 && next.Cur > next.Max {
+				next.Cur = next.Max
+			}
+			_ = unix.Prlimit(pid, unix.RLIMIT_CPU, &next, nil)
+		}
+	}
 	zero := unix.Rlimit{Cur: 0, Max: 0}
 	_ = unix.Prlimit(pid, unix.RLIMIT_CORE, &zero, nil)
+}
+
+// applySelfNoNewPrivs prevents the current Linux plugin process and its descendants from
+// gaining new privileges via execve (setuid/file capabilities) using PR_SET_NO_NEW_PRIVS.
+func applySelfNoNewPrivs() error {
+	return unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
 }

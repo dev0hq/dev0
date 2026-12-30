@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -24,7 +26,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
-var AppVersion = "10.0.0"
+var AppVersion = "11.0.0"
 
 // BootstrapPayload is returned once on app boot to hydrate the Svelte shell.
 type BootstrapPayload struct {
@@ -435,6 +437,15 @@ func (a *App) PrepareTray() {
 
 // Startup fits window inside the primary display, configures hotkeys/updater, and starts enabled modules.
 func (a *App) Startup() {
+	if exe, err := os.Executable(); err == nil {
+		if removed, cleanErr := CleanupOrphanedBackupExecutables(filepath.Dir(exe)); cleanErr != nil {
+			if a.logBuf != nil {
+				a.log("updater", "warn", fmt.Sprintf("cleanup orphaned backup executables: %v", cleanErr))
+			}
+		} else if removed > 0 && a.logBuf != nil {
+			a.log("updater", "info", fmt.Sprintf("removed %d orphaned backup executable(s)", removed))
+		}
+	}
 	w, win := a.getWails()
 	if w != nil && win != nil {
 		width, height := a.fitWindowBounds(w, 1220, 740, 860, 520)

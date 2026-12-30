@@ -11,6 +11,7 @@ import (
 
 	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/fsutil"
+	"github.com/dev0hq/dev0/internal/mailpit"
 )
 
 const (
@@ -31,17 +32,16 @@ func (a *App) dbMod() *DBModule {
 	return nil
 }
 
-func (a *App) runCLIDB(args []string) (any, error) {
-	if len(args) == 0 {
-		return nil, fmt.Errorf("usage: dev0 --cli db plan-check --conn <id> [--queries <file.json>] [--baseline <file.json>]")
+func readCLIRegularFileCapped(path string, maxBytes int64) ([]byte, error) {
+	clean := strings.TrimSpace(path)
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return nil, err
 	}
-	sub := strings.ToLower(strings.TrimSpace(args[0]))
-	switch sub {
-	case "plan-check":
-		return a.runCLIDBPlanCheck(args[1:])
-	default:
-		return nil, fmt.Errorf("unknown db subcommand %q (use plan-check)", args[0])
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("refusing symlink or non-regular file %q", clean)
 	}
+	return fsutil.ReadFileCapped(clean, maxBytes)
 }
 
 // runCLIDBPlanCheck executes a persisted/file-backed EXPLAIN plan drift check as a CI gate.
@@ -91,7 +91,7 @@ func (a *App) runCLIDBPlanCheck(args []string) (any, error) {
 	}
 	var tracked []db.PlanDriftQueryEntry
 	if queriesPath != "" {
-		raw, err := fsutil.ReadFileCapped(queriesPath, maxCLIPlanQueriesBytes)
+		raw, err := readCLIRegularFileCapped(queriesPath, maxCLIPlanQueriesBytes)
 		if err != nil {
 			return nil, fmt.Errorf("read tracked queries: %w", err)
 		}
@@ -114,23 +114,49 @@ func (a *App) runCLIMail(args []string) (any, error) {
 	if sm == nil {
 		return nil, moduleDisabledError("services")
 	}
+	_, deps, err := sm.state()
+	if err != nil {
+		return nil, err
+	}
 	sub := "status"
 	rest := []string{}
 	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
 		sub = strings.ToLower(strings.TrimSpace(args[0]))
 		rest = args[1:]
 	}
+	daemonEP := ""
+	mailpitRunning, mailpitPort := sm.mailpitStatus()
+	useDaemonFB := func() bool {
+		if mailpitRunning {
+			return false
+		}
+		_, ok := daemonMailFallbackRunning(deps, daemonEP)
+		return ok
+	}
 	switch sub {
 	case "status":
-		running, port := sm.mailpitStatus()
+		unread := sm.api.MailpitUnread()
 		fb := sm.api.GetSMTPFallbackStatus()
+		if st, used, derr := statusSMTPFallbackPreferDaemon(deps, daemonEP); used && derr == nil {
+			fb = st
+			if !mailpitRunning && st.Running {
+				unread = st.UnreadCount
+			}
+		}
 		return map[string]any{
-			"mailpitRunning": running,
-			"mailpitPort":    port,
-			"unread":         sm.api.MailpitUnread(),
+			"mailpitRunning": mailpitRunning,
+			"mailpitPort":    mailpitPort,
+			"unread":         unread,
 			"fallback":       fb,
 		}, nil
 	case "list":
+		if useDaemonFB() {
+			page, _, derr := searchSMTPFallbackPreferDaemon(deps, daemonEP, "", 0, 50)
+			if derr != nil {
+				return nil, derr
+			}
+			return page.Messages, nil
+		}
 		return sm.api.MailpitListMessages()
 	case "search":
 		if len(rest) == 0 {
@@ -147,28 +173,61 @@ func (a *App) runCLIMail(args []string) (any, error) {
 				limit = v
 			}
 		}
+		if useDaemonFB() {
+			page, _, derr := searchSMTPFallbackPreferDaemon(deps, daemonEP, rest[0], start, limit)
+			return page, derr
+		}
 		return sm.api.MailpitSearchMessages(rest[0], start, limit)
 	case "get":
 		if len(rest) == 0 {
 			return nil, fmt.Errorf("usage: dev0 --cli mail get <id>")
+		}
+		if useDaemonFB() {
+			msg, _, derr := getSMTPFallbackMessagePreferDaemon(deps, daemonEP, rest[0])
+			return msg, derr
 		}
 		return sm.api.MailpitGetMessage(rest[0])
 	case "diagnose":
 		if len(rest) == 0 {
 			return nil, fmt.Errorf("usage: dev0 --cli mail diagnose <id>")
 		}
+		if useDaemonFB() {
+			hdrs, _, derr := getSMTPFallbackHeadersPreferDaemon(deps, daemonEP, rest[0])
+			if derr != nil {
+				return nil, derr
+			}
+			return mailpit.DiagnoseHeaders(rest[0], hdrs), nil
+		}
 		return sm.api.MailpitDiagnoseMessage(rest[0])
 	case "audit":
 		if len(rest) == 0 {
 			return nil, fmt.Errorf("usage: dev0 --cli mail audit <id>")
+		}
+		if useDaemonFB() {
+			msg, _, derr := getSMTPFallbackMessagePreferDaemon(deps, daemonEP, rest[0])
+			if derr != nil {
+				return nil, derr
+			}
+			return mailpit.AuditHTML(msg.HTML), nil
 		}
 		return sm.api.MailpitAuditMessageHTML(rest[0])
 	case "links":
 		if len(rest) == 0 {
 			return nil, fmt.Errorf("usage: dev0 --cli mail links <id>")
 		}
+		if useDaemonFB() {
+			msg, _, derr := getSMTPFallbackMessagePreferDaemon(deps, daemonEP, rest[0])
+			if derr != nil {
+				return nil, derr
+			}
+			return mailpit.CheckLoopbackLinks(deps.StopCtx, msg.Text, msg.HTML), nil
+		}
 		return sm.api.MailpitCheckLoopbackLinks(rest[0])
 	case "tags":
+		if useDaemonFB() {
+			tags, _, derr := listSMTPFallbackTagsPreferDaemon(deps, daemonEP)
+			return tags, derr
+		}
 		return sm.api.MailpitListTags()
 	case "mark-read":
 		if len(rest) == 0 {
@@ -178,6 +237,12 @@ func (a *App) runCLIMail(args []string) (any, error) {
 		if len(rest) > 1 {
 			read = !strings.EqualFold(rest[1], "false") && rest[1] != "0"
 		}
+		if useDaemonFB() {
+			if _, derr := markReadSMTPFallbackPreferDaemon(deps, daemonEP, rest[0], read); derr != nil {
+				return nil, derr
+			}
+			return map[string]any{"id": rest[0], "read": read}, nil
+		}
 		if err := sm.api.MailpitMarkRead(rest[0], read); err != nil {
 			return nil, err
 		}
@@ -186,11 +251,26 @@ func (a *App) runCLIMail(args []string) (any, error) {
 		if len(rest) == 0 {
 			return nil, fmt.Errorf("usage: dev0 --cli mail delete <id>")
 		}
+		if useDaemonFB() {
+			if _, derr := deleteSMTPFallbackPreferDaemon(deps, daemonEP, rest[0]); derr != nil {
+				return nil, derr
+			}
+			return map[string]any{"deleted": rest[0]}, nil
+		}
 		if err := sm.api.MailpitDeleteMessage(rest[0]); err != nil {
 			return nil, err
 		}
 		return map[string]any{"deleted": rest[0]}, nil
 	case "clear":
+		if useDaemonFB() {
+			if deps.Config != nil && db.IsProdEnv(deps.Config().ActiveOverlay) {
+				return nil, fmt.Errorf("blocked: refusing to clear Mailpit inbox while production overlay is active")
+			}
+			if _, derr := clearSMTPFallbackPreferDaemon(deps, daemonEP); derr != nil {
+				return nil, derr
+			}
+			return map[string]any{"cleared": true}, nil
+		}
 		if err := sm.api.MailpitDeleteAll(); err != nil {
 			return nil, err
 		}
@@ -202,6 +282,9 @@ func (a *App) runCLIMail(args []string) (any, error) {
 		}
 		switch action {
 		case "status":
+			if st, used, derr := statusSMTPFallbackPreferDaemon(deps, daemonEP); used {
+				return st, derr
+			}
 			return sm.api.GetSMTPFallbackStatus(), nil
 		case "start":
 			port := 1025
@@ -212,8 +295,21 @@ func (a *App) runCLIMail(args []string) (any, error) {
 				}
 				port = p
 			}
+			host := ""
+			if deps.Config != nil {
+				host = deps.Config().BindAddress
+			}
+			if st, used, derr := startSMTPFallbackPreferDaemon(deps, daemonEP, host, port); used {
+				return st, derr
+			}
 			return sm.api.StartSMTPFallback(port)
 		case "stop":
+			if used, derr := stopSMTPFallbackPreferDaemon(deps, daemonEP); used {
+				if derr != nil {
+					return nil, derr
+				}
+				return map[string]any{"stopped": true}, nil
+			}
 			if err := sm.api.StopSMTPFallback(); err != nil {
 				return nil, err
 			}
@@ -296,7 +392,7 @@ func parseCLIAnalyticsRequest(args []string) (db.FileAnalyticsRequest, string, e
 			var data []byte
 			var err error
 			if strings.HasPrefix(rawArg, "@") {
-				data, err = fsutil.ReadFileCapped(strings.TrimPrefix(rawArg, "@"), maxCLIAnalyticsReqSize)
+				data, err = readCLIRegularFileCapped(strings.TrimPrefix(rawArg, "@"), maxCLIAnalyticsReqSize)
 				if err != nil {
 					return req, "", fmt.Errorf("read analytics request file: %w", err)
 				}

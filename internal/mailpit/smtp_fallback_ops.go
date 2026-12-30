@@ -98,8 +98,12 @@ func (s *SMTPFallbackServer) SearchMessagesByTag(query, tag string, start, limit
 }
 
 // DeleteBySearch removes all locally captured messages matching query and returns the deleted count.
+// An empty or whitespace-only query is rejected (returns 0 without deleting anything).
 func (s *SMTPFallbackServer) DeleteBySearch(query string) int {
 	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return 0
+	}
 	s.mu.Lock()
 	deleted := 0
 	for i := len(s.messages) - 1; i >= 0; i-- {

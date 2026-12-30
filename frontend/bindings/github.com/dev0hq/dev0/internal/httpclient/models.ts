@@ -1239,6 +1239,9 @@ export class ProtoFieldDef {
     "type": string;
     "number": number;
     "repeated"?: boolean;
+    "oneof"?: string;
+    "mapKey"?: string;
+    "mapValue"?: string;
 
     /** Creates a new ProtoFieldDef instance. */
     constructor($$source: Partial<ProtoFieldDef> = {}) {

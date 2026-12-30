@@ -331,7 +331,10 @@ func ExpandProxyCommand(spec ProxyCommandSpec, host string, port int, user strin
 	for i, arg := range spec.Args {
 		a := strings.ReplaceAll(arg, "%h", cleanHost)
 		a = strings.ReplaceAll(a, "%p", portStr)
-		if cleanUser != "" {
+		if strings.Contains(a, "%r") {
+			if cleanUser == "" {
+				return "", nil, fmt.Errorf("%w: missing user for %%r placeholder expansion", ErrProxyCommandRejected)
+			}
 			a = strings.ReplaceAll(a, "%r", cleanUser)
 		}
 		if hasProxyShellMeta(a) {

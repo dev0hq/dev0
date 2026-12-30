@@ -69,7 +69,7 @@ func TestWorkspaceOverlaysAndBundleRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := `{
-  "schemaVersion": 6,
+  "schemaVersion": 7,
   "name": "shop",
   "domain": "shop.test",
   "queriesDir": ".dev0/queries",

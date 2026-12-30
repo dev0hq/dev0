@@ -129,7 +129,7 @@ type subscriber struct {
 }
 
 func withFrameVersion(f Frame, version int) Frame {
-	if ValidateIPCv8Version(version) {
+	if ValidateIPCv10Version(version) {
 		f.Version = version
 	}
 	return f

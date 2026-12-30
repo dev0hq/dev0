@@ -109,3 +109,36 @@ func TestResourceSubTracker(t *testing.T) {
 		t.Fatal("deleted session state should reset")
 	}
 }
+
+func TestResourceSubTrackerStatelessPerConnKeys(t *testing.T) {
+	tr := NewResourceSubTracker()
+	k1, s1 := tr.ResolveConnKey("")
+	k2, s2 := tr.ResolveConnKey("")
+	if !s1 || !s2 || !IsStatelessSubKey(k1) || !IsStatelessSubKey(k2) {
+		t.Fatalf("expected stateless keys, got k1=%q(%v) k2=%q(%v)", k1, s1, k2, s2)
+	}
+	if k1 == k2 {
+		t.Fatalf("expected distinct per-connection keys, both %q", k1)
+	}
+	if named, isStateless := tr.ResolveConnKey("sess-abc"); isStateless || named != "sess-abc" {
+		t.Fatalf("expected explicit session preserved, got %q (%v)", named, isStateless)
+	}
+	// Subscribing on "" or k1 must NOT affect k2.
+	if err := tr.Subscribe("", "dev0://sites"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Subscribe(k1, "dev0://services"); err != nil {
+		t.Fatal(err)
+	}
+	if !tr.ShouldDeliver(k1, "dev0://services") || tr.ShouldDeliver(k1, "dev0://sites") {
+		t.Fatal("k1 should only receive its own subscribed URI")
+	}
+	if !tr.ShouldDeliver(k2, "dev0://sites") || !tr.ShouldDeliver(k2, "dev0://services") {
+		t.Fatal("k2 must remain isolated from '' and k1")
+	}
+	tr.DeleteSession(k1)
+	tr.DeleteSession("")
+	if tr.SessionCount() != 0 {
+		t.Fatalf("expected 0 remaining sessions after cleanup, got %d", tr.SessionCount())
+	}
+}

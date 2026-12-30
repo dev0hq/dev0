@@ -221,3 +221,22 @@ func FetchSignedRegistryIndex(ctx context.Context, indexURL string, pinnedPubKey
 	}
 	return ParseRegistryIndexJSONPinned(data, pinnedPubKey)
 }
+
+// FetchRegistryIndexWithTOFU downloads a registry index and verifies it using an existing TOFU pin
+// in store, or on first use verifies the embedded Ed25519 signature and pins that key in store.
+// Unsigned indexes, bare arrays, missing embedded keys on first use, and key rotations fail closed.
+func FetchRegistryIndexWithTOFU(ctx context.Context, indexURL string, store RegistryPinStore) ([]RegistryEntry, ed25519.PublicKey, error) {
+	data, err := fetchRegistryBytes(ctx, indexURL, MaxRegistryIndexBytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("fetch registry index: %w", err)
+	}
+	pub, err := VerifyOrPinRegistrySignature(data, strings.TrimSpace(indexURL), store)
+	if err != nil {
+		return nil, nil, err
+	}
+	entries, err := ParseRegistryIndexJSONPinned(data, pub)
+	if err != nil {
+		return nil, nil, err
+	}
+	return entries, pub, nil
+}

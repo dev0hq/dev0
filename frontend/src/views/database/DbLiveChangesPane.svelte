@@ -1,14 +1,7 @@
 <script lang="ts">
-  import {
-    ListDBCDCEvents,
-    PollDBCDCSession,
-    StartDBCDCSession,
-    StopDBCDCSession,
-  } from '../../../bindings/github.com/dev0hq/dev0/internal/app/dbapi';
-  import type { DBCDCPollResult } from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
-  import type { CDCEvent, CDCStatus } from '../../../bindings/github.com/dev0hq/dev0/internal/db/models';
-  import { UiButton, UiEmptyState } from '../../components/ui';
-  import { invoke } from '../../lib/invoke';
+  import { onDestroy } from 'svelte';
+  import { UiButton, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { databaseApi, type CDCEvent, type CDCStatus } from '../../modules/database/api';
 
   interface Props {
     connId?: string;
@@ -18,24 +11,25 @@
 
   let { connId = '', table = '', onLog }: Props = $props();
 
+  let connOptions = $state<UiSelectItem[]>([]);
+  let selectedConnId = $state('');
   let targetTable = $state('');
+  let streamKey = $state('');
   let pkColumn = $state('id');
   let cursorColumn = $state('');
   let pollIntervalMs = $state(1500);
   let redactSecrets = $state(true);
   let sessionId = $state('');
   let status = $state.raw<CDCStatus | null>(null);
+  let activeSessions = $state.raw<CDCStatus[]>([]);
   let events = $state.raw<CDCEvent[]>([]);
   let lastSeq = 0;
+  let lastConnId = '';
   let busy = $state(false);
   let errMsg = $state('');
   let timer: ReturnType<typeof setInterval> | null = null;
 
-  $effect(() => {
-    if (table && !targetTable) {
-      targetTable = table;
-    }
-  });
+  const effectiveConnId = $derived(connId || selectedConnId);
 
   function clearTimer() {
     if (timer) {
@@ -44,16 +38,67 @@
     }
   }
 
+  function stopSessionSilent(sid: string) {
+    if (!sid) return;
+    void databaseApi.stopDBCDCSession(sid).catch(() => undefined);
+  }
+
+  async function refreshMeta() {
+    try {
+      const [conns, sessions] = await Promise.all([
+        connId ? Promise.resolve([]) : databaseApi.listDBConnections().catch(() => []),
+        databaseApi.listDBCDCSessions().catch(() => [] as CDCStatus[]),
+      ]);
+      if (!connId) {
+        const items = conns.map((c) => ({ value: c.id, label: `${c.label || c.id} (${c.engine})` }));
+        connOptions = items;
+        if (!selectedConnId && items.length > 0) selectedConnId = items[0].value;
+      }
+      activeSessions = sessions;
+    } catch {
+      // Non-fatal metadata refresh.
+    }
+  }
+
   $effect(() => {
-    return () => {
-      clearTimer();
-    };
+    void refreshMeta();
+  });
+
+  $effect(() => {
+    if (table && !targetTable) {
+      targetTable = table;
+    }
+  });
+
+  $effect(() => {
+    const nextId = effectiveConnId;
+    if (nextId !== lastConnId) {
+      if (lastConnId && sessionId && !streamKey.trim()) {
+        const prevSid = sessionId;
+        clearTimer();
+        sessionId = '';
+        status = null;
+        events = [];
+        lastSeq = 0;
+        stopSessionSilent(prevSid);
+      }
+      lastConnId = nextId;
+    }
+  });
+
+  onDestroy(() => {
+    clearTimer();
+    if (sessionId) {
+      const sid = sessionId;
+      sessionId = '';
+      stopSessionSilent(sid);
+    }
   });
 
   async function refreshEvents(sid: string) {
     if (!sid) return;
     try {
-      const next = await invoke<CDCEvent[]>('DBAPI', 'ListDBCDCEvents', () => ListDBCDCEvents(sid, lastSeq, 200));
+      const next = await databaseApi.listDBCDCEvents(sid, lastSeq, 200);
       if (next && next.length > 0) {
         lastSeq = next[next.length - 1].seq;
         events = [...next.slice().reverse(), ...events].slice(0, 300);
@@ -64,26 +109,28 @@
   }
 
   async function startSession() {
-    if (!connId || !targetTable.trim() || busy) return;
+    const useRedisHook = streamKey.trim() !== '';
+    if ((!useRedisHook && (!effectiveConnId || !targetTable.trim())) || busy) return;
     busy = true;
     errMsg = '';
     try {
-      const st = await invoke<CDCStatus>('DBAPI', 'StartDBCDCSession', () =>
-        StartDBCDCSession({
-          connId,
-          table: targetTable.trim(),
-          pkColumn: pkColumn.trim(),
-          cursorColumn: cursorColumn.trim(),
-          pollIntervalMs: Math.max(250, Math.min(60000, Math.round(Number(pollIntervalMs) || 1500))),
-          redactSecrets,
-        }),
-      );
+      const interval = Math.max(250, Math.min(60000, Math.round(Number(pollIntervalMs) || 1500)));
+      const st = await databaseApi.startDBCDCSession({
+        connId: useRedisHook ? '' : effectiveConnId,
+        table: useRedisHook ? streamKey.trim() : targetTable.trim(),
+        streamKey: useRedisHook ? streamKey.trim() : undefined,
+        pkColumn: pkColumn.trim(),
+        cursorColumn: cursorColumn.trim(),
+        pollIntervalMs: interval,
+        redactSecrets,
+      });
       sessionId = st.sessionId;
       status = st;
       lastSeq = 0;
       events = [];
       clearTimer();
-      timer = setInterval(() => void refreshEvents(sessionId), Math.max(500, pollIntervalMs));
+      timer = setInterval(() => void refreshEvents(sessionId), Math.max(500, interval));
+      activeSessions = await databaseApi.listDBCDCSessions().catch(() => [st]);
       onLog?.('db', 'ok', `Started live CDC on ${st.table} (${st.source})`);
     } catch (err) {
       errMsg = String(err);
@@ -97,7 +144,7 @@
     busy = true;
     errMsg = '';
     try {
-      const res = await invoke<DBCDCPollResult>('DBAPI', 'PollDBCDCSession', () => PollDBCDCSession(sessionId));
+      const res = await databaseApi.pollDBCDCSession(sessionId);
       status = res.status;
       if (res.events && res.events.length > 0) {
         lastSeq = res.events[res.events.length - 1].seq;
@@ -110,20 +157,23 @@
     }
   }
 
-  async function stopSession() {
-    clearTimer();
-    if (!sessionId) return;
-    const sid = sessionId;
+  async function stopSession(targetSid = sessionId) {
+    if (!targetSid) return;
+    const isCurrent = targetSid === sessionId;
+    if (isCurrent) clearTimer();
     busy = true;
     errMsg = '';
     try {
-      await invoke<void>('DBAPI', 'StopDBCDCSession', () => StopDBCDCSession(sid));
-      onLog?.('db', 'info', `Stopped live CDC session ${sid}`);
+      await databaseApi.stopDBCDCSession(targetSid);
+      onLog?.('db', 'info', `Stopped live CDC session ${targetSid}`);
     } catch (err) {
       errMsg = String(err);
     } finally {
-      sessionId = '';
-      status = null;
+      if (isCurrent) {
+        sessionId = '';
+        status = null;
+      }
+      activeSessions = await databaseApi.listDBCDCSessions().catch(() => []);
       busy = false;
     }
   }
@@ -145,12 +195,29 @@
 <div class="cdc-root" aria-label="Live local CDC changes">
   <div class="cdc-bar">
     <span class="cdc-title">Live Changes (CDC)</span>
+    {#if !connId}
+      <UiSelect
+        compact
+        ariaLabel="CDC connection"
+        items={connOptions}
+        value={selectedConnId}
+        onValueChange={(v) => (selectedConnId = v)}
+        className="cdc-conn"
+      />
+    {/if}
     <input
       class="ui-input mono cdc-in"
       type="text"
       bind:value={targetTable}
       placeholder="table name"
       aria-label="CDC table name"
+    />
+    <input
+      class="ui-input mono cdc-in"
+      type="text"
+      bind:value={streamKey}
+      placeholder="redis stream (opt)"
+      aria-label="CDC Redis stream key"
     />
     <input
       class="ui-input mono cdc-sm"
@@ -186,7 +253,7 @@
         size="sm"
         variant="primary"
         icon="play"
-        disabled={busy || !connId || !targetTable.trim()}
+        disabled={busy || (!streamKey.trim() && (!effectiveConnId || !targetTable.trim()))}
         onclick={() => void startSession()}
       >
         Watch
@@ -194,12 +261,15 @@
     {/if}
   </div>
 
-  {#if status}
+  {#if status || activeSessions.length > 0}
     <div class="cdc-meta mono muted">
-      <span>{status.running ? 'watching' : 'stopped'} · {status.source} · {status.eventCount} event(s)</span>
-      {#if status.lastCursor}<span>cursor: {status.lastCursor}</span>{/if}
-      {#if status.droppedCount > 0}<span>dropped: {status.droppedCount}</span>{/if}
-      {#if status.truncated}<span>snapshot capped at 5000 rows</span>{/if}
+      {#if status}
+        <span>{status.running ? 'watching' : 'stopped'} · {status.source} · {status.eventCount} event(s)</span>
+        {#if status.lastCursor}<span>cursor: {status.lastCursor}</span>{/if}
+        {#if status.droppedCount > 0}<span>dropped: {status.droppedCount}</span>{/if}
+        {#if status.truncated}<span>snapshot capped at 5000 rows</span>{/if}
+      {/if}
+      <span>sessions: {activeSessions.length}</span>
     </div>
   {/if}
 
@@ -213,7 +283,7 @@
         centered
         icon="zap"
         title="No live change events yet"
-        description="Start a read-only local CDC watcher (SQLite data_version delta or SQL poll fallback) to stream row changes."
+        description="Start a read-only local CDC watcher (SQLite data_version delta, SQL poll fallback, or Redis stream hook) to stream row changes."
       />
     {:else}
       <table class="cdc-table mono">
@@ -265,16 +335,19 @@
     color: var(--text);
     margin-right: 4px;
   }
+  :global(.cdc-conn) {
+    width: 170px;
+  }
   .cdc-in {
-    width: 140px;
+    width: 132px;
     height: var(--input-h-sm);
   }
   .cdc-sm {
-    width: 96px;
+    width: 92px;
     height: var(--input-h-sm);
   }
   .cdc-ms {
-    width: 72px;
+    width: 68px;
     height: var(--input-h-sm);
   }
   .cdc-chk {
@@ -286,6 +359,7 @@
   .cdc-meta {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 12px;
     padding: 4px 10px;
     font-size: 0.7143rem;

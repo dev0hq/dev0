@@ -151,7 +151,7 @@ func (api *SitesAPI) SetSitePHPVersion(sitePath, phpVersion string) error {
 	}
 
 	vhosts.InvalidateSitesCache()
-	api.m.reloadNativeProxyIfRunning()
+	api.m.autoSyncWebServer(true)
 	if ver == "" {
 		deps.Log("sites", "info", fmt.Sprintf("cleared PHP version override for %s", filepath.Base(cleanDir)))
 	} else {

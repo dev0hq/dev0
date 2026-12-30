@@ -190,7 +190,12 @@ func (api *DBAPI) RunDBQueryWithTimeout(queryID, connID, sqlText string, limit, 
 	if err != nil {
 		return db.QueryResult{}, err
 	}
-	res, err := sqlMgr.RunQueryWithTimeout(queryID, c, pw, sqlText, deps.Config().SafeModeDefault, limit, offset, timeoutSec)
+	res, viaDaemon, err := api.m.runDBQuery(deps, sqlMgr, queryID, c, pw, sqlText, limit, offset, timeoutSec)
+	if viaDaemon {
+		api.m.recordLocalPoolUsage(c, 1)
+	} else {
+		api.m.recordPoolUsage(deps, c)
+	}
 	if err == nil {
 		_ = deps.DB.RecordQueryHistory(connID, sqlText, res.DurationMs)
 	}

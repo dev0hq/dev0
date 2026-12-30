@@ -8,18 +8,24 @@ import (
 	"math"
 )
 
-// Pure-Go minimal Parquet reader/writer subset (ZERO external dependencies).
-// Supports flat schemas with PLAIN encoding and UNCOMPRESSED pages for:
+// Pure-Go Parquet reader/writer subset with SNAPPY/ZSTD page compression and
+// PLAIN / RLE_DICTIONARY encoding for flat schemas:
 // BOOLEAN, INT32, INT64, FLOAT, DOUBLE, and BYTE_ARRAY (UTF-8 strings / raw bytes),
 // with REQUIRED or OPTIONAL (maxDefLevel=1, RLE/bit-packed hybrid) repetition.
-// Compressed codecs (SNAPPY, GZIP, ZSTD, etc.), dictionary pages, and nested
-// schemas fail loudly with explicit diagnostic errors.
+// Other compressed codecs (GZIP, LZO, BROTLI, LZ4) and nested schemas fail loudly
+// with explicit diagnostic errors.
 
 const (
-	parquetMagic          = "PAR1"
-	maxParquetFooterBytes = 16 << 20
-	maxParquetPageBytes   = 16 << 20
-	parquetRowGroupRows   = 2048
+	parquetMagic              = "PAR1"
+	maxParquetFooterBytes     = 16 << 20
+	maxParquetPageBytes       = 16 << 20
+	parquetRowGroupRows       = 2048
+	maxParquetThriftDepth     = 32
+	maxParquetThriftListCount = 10000
+	maxParquetThriftSkipSteps = 100000
+	maxParquetRowGroups       = 10000
+	maxParquetColEncodings    = 64
+	maxParquetSchemaPathDepth = 64
 
 	pqTypeBool      int32 = 0
 	pqTypeInt32     int32 = 1
@@ -32,8 +38,13 @@ const (
 	pqRepOptional int32 = 1
 
 	pqCodecUncompressed int32 = 0
-	pqEncPlain          int32 = 0
-	pqEncRLE            int32 = 3
+	pqCodecSnappy       int32 = 1
+	pqCodecZstd         int32 = 6
+
+	pqEncPlain     int32 = 0
+	pqEncPlainDict int32 = 2
+	pqEncRLE       int32 = 3
+	pqEncRLEDict   int32 = 8
 
 	pqPageData   int32 = 0
 	pqPageDict   int32 = 2
@@ -174,10 +185,11 @@ func (w *tcWriter) writeListHeader(fid int16, elemType byte, count int) {
 }
 
 type tcReader struct {
-	data     []byte
-	pos      int
-	lastFid  int16
-	fidStack []int16
+	data      []byte
+	pos       int
+	lastFid   int16
+	fidStack  []int16
+	skipSteps int
 }
 
 func (r *tcReader) readByte() (byte, error) {
@@ -275,8 +287,8 @@ func (r *tcReader) readListHeader() (elemType byte, count int, err error) {
 		if uerr != nil {
 			return 0, 0, uerr
 		}
-		if n > math.MaxInt32 {
-			return 0, 0, fmt.Errorf("parquet list exceeds int32 limit")
+		if n > maxParquetThriftListCount {
+			return 0, 0, fmt.Errorf("parquet list count %d exceeds limit (%d)", n, maxParquetThriftListCount)
 		}
 		sz = int(n)
 	}
@@ -284,8 +296,12 @@ func (r *tcReader) readListHeader() (elemType byte, count int, err error) {
 }
 
 func (r *tcReader) skip(tcType byte, depth int) error {
-	if depth > 32 {
+	if depth > maxParquetThriftDepth {
 		return fmt.Errorf("parquet thrift nesting exceeds limit")
+	}
+	r.skipSteps++
+	if r.skipSteps > maxParquetThriftSkipSteps {
+		return fmt.Errorf("parquet thrift skip budget exceeded")
 	}
 	switch tcType {
 	case tcBoolTrue, tcBoolFalse:
@@ -318,6 +334,9 @@ func (r *tcReader) skip(tcType byte, depth int) error {
 		if err != nil {
 			return err
 		}
+		if cnt > maxParquetThriftListCount {
+			return fmt.Errorf("parquet thrift list count %d exceeds limit (%d)", cnt, maxParquetThriftListCount)
+		}
 		for range cnt {
 			if err := r.skip(et, depth+1); err != nil {
 				return err
@@ -328,6 +347,9 @@ func (r *tcReader) skip(tcType byte, depth int) error {
 		cnt, err := r.readUvarint()
 		if err != nil {
 			return err
+		}
+		if cnt > maxParquetThriftListCount {
+			return fmt.Errorf("parquet thrift map count %d exceeds limit (%d)", cnt, maxParquetThriftListCount)
 		}
 		if cnt == 0 {
 			return nil

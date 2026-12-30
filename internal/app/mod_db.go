@@ -23,6 +23,7 @@ type DBModule struct {
 	sqlMgr         *db.Manager
 	poolBroker     *daemon.DBPoolBroker
 	daemonEndpoint string
+	daemonCancels  map[string]daemonQueryCancel
 	poolMu         sync.Mutex
 	poolCounts     map[string]uint64
 	bgWG           sync.WaitGroup
@@ -237,6 +238,7 @@ func (m *DBModule) evictPool(deps Deps, connID string) error {
 func (m *DBModule) Close() error {
 	dbPlanDriftStores.Delete(m)
 	CleanupDBCDCSessions(m)
+	m.closeDaemonCancels()
 	m.mu.Lock()
 	sqlMgr := m.sqlMgr
 	broker := m.poolBroker
@@ -492,13 +494,17 @@ func (api *DBAPI) RunDBQuery(queryID, connID, sqlText string, limit, offset int)
 		return db.QueryResult{}, err
 	}
 	start := time.Now()
-	res, err := sqlMgr.RunQuery(queryID, c, pw, sqlText, deps.Config().SafeModeDefault, limit, offset)
+	res, viaDaemon, err := api.m.runDBQuery(deps, sqlMgr, queryID, c, pw, sqlText, limit, offset, 0)
 	dur := res.DurationMs
 	if err != nil || dur <= 0 {
 		dur = time.Since(start).Milliseconds()
 	}
 	recordSQLTraceActivity(deps, c, sqlText, dur, err)
-	api.m.recordPoolUsage(deps, c)
+	if viaDaemon {
+		api.m.recordLocalPoolUsage(c, 1)
+	} else {
+		api.m.recordPoolUsage(deps, c)
+	}
 	if err == nil {
 		_ = deps.DB.RecordQueryHistory(connID, sqlText, res.DurationMs)
 	}
@@ -506,6 +512,7 @@ func (api *DBAPI) RunDBQuery(queryID, connID, sqlText string, limit, offset int)
 }
 
 func (api *DBAPI) CancelDBQuery(queryID string) {
+	api.m.cancelDaemonQuery(queryID)
 	if sqlMgr, _, err := api.m.state(); err == nil {
 		sqlMgr.CancelQuery(queryID)
 	}

@@ -56,7 +56,10 @@
   const needsApproval = $derived(!p.approved || hasCapDrift || hasShaDrift);
   const canStart = $derived(p.approved && p.digestOk && !hasCapDrift && !hasShaDrift && !p.running);
   const hasPanelCap = $derived((p.manifest.capabilities ?? []).includes('ui:panel'));
-  const hasDbDriverCap = $derived((p.manifest.capabilities ?? []).includes('db:driver'));
+  const hasDbDriverCap = $derived(
+    (p.manifest.capabilities ?? []).includes('db:driver') ||
+      (p.manifest.capabilities ?? []).includes('db:driver:stream'),
+  );
 
   const overflowItems = $derived.by<UiMenuItem[]>(() => {
     const items: UiMenuItem[] = [

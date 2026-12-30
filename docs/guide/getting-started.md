@@ -4,18 +4,18 @@
 
 ## Prerequisites
 
-- **Windows 10 or 11 (x64)**
+- **Windows 10 or 11 (`x64` or `arm64`)**
 - **Microsoft Edge WebView2 Runtime** (preinstalled on Windows 11; the NSIS installer checks for it on Windows 10 and prompts you to install the Evergreen Runtime if missing)
 
 ## Install
 
 ### Option 1: Windows Installer (Recommended)
 
-1. Download the latest Windows installer (`dev0-v<version>-windows-amd64-installer.exe`) from [GitHub Releases](https://github.com/dev0hq/dev0/releases/latest). *(On `v10.0.0+`, installers include paired signed `dev0 + dev0d` co-updates on IPC v9.)*
+1. Download the latest Windows installer (`dev0-v<version>-windows-amd64-installer.exe`) from [GitHub Releases](https://github.com/dev0hq/dev0/releases/latest). *(On `v11.0.0`, installers include paired signed `dev0 + dev0d` co-updates on IPC v10.)*
 2. *(Optional)* Verify the SHA-256 checksum against `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\dev0-v10.0.0-windows-amd64-installer.exe -Algorithm SHA256
+   Get-FileHash .\dev0-v11.0.0-windows-amd64-installer.exe -Algorithm SHA256
    ```
 
 3. Run the per-user installer. No Administrator prompt is required; it adds Start Menu, Desktop, and Add/Remove Programs entries under `HKCU`.
@@ -26,7 +26,7 @@ Releases are currently unsigned. After confirming the SHA-256 hash matches `SHA2
 
 ### Option 2: Portable Executable
 
-Download `dev0-v10.0.0-windows-amd64.exe`, place it in any folder (for example `C:\Tools\dev0\`), and launch it directly. All state lives under `%AppData%\dev0\`.
+Download `dev0-v11.0.0-windows-amd64.exe`, place it in any folder (for example `C:\Tools\dev0\`), and launch it directly. All state lives under `%AppData%\dev0\`.
 
 ### Option 3: Scoop / WinGet
 
@@ -69,14 +69,14 @@ The production executable is written to `build\bin\dev0.exe`.
 
 | Shortcut | Config Key | Action |
 | --- | --- | --- |
-| `Ctrl+K` | `keybindings.palette` | Open command palette |
-| ``Ctrl+` `` | `keybindings.logs` | Toggle bottom system log drawer |
-| `Ctrl+R` | `keybindings.refresh` | Refresh active view |
+| `Ctrl+K` | `overrides.keybindings.palette` | Open command palette |
+| ``Ctrl+` `` | `overrides.keybindings.logs` | Toggle bottom system log drawer |
+| `Ctrl+R` | `overrides.keybindings.refresh` | Refresh active view |
 
-Customize bindings in `%AppData%\dev0\config.json` under `keybindings`. See [Configuration](/configuration).
+Customize bindings in `%AppData%\dev0\config.json` under `overrides.keybindings`. See [Configuration](/configuration).
 
 ## Pop-Out Windows & Tray
 
 - **Tray popover:** Live status indicator, quick start/stop controls, and configurable tray flags (`autoStartTray`, `minimizeToTray`, `startMinimized`).
-- **Standalone module windows:** Pop out **Databases**, **SSH**, **Terminal**, **Logs**, or **Mailpit** (`/?window=module`) from the titlebar pop-out button, right-clicking a rail icon, or pressing `Ctrl+K`.
+- **Standalone module windows:** Pop out any of the **9 modules** (**Services**, **Sites**, **Logs**, **SSH**, **Databases**, **Redis**, **HTTP**, **Reviews**, **Terminal**) or **Mailpit** (`/?window=module`) from the titlebar pop-out button, right-clicking a rail icon, or pressing `Ctrl+K`.
 - **Single instance:** Launching a second copy hands focus off over encrypted single-instance IPC instead of spawning duplicate daemons.

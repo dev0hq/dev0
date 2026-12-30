@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // configFileV9 is the canonical v10.0.0 sectioned global configuration layout (schemaVersion 9).
@@ -89,11 +90,13 @@ func migrateConfigToV9(data []byte, version int, p Paths) (Config, error) {
 		if err != nil {
 			return Config{}, err
 		}
+		preserveOmittedDaemonFlags(data, &cfg, "ownMCP", "ownDataPlane")
 	case 7:
 		cfg, err = decodeConfigV7(data, p)
 		if err != nil {
 			return Config{}, err
 		}
+		preserveOmittedDaemonFlags(data, &cfg, "ownMCP")
 		cfg.Daemon.OwnDataPlane = false
 	case 6:
 		cfg, err = decodeConfigV6(data, p)
@@ -111,6 +114,34 @@ func migrateConfigToV9(data []byte, version int, p Paths) (Config, error) {
 		cfg.UpdateChannel = def.UpdateChannel
 	}
 	return Normalize(cfg, p), nil
+}
+
+func preserveOmittedDaemonFlags(data []byte, cfg *Config, keys ...string) {
+	var raw struct {
+		Daemon map[string]json.RawMessage `json:"daemon"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return
+	}
+	hasKey := func(want string) bool {
+		for k := range raw.Daemon {
+			if strings.EqualFold(k, want) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, k := range keys {
+		if hasKey(k) {
+			continue
+		}
+		switch k {
+		case "ownMCP":
+			cfg.Daemon.OwnMCP = false
+		case "ownDataPlane":
+			cfg.Daemon.OwnDataPlane = false
+		}
+	}
 }
 
 func validateConfigV9(cfg Config) error {

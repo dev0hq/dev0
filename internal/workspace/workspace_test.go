@@ -131,10 +131,10 @@ func TestTrustStoreFailClosed(t *testing.T) {
 
 func TestInspectDoctorAndEnvDiff(t *testing.T) {
 	dir := t.TempDir()
-	// v6 manifest with a malicious command that Doctor must NEVER execute.
+	// v7 manifest with a malicious command that Doctor must NEVER execute.
 	marker := filepath.Join(dir, "pwned.txt")
 	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename),
-		`{"schemaVersion":6,"name":"doc-demo","runtimes":{"php":"8.3"},"watchers":[{"name":"bad","command":"cmd /c echo pwn > `+strings.ReplaceAll(marker, `\`, `\\`)+`"}],"hooks":{"preStart":"echo evil"}}`)
+		`{"schemaVersion":7,"name":"doc-demo","runtimes":{"php":"8.3"},"watchers":[{"name":"bad","command":"cmd /c echo pwn > `+strings.ReplaceAll(marker, `\`, `\\`)+`"}],"hooks":{"preStart":"echo evil"}}`)
 	writeFile(t, filepath.Join(dir, ".env.example"), "# comment\nAPP_KEY=\nexport DB_HOST=127.0.0.1\nSECRET_TOKEN=example\n")
 	writeFile(t, filepath.Join(dir, ".env"), "DB_HOST=127.0.0.1\nEXTRA_VAR=super-secret-value\n")
 
@@ -144,7 +144,7 @@ func TestInspectDoctorAndEnvDiff(t *testing.T) {
 		t.Fatalf("Inspect: %v", err)
 	}
 	if !insp.HasManifest || !insp.NeedsMigration || insp.Trust.Trusted {
-		t.Fatalf("unexpected inspection (expected NeedsMigration=true for v6 manifest): %+v", insp)
+		t.Fatalf("unexpected inspection (expected NeedsMigration=true for v7 manifest): %+v", insp)
 	}
 
 	report, err := Doctor(dir, map[string]ResolvedRuntime{"php": {Version: "8.3"}}, trust)
@@ -250,8 +250,8 @@ func TestInspectAndDoctorV9Deprecations(t *testing.T) {
 	writeFile(t, filepath.Join(v4Dir, config.WorkspaceManifestFilename), `{"schemaVersion":4,"name":"legacy-v4"}`)
 	store := NewTrustStore(NewMemoryTrustBackend())
 
-	if _, err := Inspect(v4Dir, store); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-		t.Fatalf("expected Inspect to reject legacy v4 manifest with upgrade-via-v9.x error, got %v", err)
+	if _, err := Inspect(v4Dir, store); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+		t.Fatalf("expected Inspect to reject legacy v4 manifest with upgrade-via-v10.x error, got %v", err)
 	}
 
 	v8Dir := t.TempDir()
@@ -260,6 +260,9 @@ func TestInspectAndDoctorV9Deprecations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inspect v8: %v", err)
 	}
+	if !insp8.HasManifest || insp8.NeedsMigration {
+		t.Fatalf("expected v8 Inspect HasManifest=true NeedsMigration=false, got %+v", insp8)
+	}
 	if len(insp8.Deprecations) != 0 {
 		t.Fatalf("expected 0 deprecations for v8 manifest, got %+v", insp8.Deprecations)
 	}
@@ -267,9 +270,39 @@ func TestInspectAndDoctorV9Deprecations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Doctor v8: %v", err)
 	}
+	foundV8OK := false
 	for _, c := range doc8.Checks {
 		if c.ID == "deprecation" {
 			t.Fatalf("expected no deprecation check for v8 manifest, got %+v", c)
 		}
+		if c.ID == "manifest" && c.Status == "ok" && strings.Contains(c.Message, "schemaVersion 8") {
+			foundV8OK = true
+		}
+	}
+	if !foundV8OK {
+		t.Fatalf("expected Doctor manifest ok check for schemaVersion 8, got %+v", doc8.Checks)
+	}
+
+	v9Dir := t.TempDir()
+	writeFile(t, filepath.Join(v9Dir, config.WorkspaceManifestFilename), `{"schemaVersion":9,"name":"modern-v9","activeOverlay":"staging","overlays":{"staging":{"env":"staging"}}}`)
+	insp9, err := Inspect(v9Dir, store)
+	if err != nil {
+		t.Fatalf("Inspect v9: %v", err)
+	}
+	if !insp9.HasManifest || insp9.NeedsMigration {
+		t.Fatalf("expected v9 Inspect HasManifest=true NeedsMigration=false, got %+v", insp9)
+	}
+	doc9, err := Doctor(v9Dir, nil, store)
+	if err != nil {
+		t.Fatalf("Doctor v9: %v", err)
+	}
+	foundOK := false
+	for _, c := range doc9.Checks {
+		if c.ID == "manifest" && c.Status == "ok" && strings.Contains(c.Message, "schemaVersion 9") {
+			foundOK = true
+		}
+	}
+	if !foundOK {
+		t.Fatalf("expected Doctor manifest ok check for schemaVersion 9, got %+v", doc9.Checks)
 	}
 }

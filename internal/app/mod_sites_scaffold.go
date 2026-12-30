@@ -96,6 +96,7 @@ func (api *SitesAPI) CreateSiteScaffold(name, templateKind string) (vhosts.Site,
 		return vhosts.Site{}, err
 	}
 	vhosts.InvalidateSitesCache()
+	api.m.autoSyncWebServer(true)
 	deps.Log("sites", "ok", fmt.Sprintf("scaffolded %s (%s)", clean, kind))
 	for _, s := range api.ListSites() {
 		if s.Path == dir {
@@ -184,6 +185,7 @@ func (api *SitesAPI) QuickCreateApp(req scaffold.Request) (scaffold.Result, erro
 		}
 	}
 	vhosts.InvalidateSitesCache()
+	api.m.autoSyncWebServer(true)
 	deps.Log("sites", "ok", fmt.Sprintf("quick-created %s (%s)", res.Domain, req.Template))
 	return res, nil
 }

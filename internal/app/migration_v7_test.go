@@ -20,22 +20,22 @@ func TestMigrationV9FromV6V7V8AndRejectsBelowV6(t *testing.T) {
 		wantProxy string
 	}{
 		{
-			name:      "v6 to v9",
-			version:   6,
-			raw:       `{"schemaVersion":6,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":80,"httpsPort":443},"daemon":{"enabled":true,"autoStart":true,"ownProxy":true,"ownTunnels":false,"ownScheduler":true},"worktrees":{"maxActive":15,"autoCleanup":false},"mcp":{"policy":{"allowNonProdSessionRules":false,"maxSessionRuleTtlMin":30,"auditExportMaxRows":500}}}`,
-			wantProxy: "native",
-		},
-		{
-			name:      "v7 to v9",
+			name:      "v7 to v10",
 			version:   7,
 			raw:       `{"schemaVersion":7,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy","httpPort":8080,"httpsPort":8443},"safety":{"safeModeDefault":false}}`,
 			wantProxy: "caddy",
 		},
 		{
-			name:      "v8 to v9",
+			name:      "v8 to v10",
 			version:   8,
 			raw:       `{"schemaVersion":8,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"nginx","httpPort":80,"httpsPort":443},"windowSync":{"enabled":false,"syncActiveWorkspace":true},"activeOverlay":"staging","daemon":{"enabled":true,"ownDataPlane":false,"ownMCP":false}}`,
 			wantProxy: "nginx",
+		},
+		{
+			name:      "v9 to v10",
+			version:   9,
+			raw:       `{"schemaVersion":9,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":80,"httpsPort":443},"daemon":{"enabled":true,"autoStart":true,"ownProxy":true,"ownTunnels":false,"ownScheduler":true,"ownDataPlane":false,"ownMCP":false},"worktrees":{"maxActive":15,"autoCleanup":false},"mcp":{"policy":{"allowNonProdSessionRules":false,"maxSessionRuleTtlMin":30,"auditExportMaxRows":500}}}`,
+			wantProxy: "native",
 		},
 	}
 
@@ -59,8 +59,8 @@ func TestMigrationV9FromV6V7V8AndRejectsBelowV6(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.SchemaVersion != 9 {
-				t.Fatalf("expected schemaVersion 9, got %d", cfg.SchemaVersion)
+			if cfg.SchemaVersion != 10 {
+				t.Fatalf("expected schemaVersion 10, got %d", cfg.SchemaVersion)
 			}
 			if cfg.Proxy.Engine != tc.wantProxy {
 				t.Fatalf("expected proxy.engine %q, got %q", tc.wantProxy, cfg.Proxy.Engine)
@@ -74,8 +74,8 @@ func TestMigrationV9FromV6V7V8AndRejectsBelowV6(t *testing.T) {
 			if tc.version == 8 && (cfg.ActiveOverlay != "staging" || cfg.WindowSync.Enabled) {
 				t.Fatalf("expected v8 overlay/windowSync preserved: overlay=%q ws=%+v", cfg.ActiveOverlay, cfg.WindowSync)
 			}
-			if tc.version == 6 && (!cfg.Daemon.OwnProxy || !cfg.Daemon.OwnScheduler || cfg.Worktrees.MaxActive != 15 || cfg.MCP.Policy.AuditExportMaxRows != 500) {
-				t.Fatalf("expected v6 fields preserved: daemon=%+v wt=%+v policy=%+v", cfg.Daemon, cfg.Worktrees, cfg.MCP.Policy)
+			if tc.version == 9 && (!cfg.Daemon.OwnProxy || !cfg.Daemon.OwnScheduler || cfg.Worktrees.MaxActive != 15 || cfg.MCP.Policy.AuditExportMaxRows != 500) {
+				t.Fatalf("expected v9 fields preserved: daemon=%+v wt=%+v policy=%+v", cfg.Daemon, cfg.Worktrees, cfg.MCP.Policy)
 			}
 
 			pattern := filepath.Join(paths.BaseDir, "config.v"+string(rune('0'+tc.version))+".*.bak.json")
@@ -93,7 +93,7 @@ func TestMigrationV9FromV6V7V8AndRejectsBelowV6(t *testing.T) {
 				t.Fatalf("backup content mismatch: err=%v", err)
 			}
 
-			// Verify persisted JSON has schemaVersion: 9 and explicit ownDataPlane false.
+			// Verify persisted JSON has schemaVersion: 10 and explicit ownDataPlane false.
 			disk, err := os.ReadFile(paths.ConfigFile)
 			if err != nil {
 				t.Fatal(err)
@@ -102,8 +102,8 @@ func TestMigrationV9FromV6V7V8AndRejectsBelowV6(t *testing.T) {
 			if err := json.Unmarshal(disk, &doc); err != nil {
 				t.Fatal(err)
 			}
-			if doc["schemaVersion"] != float64(9) {
-				t.Fatalf("expected on-disk schemaVersion 9, got %v", doc["schemaVersion"])
+			if doc["schemaVersion"] != float64(10) {
+				t.Fatalf("expected on-disk schemaVersion 10, got %v", doc["schemaVersion"])
 			}
 			dm, _ := doc["daemon"].(map[string]any)
 			if dm["ownDataPlane"] != false {
@@ -112,7 +112,7 @@ func TestMigrationV9FromV6V7V8AndRejectsBelowV6(t *testing.T) {
 		})
 	}
 
-	// Reject < v6 configs explicitly pointing users to v9.x.
+	// Reject < v7 configs explicitly pointing users to v10.x.
 	for _, raw := range []string{
 		`{"theme":"dark"}`,
 		`{"schemaVersion":1,"theme":"dark"}`,
@@ -120,6 +120,7 @@ func TestMigrationV9FromV6V7V8AndRejectsBelowV6(t *testing.T) {
 		`{"schemaVersion":3,"ui":{"theme":"dark"}}`,
 		`{"schemaVersion":4,"ui":{"theme":"dark"}}`,
 		`{"schemaVersion":5,"ui":{"theme":"dark"}}`,
+		`{"schemaVersion":6,"ui":{"theme":"dark"}}`,
 	} {
 		paths, err := config.ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
 		if err != nil {
@@ -131,8 +132,8 @@ func TestMigrationV9FromV6V7V8AndRejectsBelowV6(t *testing.T) {
 		if err := fsutil.WriteAtomicTemp(paths.BaseDir, "legacy-*.tmp", paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-			t.Fatalf("expected upgrade via v9.x error for %s, got %v", raw, err)
+		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+			t.Fatalf("expected upgrade via v10.x error for %s, got %v", raw, err)
 		}
 	}
 }
@@ -144,16 +145,16 @@ func TestWorkspaceManifestV7MigrationAndTemplateValidation(t *testing.T) {
 	if err := fsutil.WriteAtomicTemp(dir, "ws-*.tmp", wsPath, []byte(v6Raw), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.MigrateWorkspaceFileV7(dir); err != nil {
-		t.Fatalf("MigrateWorkspaceFileV7: %v", err)
+	if err := config.MigrateWorkspaceFileV7(dir); err == nil || !strings.Contains(err.Error(), "v10.x") {
+		t.Fatalf("expected v6 workspace rejection directing upgrade via v10.x, got %v", err)
 	}
-	baks, err := filepath.Glob(filepath.Join(dir, ".dev0.v6.*.bak.json"))
-	if err != nil || len(baks) != 1 {
-		t.Fatalf("expected 1 v6 workspace backup, got %v err=%v", baks, err)
+	v7Raw := `{"schemaVersion":7,"name":"wt-app","queriesDir":".dev0/queries","worktree":{"baseDir":".wt","domainSuffix":"wt.test","cloneDb":true,"postCreate":["echo ready"]}}`
+	if err := fsutil.WriteAtomicTemp(dir, "ws-*.tmp", wsPath, []byte(v7Raw), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	mf, needMig, err := config.LoadWorkspaceManifestV7(dir)
 	if err != nil || needMig || mf == nil || mf.SchemaVersion != 7 || mf.Worktree == nil || !mf.Worktree.CloneDB {
-		t.Fatalf("unexpected migrated v7 workspace: mf=%+v needMig=%v err=%v", mf, needMig, err)
+		t.Fatalf("unexpected v7 workspace: mf=%+v needMig=%v err=%v", mf, needMig, err)
 	}
 
 	// Reject glob characters in redisPrefix.

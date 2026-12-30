@@ -63,3 +63,35 @@ export function upsertSftpTransfer(
   const done = next.filter((t) => isTerminalTransfer(t.status)).slice(0, maxRecentTerminal);
   return [...active, ...done];
 }
+
+export interface TransferQueueSummary {
+  total: number;
+  active: number;
+  queued: number;
+  completed: number;
+  failed: number;
+  terminal: number;
+}
+
+export function summarizeTransferQueue(list: SFTPTransferProgress[]): TransferQueueSummary {
+  let active = 0;
+  let queued = 0;
+  let completed = 0;
+  let failed = 0;
+  for (const t of list) {
+    if (t.status === 'running' || t.status === 'starting') active++;
+    else if (t.status === 'queued') queued++;
+    else if (t.status === 'completed') completed++;
+    else if (t.status === 'error' || t.status === 'cancelled') failed++;
+  }
+  const terminal = completed + failed;
+  return { total: list.length, active, queued, completed, failed, terminal };
+}
+
+export function clearTerminalTransfers(list: SFTPTransferProgress[]): SFTPTransferProgress[] {
+  return list.filter((t) => !isTerminalTransfer(t.status));
+}
+
+export function toggleSelectedPath(selected: string[], path: string): string[] {
+  return selected.includes(path) ? selected.filter((p) => p !== path) : [...selected, path];
+}

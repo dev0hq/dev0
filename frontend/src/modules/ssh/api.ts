@@ -51,8 +51,8 @@ export const sshApi = {
     ),
   sftpReadFile: (hostId: string, path: string) =>
     invoke<string>('SSHAPI', 'SFTPReadFile', () => wailsSSH.SFTPReadFile(hostId, path)),
-  sftpWriteFile: (hostId: string, path: string, content: string) =>
-    invoke<void>('SSHAPI', 'SFTPWriteFile', () => wailsSSH.SFTPWriteFile(hostId, path, content)),
+  sftpWriteFile: (hostId: string, path: string, content: string, confirmProd = false) =>
+    invoke<void>('SSHAPI', 'SFTPWriteFile', () => wailsSSH.SFTPWriteFile(hostId, path, content, confirmProd)),
   listSnippets: () =>
     invoke<Snippet[]>(
       'SSHAPI',
@@ -113,19 +113,25 @@ export const sshApi = {
     ),
   deleteTunnelProfile: (id: string) =>
     invoke<void>('SSHAPI', 'DeleteTunnelProfile', () => wailsSSH.DeleteTunnelProfile(id)),
-  sftpMkdir: (hostId: string, dir: string) =>
-    invoke<void>('SSHAPI', 'SFTPMkdir', () => wailsSSH.SFTPMkdir(hostId, dir)),
-  sftpRename: (hostId: string, oldPath: string, newPath: string) =>
-    invoke<void>('SSHAPI', 'SFTPRename', () => wailsSSH.SFTPRename(hostId, oldPath, newPath)),
-  sftpDelete: (hostId: string, path: string, isDir: boolean) =>
-    invoke<void>('SSHAPI', 'SFTPDelete', () => wailsSSH.SFTPDelete(hostId, path, isDir)),
-  sftpChmod: (hostId: string, path: string, mode: number) =>
-    invoke<void>('SSHAPI', 'SFTPChmod', () => wailsSSH.SFTPChmod(hostId, path, mode)),
+  sftpMkdir: (hostId: string, dir: string, confirmProd = false) =>
+    invoke<void>('SSHAPI', 'SFTPMkdir', () => wailsSSH.SFTPMkdir(hostId, dir, confirmProd)),
+  sftpRename: (hostId: string, oldPath: string, newPath: string, confirmProd = false) =>
+    invoke<void>('SSHAPI', 'SFTPRename', () => wailsSSH.SFTPRename(hostId, oldPath, newPath, confirmProd)),
+  sftpDelete: (hostId: string, path: string, isDir: boolean, confirmProd = false) =>
+    invoke<void>('SSHAPI', 'SFTPDelete', () => wailsSSH.SFTPDelete(hostId, path, isDir, confirmProd)),
+  sftpChmod: (hostId: string, path: string, mode: number, confirmProd = false) =>
+    invoke<void>('SSHAPI', 'SFTPChmod', () => wailsSSH.SFTPChmod(hostId, path, mode, confirmProd)),
   sftpUploadFile: (hostId: string, localPath: string, remotePath: string) =>
     invoke<void>('SSHAPI', 'SFTPUploadFile', () => wailsSSH.SFTPUploadFile(hostId, localPath, remotePath)),
-  sftpUploadFileWithId: (transferId: string, hostId: string, localPath: string, remotePath: string) =>
+  sftpUploadFileWithId: (
+    transferId: string,
+    hostId: string,
+    localPath: string,
+    remotePath: string,
+    confirmProd = false,
+  ) =>
     invoke<void>('SSHAPI', 'SFTPUploadFileWithID', () =>
-      wailsSSH.SFTPUploadFileWithID(transferId, hostId, localPath, remotePath),
+      wailsSSH.SFTPUploadFileWithID(transferId, hostId, localPath, remotePath, confirmProd),
     ),
   sftpDownloadFile: (hostId: string, remotePath: string, localPath: string) =>
     invoke<void>('SSHAPI', 'SFTPDownloadFile', () => wailsSSH.SFTPDownloadFile(hostId, remotePath, localPath)),

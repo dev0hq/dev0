@@ -263,3 +263,76 @@ func TestExportCSVNeutralizesNewlineFormula(t *testing.T) {
 		t.Fatalf("expected newline-prefixed formula cells neutralized, got %q", csvText)
 	}
 }
+
+func TestGuardNestedCommentsQuotedKeywordsAndStoredProcs(t *testing.T) {
+	// Nested block comment smuggling blocked in both Safe Mode and Read-Only.
+	for _, q := range []string{
+		"SELECT 1 /* /* */ ; DROP TABLE users -- */",
+		"SELECT 1 /* /* */ ' */ ; DROP TABLE users; -- '",
+		"SELECT 1 /* /* */",
+		`SELECT '\' /* /* */ ; DROP TABLE users -- */`,
+	} {
+		if err := ValidateQuery(q, false, true); err == nil {
+			t.Errorf("expected Safe Mode to block %q", q)
+		}
+		if err := ValidateQuery(q, true, false); err == nil {
+			t.Errorf("expected Read-Only to block %q", q)
+		}
+	}
+	if got := firstSQLVerbWithNesting("/* /* */ DELETE FROM users", false); got != "DELETE" {
+		t.Errorf("non-nesting verb mismatch: got %q want DELETE", got)
+	}
+	if got := firstSQLVerbWithNesting("/* /* */ DELETE FROM users", true); got != "" {
+		t.Errorf("nesting verb mismatch: got %q want empty", got)
+	}
+
+	// Quoted keywords must not satisfy hasWhereAtDepth.
+	for _, q := range []string{
+		`DELETE FROM "where"`,
+		"UPDATE users SET name = 'a' `where`",
+		`DELETE FROM [where]`,
+	} {
+		if err := ValidateQuery(q, false, true); err == nil {
+			t.Errorf("expected Safe Mode to block missing WHERE in %q", q)
+		}
+	}
+	if err := ValidateQuery("DELETE FROM users WHERE id = 1", false, true); err != nil {
+		t.Errorf("expected Safe Mode to allow DELETE with WHERE: %v", err)
+	}
+
+	// Quoted pagination keywords and nested Postgres comments must not bypass pagination.
+	if got := InjectPagination(`SELECT "limit" FROM users`, 50, 0); !strings.Contains(got, "LIMIT 50 OFFSET 0") {
+		t.Errorf("expected LIMIT injected for quoted \"limit\", got %q", got)
+	}
+	if got := InjectPaginationForEngine("sqlite", `SELECT [limit] FROM users`, 50, 0); !strings.Contains(got, "LIMIT 50 OFFSET 0") {
+		t.Errorf("expected LIMIT injected for sqlite [limit], got %q", got)
+	}
+	if got := InjectPaginationForEngine("mssql", `SELECT [top] FROM users`, 50, 0); !strings.Contains(got, "ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY") {
+		t.Errorf("expected MSSQL OFFSET/FETCH injected for [top], got %q", got)
+	}
+	if got := InjectPaginationForEngine("mssql", `SELECT "order" "by" FROM users`, 50, 0); !strings.Contains(got, "ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY") {
+		t.Errorf("expected MSSQL ORDER BY fallback for quoted \"order\" \"by\", got %q", got)
+	}
+	if got := InjectPaginationForEngine("postgres", `SELECT /* /* */ LIMIT 10 */ * FROM users`, 50, 0); !strings.Contains(got, "LIMIT 50 OFFSET 0") {
+		t.Errorf("expected LIMIT injected when LIMIT is inside nested Postgres comment, got %q", got)
+	}
+	if got := InjectPagination("SELECT * FROM users LIMIT 10", 50, 0); strings.Count(strings.ToUpper(got), "LIMIT") != 1 {
+		t.Errorf("expected existing LIMIT preserved, got %q", got)
+	}
+
+	// SP_*, XP_*, EXEC, EXECUTE blocked under Safe Mode even on writable connections.
+	for _, q := range []string{
+		"SP_EXECUTESQL N'DROP TABLE users'",
+		"sp_configure 'xp_cmdshell', 1",
+		"XP_CMDSHELL 'whoami'",
+		"EXEC dbo.run_job",
+		"EXECUTE dbo.run_job",
+		"dbo.sp_executesql N'SELECT 1'",
+		"master.dbo.xp_cmdshell 'dir'",
+		"EXPLAIN sp_who2",
+	} {
+		if err := ValidateQuery(q, false, true); err == nil {
+			t.Errorf("expected Safe Mode (writable) to block %q", q)
+		}
+	}
+}

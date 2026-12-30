@@ -253,6 +253,24 @@ func TestValidateAndVerifyAllowlistedProxyCommands(t *testing.T) {
 	if _, _, err := ExpandProxyCommand(spec, "-oProxyCommand=id", 22, "root"); err == nil {
 		t.Fatal("expected flag-like host to be rejected during expansion")
 	}
+
+	// Missing user for %r placeholder must fail closed instead of passing literal %r.
+	rSpec, err := ValidateProxyCommand("ssh -l %r -W %h:%p bastion.internal")
+	if err != nil {
+		t.Fatalf("ValidateProxyCommand %%r: %v", err)
+	}
+	if _, _, err := ExpandProxyCommand(rSpec, "app.internal", 22, ""); !errors.Is(err, ErrProxyCommandRejected) {
+		t.Fatalf("expected ErrProxyCommandRejected when user is empty for %%r, got %v", err)
+	}
+	_, expanded, err := ExpandProxyCommand(rSpec, "app.internal", 22, "deploy")
+	if err != nil {
+		t.Fatalf("ExpandProxyCommand %%r with user: %v", err)
+	}
+	for _, a := range expanded {
+		if strings.Contains(a, "%r") {
+			t.Fatalf("unexpanded %%r left in %v", expanded)
+		}
+	}
 }
 
 func TestParseSSHConfigCapturesProxyCommand(t *testing.T) {

@@ -5,11 +5,13 @@
   import { isDesktop } from '../../lib/invoke';
   import HttpGrpcResponsePane from './HttpGrpcResponsePane.svelte';
   import HttpGrpcServicesPane from './HttpGrpcServicesPane.svelte';
+  import './httpGrpcPane.css';
   import {
+    findReflectedMethod,
     httpGrpcApi,
     parseGRPCMetadata,
-    streamResultToResponse,
     type GRPCServiceInfo,
+    type GRPCStreamFrame,
     type GRPCStreamResult,
     type GRPCUnaryResponse,
   } from './httpGrpcApi';
@@ -41,39 +43,25 @@
   let protoVersion = $state('');
   let services = $state.raw<GRPCServiceInfo[]>([]);
   let resp = $state.raw<GRPCUnaryResponse | null>(null);
+  let streamResult = $state.raw<GRPCStreamResult | null>(null);
+  let liveFrames = $state.raw<GRPCStreamFrame[]>([]);
   let showProto = $state(false);
   let protoBarComp = $state.raw<typeof import('./HttpGrpcProtoBar.svelte').default | null>(null);
+  let streamViewerComp = $state.raw<typeof import('./HttpGrpcStreamViewer.svelte').default | null>(null);
   let protoSchema = $state('');
   let inputType = $state('');
   let outputType = $state('');
   let streamMode = $state(false);
   let maxMessages = $state(50);
-  let liveFrames = $state.raw<GRPCStreamResult['frames']>([]);
   let reqSeq = 0;
   let offStreamFrame: (() => void) | null = null;
 
   onMount(() => {
     if (!isDesktop('HTTPAPI')) return;
     offStreamFrame = Events.On('grpc:stream-frame', (ev) => {
-      const data = ev.data as { requestId?: string; frame?: GRPCStreamResult['frames'][number] } | null;
+      const data = ev.data as { requestId?: string; frame?: GRPCStreamFrame } | null;
       if (!data?.frame || !activeReqId || data.requestId !== activeReqId) return;
-      const nextFrames = [...liveFrames, data.frame];
-      liveFrames = nextFrames;
-      resp = {
-        target: target.trim(),
-        fullMethod: `/${service.trim()}/${method.trim()}`,
-        httpStatus: 200,
-        grpcStatus: 0,
-        grpcStatusStr: 'STREAMING',
-        grpcMessage: `${nextFrames.length} live frame(s)`,
-        headers: resp?.headers ?? {},
-        trailers: resp?.trailers ?? {},
-        payloadBase64: JSON.stringify(nextFrames, null, 2),
-        payloadBytes: nextFrames.reduce((acc, f) => acc + (f.payloadBytes || 0), 0),
-        decodedFields: data.frame.decodedFields,
-        decodedJson: data.frame.decodedJson,
-        durationMs: data.frame.receivedMs,
-      };
+      liveFrames = [...liveFrames, data.frame];
     });
   });
 
@@ -89,6 +77,24 @@
       });
     }
   });
+
+  $effect(() => {
+    if ((streamMode || liveFrames.length > 0 || streamResult) && !streamViewerComp) {
+      void import('./HttpGrpcStreamViewer.svelte').then((mod) => {
+        streamViewerComp = mod.default;
+      });
+    }
+  });
+
+  function applyReflectedMethod(svcName: string, methodName: string) {
+    service = svcName;
+    method = methodName;
+    const mi = findReflectedMethod(services, svcName, methodName);
+    if (!mi) return;
+    if (mi.inputType) inputType = mi.inputType.replace(/^\./, '');
+    if (mi.outputType) outputType = mi.outputType.replace(/^\./, '');
+    streamMode = Boolean(mi.serverStreaming);
+  }
 
   async function cancelActive() {
     if (!activeReqId) return;
@@ -126,8 +132,7 @@
       reflectWarnings = res.warnings ?? [];
       const firstSvc = services[0];
       if (firstSvc && !service) {
-        service = firstSvc.name;
-        method = firstSvc.methods?.[0]?.name ?? '';
+        applyReflectedMethod(firstSvc.name, firstSvc.methods?.[0]?.name ?? '');
       }
       onLog?.(
         'grpc',
@@ -165,6 +170,8 @@
       };
       if (streamMode) {
         liveFrames = [];
+        streamResult = null;
+        resp = null;
         const sres = await httpGrpcApi.invokeServerStream({
           ...common,
           maxMessages: Math.min(200, Math.max(1, Number(maxMessages) || 50)),
@@ -174,7 +181,7 @@
         });
         if (seq !== reqSeq) return;
         liveFrames = sres.frames ?? [];
-        resp = streamResultToResponse(sres);
+        streamResult = sres;
         onLog?.(
           'grpc',
           sres.grpcStatus === 0 ? 'ok' : 'warn',
@@ -182,6 +189,8 @@
         );
         return;
       }
+      streamResult = null;
+      liveFrames = [];
       const res = await httpGrpcApi.invokeUnary({
         ...common,
         protoSchema: protoSchema || undefined,
@@ -203,11 +212,6 @@
         activeReqId = '';
       }
     }
-  }
-
-  function pickMethod(svcName: string, methodName: string) {
-    service = svcName;
-    method = methodName;
   }
 </script>
 
@@ -263,7 +267,7 @@
   {/if}
 
   <div class="grpc-grid">
-    <HttpGrpcServicesPane {protoVersion} {services} {service} {method} onPick={pickMethod} />
+    <HttpGrpcServicesPane {protoVersion} {services} {service} {method} onPick={applyReflectedMethod} />
 
     <section class="grpc-main">
       <div class="grpc-row">
@@ -297,6 +301,10 @@
           onOutputTypeChange={(v) => (outputType = v)}
           onStreamModeChange={(v) => (streamMode = v)}
           onMaxMessagesChange={(v) => (maxMessages = v)}
+          onSamplePayload={(sample) => {
+            payloadFmt = 'json';
+            payload = sample;
+          }}
           onSelectMethod={(s, m, inT, outT, ss) => {
             service = s;
             method = m;
@@ -321,78 +329,26 @@
         aria-label="gRPC metadata headers"
         placeholder={'Metadata (key: value per line; supports {{var}}; secrets redacted in logs)'}
         bind:value={metadataText}></textarea>
-      <HttpGrpcResponsePane {resp} {reflectWarnings} />
+      {#if streamMode || streamResult || liveFrames.length > 0}
+        {#if streamViewerComp}
+          {const StreamViewer = $derived(streamViewerComp)}
+          <StreamViewer
+            frames={liveFrames}
+            result={streamResult}
+            streaming={busy && streamMode}
+            warnings={reflectWarnings}
+            onClear={() => {
+              liveFrames = [];
+              streamResult = null;
+            }}
+            {onLog}
+          />
+        {:else}
+          <div class="muted grpc-loading">Loading stream frame viewer…</div>
+        {/if}
+      {:else}
+        <HttpGrpcResponsePane {resp} {reflectWarnings} />
+      {/if}
     </section>
   </div>
 </div>
-
-<style>
-  .grpc-root {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    background: var(--bg);
-  }
-  .grpc-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--border);
-    flex-wrap: wrap;
-  }
-  .grpc-target {
-    flex: 1;
-    min-width: 200px;
-  }
-  .grpc-opt {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 0.7857rem;
-    color: var(--text-2);
-    white-space: nowrap;
-  }
-  .grpc-grid {
-    display: grid;
-    grid-template-columns: 220px 1fr;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-  }
-  .grpc-timeout {
-    width: 58px;
-    flex: none;
-    height: var(--input-h-sm);
-    padding: 0 6px;
-  }
-  .grpc-main {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px 10px;
-    min-height: 0;
-    overflow: hidden;
-  }
-  .grpc-row {
-    display: grid;
-    grid-template-columns: 1fr 1fr 110px;
-    gap: 8px;
-  }
-  :global(.grpc-fmt) {
-    min-width: 0;
-  }
-  .grpc-editor {
-    height: 140px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    overflow: hidden;
-    flex: none;
-  }
-  .grpc-meta {
-    flex: none;
-    resize: none;
-  }
-</style>

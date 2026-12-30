@@ -85,6 +85,14 @@ func RenderApacheVhostWithPorts(site Site, bindAddr, certsDir string, phpPort, h
 	}
 
 	writeBody := func(b *strings.Builder) {
+		b.WriteString("    <IfModule mod_rewrite.c>\n")
+		b.WriteString("        RewriteEngine On\n")
+		b.WriteString("        RewriteCond %{REQUEST_URI} !^/\\.well-known/ [NC]\n")
+		b.WriteString("        RewriteRule (^|/)\\.(?:env|git(?:/|$)|ht) - [F,L,NC]\n")
+		b.WriteString("    </IfModule>\n")
+		b.WriteString("    <FilesMatch \"^\\.(?:env|git|ht)\">\n")
+		b.WriteString("        Require all denied\n")
+		b.WriteString("    </FilesMatch>\n")
 		switch {
 		case site.Runtime == "php":
 			fmt.Fprintf(b, "    DocumentRoot \"%s\"\n", docRoot)

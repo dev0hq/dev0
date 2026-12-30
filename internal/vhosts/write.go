@@ -250,6 +250,17 @@ func SyncVhosts(webServer, baseDir, certsDir, bindAddr string, sites []Site, res
 	}
 }
 
+const defaultNginxServerConf = "_00-default.conf"
+
+func renderNginxDefaultServer(bindAddr string, includeTLS bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "server {\n    listen %s:80 default_server;\n    server_name _;\n    return 404 \"dev0: unknown local site $host\\n\";\n}\n", bindAddr)
+	if includeTLS {
+		fmt.Fprintf(&b, "server {\n    listen %s:443 ssl default_server;\n    server_name _;\n    ssl_reject_handshake on;\n}\n", bindAddr)
+	}
+	return b.String()
+}
+
 // SyncNginxVhosts writes conf/nginx/nginx.conf (if missing) and one sites-enabled/<domain>.conf per site.
 func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePHPPort func(Site) int) (VhostSyncResult, error) {
 	if strings.TrimSpace(bindAddr) == "" {
@@ -285,10 +296,15 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 	} else if !os.IsNotExist(lerr) {
 		return VhostSyncResult{}, fmt.Errorf("stat custom nginx template %s: %w", customTplPath, lerr)
 	}
-	keep := make(map[string]bool, len(sites))
+	keep := make(map[string]bool, len(sites)+1)
+	siteCount := 0
+	anyTLS := false
 	for _, s := range sites {
 		if err := ValidateDomain(s.Domain); err != nil {
 			continue
+		}
+		if s.TLSEnabled {
+			anyTLS = true
 		}
 		phpPort := 9000
 		if resolvePHPPort != nil {
@@ -296,6 +312,10 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 		}
 		var rendered string
 		if customTpl != nil {
+			serverNames, serr := nginxServerNames(s)
+			if serr != nil {
+				return VhostSyncResult{}, serr
+			}
 			certFile := filepath.ToSlash(filepath.Join(certsDir, s.Domain+".crt"))
 			keyFile := filepath.ToSlash(filepath.Join(certsDir, s.Domain+".key"))
 			docRoot := filepath.ToSlash(s.DocRoot)
@@ -310,15 +330,16 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 			}
 			var buf bytes.Buffer
 			if err := customTpl.Execute(&buf, map[string]any{
-				"BindAddr":   formatListenAddr(validatedBind),
-				"Domain":     s.Domain,
-				"TLSEnabled": s.TLSEnabled,
-				"CertFile":   certFile,
-				"KeyFile":    keyFile,
-				"DocRoot":    docRoot,
-				"Runtime":    s.Runtime,
-				"ProxyPort":  s.ProxyPort,
-				"PHPPort":    phpPort,
+				"BindAddr":    formatListenAddr(validatedBind),
+				"Domain":      s.Domain,
+				"ServerNames": serverNames,
+				"TLSEnabled":  s.TLSEnabled,
+				"CertFile":    certFile,
+				"KeyFile":     keyFile,
+				"DocRoot":     docRoot,
+				"Runtime":     s.Runtime,
+				"ProxyPort":   s.ProxyPort,
+				"PHPPort":     phpPort,
 			}); err != nil {
 				return VhostSyncResult{}, fmt.Errorf("render custom nginx template for %s: %w", s.Domain, err)
 			}
@@ -331,9 +352,15 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 		}
 		fileName := s.Domain + ".conf"
 		keep[strings.ToLower(fileName)] = true
+		siteCount++
 		if err := fsutil.WriteAtomicTemp(sitesDir, fileName+".tmp-*", filepath.Join(sitesDir, fileName), []byte(rendered), 0o644); err != nil {
 			return VhostSyncResult{}, err
 		}
+	}
+	defaultConf := renderNginxDefaultServer(formatListenAddr(validatedBind), anyTLS)
+	keep[strings.ToLower(defaultNginxServerConf)] = true
+	if err := fsutil.WriteAtomicTemp(sitesDir, defaultNginxServerConf+".tmp-*", filepath.Join(sitesDir, defaultNginxServerConf), []byte(defaultConf), 0o644); err != nil {
+		return VhostSyncResult{}, err
 	}
 	if entries, err := os.ReadDir(sitesDir); err == nil {
 		for _, e := range entries {
@@ -343,9 +370,9 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 		}
 	}
 
-	// Also generate Apache vhosts file for .htaccess legacy mode.
+	// Generate companion Apache legacy vhosts into a separate file so full httpd-vhosts.conf is never overwritten.
 	apacheDir := filepath.Join(baseDir, "conf", "apache")
-	apacheFile := filepath.Join(apacheDir, "httpd-vhosts.conf")
+	apacheFile := filepath.Join(apacheDir, "httpd-vhosts-legacy.conf")
 	apacheErr := ""
 	if err := os.MkdirAll(apacheDir, 0o755); err != nil {
 		apacheErr = fmt.Sprintf("create apache conf dir: %v", err)
@@ -364,11 +391,11 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 			if validAliases, aerr := ValidateAliases(s.Aliases); aerr == nil && len(validAliases) > 0 {
 				aliasLine = "    ServerAlias " + strings.Join(validAliases, " ") + "\n"
 			}
-			fmt.Fprintf(&ab, "<VirtualHost %s:8080>\n    ServerName %s\n%s    DocumentRoot \"%s\"\n    <Directory \"%s\">\n        AllowOverride All\n        Require all granted\n    </Directory>\n</VirtualHost>\n\n",
+			fmt.Fprintf(&ab, "<VirtualHost %s:8080>\n    ServerName %s\n%s    DocumentRoot \"%s\"\n    <Directory \"%s\">\n        AllowOverride All\n        Require all granted\n    </Directory>\n    <IfModule mod_rewrite.c>\n        RewriteEngine On\n        RewriteCond %%{REQUEST_URI} !^/\\.well-known/ [NC]\n        RewriteRule (^|/)\\.(?:env|git(?:/|$)|ht) - [F,L,NC]\n    </IfModule>\n    <FilesMatch \"^\\.(?:env|git|ht)\">\n        Require all denied\n    </FilesMatch>\n</VirtualHost>\n\n",
 				apacheHost, s.Domain, aliasLine, docRoot, docRoot)
 		}
-		if err := fsutil.WriteAtomicTemp(apacheDir, "httpd-vhosts.conf.tmp-*", apacheFile, []byte(ab.String()), 0o644); err != nil {
-			apacheErr = fmt.Sprintf("write apache vhosts: %v", err)
+		if err := fsutil.WriteAtomicTemp(apacheDir, "httpd-vhosts-legacy.conf.tmp-*", apacheFile, []byte(ab.String()), 0o644); err != nil {
+			apacheErr = fmt.Sprintf("write apache legacy vhosts: %v", err)
 		}
 	}
 
@@ -376,7 +403,7 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 		NginxDir:    nginxDir,
 		ApacheFile:  apacheFile,
 		ApacheError: apacheErr,
-		SitesCount:  len(keep),
+		SitesCount:  siteCount,
 	}, nil
 }
 

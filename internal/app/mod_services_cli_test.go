@@ -213,3 +213,65 @@ func TestServicesBootstrapMailpitStatusUseActiveBackendAndDeleteGuard(t *testing
 		t.Fatal("expected MailpitDeleteAll blocked when production overlay is active")
 	}
 }
+
+func TestPrepareServiceStartRespectsNativeProxyEngine(t *testing.T) {
+	base := t.TempDir()
+	paths := config.Paths{
+		BaseDir:     base,
+		ServicesDir: filepath.Join(base, "services.d"),
+		LogsDir:     filepath.Join(base, "logs"),
+		RuntimesDir: filepath.Join(base, "runtimes"),
+		CertsDir:    filepath.Join(base, "certs"),
+	}
+	for _, d := range []string{paths.ServicesDir, paths.LogsDir, paths.RuntimesDir, paths.CertsDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Defaults(paths)
+	cfg.Proxy.Engine = "native"
+	if got := activeExternalWebEngine(cfg); got != "" {
+		t.Fatalf("expected empty activeExternalWebEngine for native proxy, got %q", got)
+	}
+	cfg.Proxy.Engine = "caddy"
+	if got := activeExternalWebEngine(cfg); got != "caddy" {
+		t.Fatalf("expected caddy activeExternalWebEngine, got %q", got)
+	}
+	cfg.Proxy.Engine = "native"
+
+	sitesMod := NewSitesModule()
+	svcMod := NewServicesModule()
+	deps := Deps{
+		Paths:  paths,
+		Config: func() config.Config { return cfg },
+		Log:    func(_, _, _ string) {},
+	}
+	host := NewModuleHost(deps)
+	deps.Host = host
+	if err := host.Register(sitesMod); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Register(svcMod); err != nil {
+		t.Fatal(err)
+	}
+	if err := sitesMod.Init(deps); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcMod.Init(deps); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svcMod.Close() }()
+
+	nginxConf := filepath.Join(base, "conf", "nginx", "nginx.conf")
+	// Native proxy engine must NOT write stray nginx.conf when preparing non-nginx/empty engine.
+	svcMod.prepareServiceStart(activeExternalWebEngine(cfg), deps)
+	if _, err := os.Stat(nginxConf); !os.IsNotExist(err) {
+		t.Fatalf("expected no stray nginx.conf for native proxy start-all, err=%v", err)
+	}
+
+	// Explicitly starting nginx on a native-proxy install MUST prepare nginx.conf and sync nginx vhosts.
+	svcMod.prepareServiceStart("nginx", deps)
+	if _, err := os.Stat(nginxConf); err != nil {
+		t.Fatalf("expected nginx.conf generated on explicit nginx start, err=%v", err)
+	}
+}

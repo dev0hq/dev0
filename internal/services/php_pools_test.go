@@ -416,3 +416,60 @@ func TestResolvePHPPoolBinaryPreservesExplicitPaths(t *testing.T) {
 		t.Fatalf("expected missing explicit path preserved verbatim, got %q", got)
 	}
 }
+
+func TestDiscoverHomebrewPHPBinsInMultipleRootsAndNoDoubleWaitSpam(t *testing.T) {
+	r1 := t.TempDir()
+	r2 := t.TempDir()
+	b1 := filepath.Join(r1, "php@8.2", "bin")
+	b2 := filepath.Join(r2, "php@8.4", "sbin")
+	for _, d := range []string{b1, b2} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := discoverHomebrewPHPBinsInRoots([]string{r1, r2, filepath.Join(t.TempDir(), "missing")})
+	if len(got) != 2 {
+		t.Fatalf("expected 2 discovered bins across roots, got %v", got)
+	}
+
+	// Verify restartPoolWorkerWithBackoff retries cleanly without double-Wait() panic or crash spam.
+	prevBackoff := restartBackoffBase
+	restartBackoffBase = 2 * time.Millisecond
+	t.Cleanup(func() { restartBackoffBase = prevBackoff })
+
+	dir := t.TempDir()
+	mgr, err := NewManager(config.Paths{
+		BaseDir:     dir,
+		LogsDir:     filepath.Join(dir, "logs"),
+		RuntimesDir: filepath.Join(dir, "runtimes"),
+	}, "127.0.0.1", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	var events []string
+	mgr.SetOnStateChange(func(id, ev, _ string) {
+		if id == "php:8.3" {
+			events = append(events, ev)
+		}
+	})
+	entry := &procEntry{gen: 1}
+	mgr.mu.Lock()
+	mgr.stopGen["php-pool:8.3"] = 1
+	mgr.phpPools["8.3"] = entry
+	mgr.mu.Unlock()
+
+	restarts := 0
+	badExe := filepath.Join(dir, "does-not-exist-php-cgi.exe")
+	cmd, ok := mgr.restartPoolWorkerWithBackoff("8.3", "8.3", badExe, entry, 1, 49291, "127.0.0.1", 1024, 1, nil, &restarts)
+	if ok || cmd != nil {
+		t.Fatalf("expected restart failure to return (nil, false), got (%v, %v)", cmd, ok)
+	}
+	if restarts != maxAutoRestarts {
+		t.Fatalf("expected %d restart attempts, got %d", maxAutoRestarts, restarts)
+	}
+	if len(events) != 1 || events[0] != "restart-exhausted" {
+		t.Fatalf("expected single restart-exhausted event with zero crash spam, got %v", events)
+	}
+}

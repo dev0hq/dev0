@@ -59,19 +59,25 @@ func (b *bitbucketProvider) ListPRs(ctx context.Context, acct store.GitAccount, 
 }
 
 func (b *bitbucketProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, token, scope string, page int) ([]PullRequest, error) {
+	items, _, err := b.ListPRsPageWithLimit(ctx, acct, token, scope, page, defaultCursorLimit)
+	return items, err
+}
+
+func (b *bitbucketProvider) ListPRsPageWithLimit(ctx context.Context, acct store.GitAccount, token, scope string, page, limit int) ([]PullRequest, string, error) {
 	if page < 1 {
 		page = 1
 	}
+	limit = normalizeCursorLimit(limit)
 	base, err := b.apiBase(acct)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	headers := b.authHeaders(token)
 	client := b.httpClient()
 
 	userBody, err := doCachedGET(ctx, client, acct.ID, base+"/user", headers)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var user struct {
 		UUID      string `json:"uuid"`
@@ -80,18 +86,18 @@ func (b *bitbucketProvider) ListPRsPage(ctx context.Context, acct store.GitAccou
 		Nickname  string `json:"nickname"`
 	}
 	if err := json.Unmarshal(userBody, &user); err != nil {
-		return nil, fmt.Errorf("parse bitbucket user: %w", err)
+		return nil, "", fmt.Errorf("parse bitbucket user: %w", err)
 	}
 	userRef := firstNonEmpty(user.UUID, user.Username, user.Nickname, user.AccountID)
 	if userRef == "" {
-		return nil, fmt.Errorf("bitbucket user response missing identifier")
+		return nil, "", fmt.Errorf("bitbucket user response missing identifier")
 	}
 
 	normScope := normalizeScope(scope)
 	params := url.Values{}
 	params.Set("state", "OPEN")
 	params.Set("page", fmt.Sprintf("%d", page))
-	params.Set("pagelen", "30")
+	params.Set("pagelen", fmt.Sprintf("%d", limit))
 	switch normScope {
 	case "review":
 		switch {
@@ -117,9 +123,10 @@ func (b *bitbucketProvider) ListPRsPage(ctx context.Context, acct store.GitAccou
 	reqURL := fmt.Sprintf("%s/pullrequests/%s?%s", base, url.PathEscape(userRef), params.Encode())
 	body, err := doCachedGET(ctx, client, acct.ID, reqURL, headers)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var parsed struct {
+		Next   string `json:"next"`
 		Values []struct {
 			ID        int    `json:"id"`
 			Title     string `json:"title"`
@@ -154,7 +161,7 @@ func (b *bitbucketProvider) ListPRsPage(ctx context.Context, acct store.GitAccou
 		} `json:"values"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parse bitbucket pull requests: %w", err)
+		return nil, "", fmt.Errorf("parse bitbucket pull requests: %w", err)
 	}
 
 	out := make([]PullRequest, 0, len(parsed.Values))
@@ -207,7 +214,11 @@ func (b *bitbucketProvider) ListPRsPage(ctx context.Context, acct store.GitAccou
 		}
 		wg.Wait()
 	}
-	return out, nil
+	nextCursor := ""
+	if strings.TrimSpace(parsed.Next) != "" {
+		nextCursor = formatPageCursor(page + 1)
+	}
+	return out, nextCursor, nil
 }
 
 func bitbucketAggregateCI(raw []byte) string {

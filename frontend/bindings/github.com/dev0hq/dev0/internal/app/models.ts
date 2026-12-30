@@ -442,17 +442,23 @@ export class DBCDCPollResult {
 }
 
 /**
- * DBCDCStartRequest configures an opt-in local CDC polling session over an existing DB connection.
+ * DBCDCStartRequest configures an opt-in local CDC polling session over an existing DB connection
+ * or an injected Redis stream hook (when StreamKey is set).
  */
 export class DBCDCStartRequest {
     "sessionId"?: string;
     "connId": string;
     "table": string;
+    "streamKey"?: string;
     "pkColumn"?: string;
     "cursorColumn"?: string;
     "pollIntervalMs"?: number;
     "maxBatch"?: number;
-    "redactSecrets": boolean;
+
+    /**
+     * nil defaults to true
+     */
+    "redactSecrets"?: boolean | null;
 
     /** Creates a new DBCDCStartRequest instance. */
     constructor($$source: Partial<DBCDCStartRequest> = {}) {
@@ -461,9 +467,6 @@ export class DBCDCStartRequest {
         }
         if (!("table" in $$source)) {
             this["table"] = "";
-        }
-        if (!("redactSecrets" in $$source)) {
-            this["redactSecrets"] = false;
         }
 
         Object.assign(this, $$source);

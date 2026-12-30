@@ -29,6 +29,9 @@ func encodeTypedFieldValue(schema *GRPCProtoSchema, f ProtoFieldDef, val any, de
 	if val == nil {
 		return nil, nil
 	}
+	if f.MapKey != "" && f.MapValue != "" {
+		return encodeProtoMapField(schema, f, val, depth)
+	}
 	if f.Repeated {
 		if arr, ok := val.([]any); ok {
 			var out []byte
@@ -134,6 +137,61 @@ func encodeTypedFieldValue(schema *GRPCProtoSchema, f ProtoFieldDef, val any, de
 	}
 }
 
+func encodeProtoMapField(schema *GRPCProtoSchema, f ProtoFieldDef, val any, depth int) ([]byte, error) {
+	obj, ok := val.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("map field %q expects JSON object", f.Name)
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	keyDef := ProtoFieldDef{Name: "key", Type: f.MapKey, Number: 1}
+	valDef := ProtoFieldDef{Name: "value", Type: f.MapValue, Number: 2}
+	var out []byte
+	for _, k := range keys {
+		var typedKey any = k
+		switch f.MapKey {
+		case "string":
+		case "bool":
+			bv, err := strconv.ParseBool(k)
+			if err != nil {
+				return nil, fmt.Errorf("map field %q invalid bool key %q", f.Name, k)
+			}
+			typedKey = bv
+		case "int32", "int64", "sint32", "sint64", "sfixed32", "sfixed64":
+			iv, err := strconv.ParseInt(k, 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("map field %q invalid integer key %q", f.Name, k)
+			}
+			typedKey = float64(iv)
+		case "uint32", "uint64", "fixed32", "fixed64":
+			uv, err := strconv.ParseUint(k, 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("map field %q invalid unsigned key %q", f.Name, k)
+			}
+			typedKey = float64(uv)
+		default:
+			return nil, fmt.Errorf("unsupported map key type %q on field %q", f.MapKey, f.Name)
+		}
+		kBytes, err := encodeTypedFieldValue(schema, keyDef, typedKey, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		vBytes, err := encodeTypedFieldValue(schema, valDef, obj[k], depth+1)
+		if err != nil {
+			return nil, err
+		}
+		entry := append(kBytes, vBytes...)
+		out = append(out, encodeProtoBytesField(f.Number, entry)...)
+		if len(out) > MaxGRPCMessageBytes {
+			return nil, fmt.Errorf("encoded gRPC payload exceeds %d bytes", MaxGRPCMessageBytes)
+		}
+	}
+	return out, nil
+}
+
 func encodeProtoObjectWithSchema(schema *GRPCProtoSchema, msg ProtoMessageDef, obj map[string]any, depth int) ([]byte, error) {
 	byName := make(map[string]ProtoFieldDef, len(msg.Fields)*2)
 	for _, f := range msg.Fields {
@@ -145,6 +203,7 @@ func encodeProtoObjectWithSchema(schema *GRPCProtoSchema, msg ProtoMessageDef, o
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	seenOneof := make(map[string]string)
 	var out []byte
 	for _, k := range keys {
 		f, ok := byName[k]
@@ -158,6 +217,12 @@ func encodeProtoObjectWithSchema(schema *GRPCProtoSchema, msg ProtoMessageDef, o
 				continue
 			}
 			return nil, fmt.Errorf("unknown field %q on message %s", k, msg.Name)
+		}
+		if f.Oneof != "" && obj[k] != nil {
+			if prev, dup := seenOneof[f.Oneof]; dup {
+				return nil, fmt.Errorf("oneof %q on message %s accepts at most one field (got %q and %q)", f.Oneof, msg.Name, prev, f.Name)
+			}
+			seenOneof[f.Oneof] = f.Name
 		}
 		part, err := encodeTypedFieldValue(schema, f, obj[k], depth)
 		if err != nil {
@@ -227,7 +292,12 @@ func decodePackedProtoField(schema *GRPCProtoSchema, def ProtoFieldDef, raw []by
 			case "sfixed32":
 				vals = append(vals, int64(int32(u)))
 			case "float":
-				vals = append(vals, math.Float32frombits(u))
+				f := float64(math.Float32frombits(u))
+				if math.IsNaN(f) || math.IsInf(f, 0) {
+					vals = append(vals, strconv.FormatFloat(f, 'g', -1, 32))
+				} else {
+					vals = append(vals, float32(f))
+				}
 			default:
 				vals = append(vals, uint64(u))
 			}
@@ -241,7 +311,12 @@ func decodePackedProtoField(schema *GRPCProtoSchema, def ProtoFieldDef, raw []by
 			case "sfixed64":
 				vals = append(vals, int64(u))
 			case "double":
-				vals = append(vals, math.Float64frombits(u))
+				f := math.Float64frombits(u)
+				if math.IsNaN(f) || math.IsInf(f, 0) {
+					vals = append(vals, strconv.FormatFloat(f, 'g', -1, 64))
+				} else {
+					vals = append(vals, f)
+				}
 			default:
 				vals = append(vals, u)
 			}
@@ -296,6 +371,40 @@ func decodeProtoMsgWithSchema(schema *GRPCProtoSchema, msg ProtoMessageDef, raw 
 		key := fmt.Sprintf("field_%d", wf.FieldNumber)
 		if hasDef {
 			key = def.Name
+		}
+		if hasDef && def.MapKey != "" && def.MapValue != "" && wf.WireType == "bytes" {
+			entryRaw, berr := base64.StdEncoding.DecodeString(wf.Base64)
+			if berr == nil {
+				entryMsg := ProtoMessageDef{
+					Name: def.Name + "Entry",
+					Fields: []ProtoFieldDef{
+						{Name: "key", Type: def.MapKey, Number: 1},
+						{Name: "value", Type: def.MapValue, Number: 2},
+					},
+				}
+				if decEntry, derr := decodeProtoMsgWithSchema(schema, entryMsg, entryRaw, depth+1); derr == nil {
+					var mk string
+					if kv, exists := decEntry["key"]; exists {
+						mk = fmt.Sprint(kv)
+					} else {
+						switch f := def.MapKey; f {
+						case "bool":
+							mk = "false"
+						case "int32", "int64", "sint32", "sint64", "sfixed32", "sfixed64", "uint32", "uint64", "fixed32", "fixed64":
+							mk = "0"
+						default:
+							mk = ""
+						}
+					}
+					existing, _ := out[key].(map[string]any)
+					if existing == nil {
+						existing = make(map[string]any)
+					}
+					existing[mk] = decEntry["value"]
+					out[key] = existing
+					continue
+				}
+			}
 		}
 		if hasDef && def.Repeated && wf.WireType == "bytes" {
 			if rawPacked, berr := base64.StdEncoding.DecodeString(wf.Base64); berr == nil {

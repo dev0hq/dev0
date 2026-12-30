@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -151,11 +152,19 @@ func (m *Manager) SFTPUploadLocalFileWithProgress(
 		if oerr != nil {
 			return oerr
 		}
+		var closeOutOnce sync.Once
+		var clErr error
+		closeOut := func() error {
+			closeOutOnce.Do(func() { clErr = out.Close() })
+			return clErr
+		}
 		copyDone := make(chan struct{})
+		watcherDone := make(chan struct{})
 		go func() {
+			defer close(watcherDone)
 			select {
 			case <-ctx.Done():
-				_ = out.Close()
+				_ = closeOut()
 			case <-copyDone:
 			}
 		}()
@@ -165,7 +174,8 @@ func (m *Manager) SFTPUploadLocalFileWithProgress(
 		pw := newTransferProgressWriter(ctx, out, info.Size(), maxSFTPTransferBytes, onProgress)
 		written, cerr := io.Copy(pw, in)
 		close(copyDone)
-		clErr := out.Close()
+		<-watcherDone
+		_ = closeOut()
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			_ = sc.Remove(tmpPath)
 			return ctxErr
@@ -237,7 +247,11 @@ func (m *Manager) SFTPDownloadToLocalFileWithProgress(
 		if oerr != nil {
 			return oerr
 		}
-		defer func() { _ = in.Close() }()
+		var closeInOnce sync.Once
+		closeIn := func() {
+			closeInOnce.Do(func() { _ = in.Close() })
+		}
+		defer closeIn()
 
 		tmp, terr := os.CreateTemp(filepath.Dir(localPath), ".dev0-dl-*.tmp")
 		if terr != nil {
@@ -252,10 +266,12 @@ func (m *Manager) SFTPDownloadToLocalFileWithProgress(
 		}()
 
 		copyDone := make(chan struct{})
+		watcherDone := make(chan struct{})
 		go func() {
+			defer close(watcherDone)
 			select {
 			case <-ctx.Done():
-				_ = in.Close()
+				closeIn()
 			case <-copyDone:
 			}
 		}()
@@ -265,6 +281,7 @@ func (m *Manager) SFTPDownloadToLocalFileWithProgress(
 		pw := newTransferProgressWriter(ctx, tmp, info.Size(), maxSFTPTransferBytes, onProgress)
 		written, cerr := io.Copy(pw, in)
 		close(copyDone)
+		<-watcherDone
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			_ = tmp.Close()
 			return ctxErr

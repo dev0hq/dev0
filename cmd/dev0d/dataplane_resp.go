@@ -22,6 +22,7 @@ import (
 
 const (
 	streamEventQueueCap = 256
+	maxRESPLineBytes    = 64 << 10
 	maxRESPBulkBytes    = 128 << 10
 	maxRESPArrayItems   = 4096
 	redisPoolIdleTTL    = 2 * time.Minute
@@ -56,12 +57,18 @@ var (
 
 type respDialFunc func(ctx context.Context, sshHostID, network, addr string) (net.Conn, error)
 
+type respReplyError struct {
+	msg string
+}
+
+func (e *respReplyError) Error() string { return e.msg }
+
 type pooledRESPConn struct {
 	cfgHash  string
 	mu       sync.Mutex
 	conn     net.Conn
 	r        *bufio.Reader
-	lastUsed time.Time
+	lastUsed atomic.Int64 // UnixNano
 }
 
 func (p *pooledRESPConn) closeLocked() {
@@ -147,11 +154,33 @@ func writeRESPCommand(w io.Writer, args []string) error {
 	return err
 }
 
+func readRESPLine(r *bufio.Reader, maxBytes int) (string, error) {
+	var buf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(buf)+len(frag) > maxBytes {
+			return "", errors.New("RESP line exceeds maximum length")
+		}
+		if err == nil {
+			if len(buf) == 0 {
+				return string(frag), nil
+			}
+			buf = append(buf, frag...)
+			return string(buf), nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			buf = append(buf, frag...)
+			continue
+		}
+		return "", err
+	}
+}
+
 func readRESPValue(r *bufio.Reader, depth int) (any, error) {
 	if depth > 8 {
 		return nil, errors.New("RESP nesting limit exceeded")
 	}
-	line, err := r.ReadString('\n')
+	line, err := readRESPLine(r, maxRESPLineBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +193,9 @@ func readRESPValue(r *bufio.Reader, depth int) (any, error) {
 	case '+':
 		return body, nil
 	case '-':
+		if depth == 0 {
+			return nil, &respReplyError{msg: body}
+		}
 		return nil, errors.New(body)
 	case ':':
 		return strconv.ParseInt(body, 10, 64)
@@ -284,8 +316,8 @@ func (e *dev0DataPlaneExecutor) acquireRESP(ctx context.Context, conn store.DBCo
 	cfgHash := hashRESPConfig(conn, password)
 	e.mu.Lock()
 	if p, ok := e.redisPools[conn.ID]; ok {
-		if p.cfgHash == cfgHash && time.Since(p.lastUsed) < redisPoolIdleTTL {
-			p.lastUsed = time.Now()
+		if p.cfgHash == cfgHash && time.Since(time.Unix(0, p.lastUsed.Load())) < redisPoolIdleTTL {
+			p.lastUsed.Store(time.Now().UnixNano())
 			e.mu.Unlock()
 			return p, nil
 		}
@@ -296,10 +328,10 @@ func (e *dev0DataPlaneExecutor) acquireRESP(ctx context.Context, conn store.DBCo
 	}
 	for len(e.redisPools) >= maxDev0dRedisPools {
 		var oldID string
-		var oldAt time.Time
+		var oldAt int64
 		for k, v := range e.redisPools {
-			if oldID == "" || v.lastUsed.Before(oldAt) {
-				oldID, oldAt = k, v.lastUsed
+			if vAt := v.lastUsed.Load(); oldID == "" || vAt < oldAt {
+				oldID, oldAt = k, vAt
 			}
 		}
 		if p := e.redisPools[oldID]; p != nil {
@@ -315,10 +347,11 @@ func (e *dev0DataPlaneExecutor) acquireRESP(ctx context.Context, conn store.DBCo
 	if err != nil {
 		return nil, err
 	}
-	fresh := &pooledRESPConn{cfgHash: cfgHash, conn: c, r: r, lastUsed: time.Now()}
+	fresh := &pooledRESPConn{cfgHash: cfgHash, conn: c, r: r}
+	fresh.lastUsed.Store(time.Now().UnixNano())
 	e.mu.Lock()
 	if winner, ok := e.redisPools[conn.ID]; ok && winner.cfgHash == cfgHash {
-		winner.lastUsed = time.Now()
+		winner.lastUsed.Store(time.Now().UnixNano())
 		e.mu.Unlock()
 		_ = c.Close()
 		return winner, nil

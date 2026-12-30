@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/config"
@@ -480,4 +481,29 @@ func EvictDaemonDataPlanePool(ctx context.Context, endpoint, poolID string, forc
 		Evicted bool `json:"evicted"`
 	}](ctx, endpoint, "dataplane.pool.evict", map[string]any{"poolId": strings.TrimSpace(poolID), "force": force})
 	return ack.Evicted, err
+}
+
+// shouldFallbackDataPlaneErr reports whether a dev0d data-plane RPC error indicates the
+// daemon is unreachable, shutting down, older, or does not currently own the data plane,
+// allowing transparent fallback to in-process execution. Application/query/guard errors
+// return false so they are surfaced directly to the caller.
+func shouldFallbackDataPlaneErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, daemon.ErrDataPlaneNotOwned) {
+		return true
+	}
+	var ipcErr *daemon.IPCError
+	if errors.As(err, &ipcErr) {
+		return ipcErr.Code == daemon.ErrCodeMethodNotFound ||
+			ipcErr.Code == daemon.ErrCodeShutdown ||
+			strings.Contains(ipcErr.Message, daemon.ErrDataPlaneNotOwned.Error()) ||
+			strings.Contains(ipcErr.Message, "data plane executor unavailable")
+	}
+	// Dial / transport errors fall back cleanly to in-process execution.
+	msg := err.Error()
+	return !strings.Contains(msg, "blocked by") &&
+		!strings.Contains(msg, "requires explicit confirmation") &&
+		!strings.Contains(msg, "read-only lock")
 }

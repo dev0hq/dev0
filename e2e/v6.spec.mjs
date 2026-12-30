@@ -399,7 +399,7 @@ test.describe('dev0 v6.0.0 feature matrix & screenshots', () => {
     await page.getByText('billing.test').first().click();
     const overlaysRegion = page.getByRole('region', { name: 'Workspace overlays' });
     await expect(overlaysRegion).toBeVisible();
-    await expect(overlaysRegion.getByText('Overlays (.dev0.json v5)')).toBeVisible();
+    await expect(overlaysRegion.getByText('Overlays (.dev0.json v10)')).toBeVisible();
     await expect(overlaysRegion.getByText('prod', { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: 'Bundle' }).click();

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { UiButton } from '../../components/ui';
-  import { httpGrpcApi, type GRPCProtoSchemaSummary } from './httpGrpcApi';
+  import { buildProtoSampleJSON, httpGrpcApi, type GRPCProtoSchemaSummary } from './httpGrpcApi';
 
   interface Props {
     protoSchema: string;
@@ -13,6 +13,7 @@
     onOutputTypeChange: (next: string) => void;
     onStreamModeChange: (next: boolean) => void;
     onMaxMessagesChange: (next: number) => void;
+    onSamplePayload?: (json: string) => void;
     onSelectMethod?: (
       svc: string,
       method: string,
@@ -88,6 +89,15 @@
     <UiButton size="sm" variant="default" disabled={parsing || !p.protoSchema.trim()} onclick={() => void parseProto()}>
       Parse .proto
     </UiButton>
+    {#if summary && p.inputType && p.onSamplePayload}
+      <UiButton
+        size="sm"
+        variant="ghost"
+        onclick={() => p.onSamplePayload?.(buildProtoSampleJSON(summary!, p.inputType))}
+      >
+        Sample JSON
+      </UiButton>
+    {/if}
   </div>
   <textarea
     class="ui-input mono proto-src"

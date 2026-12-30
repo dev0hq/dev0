@@ -1,7 +1,10 @@
+import * as wailsDb from '../../../bindings/github.com/dev0hq/dev0/internal/app/dbapi';
+import * as wailsLogs from '../../../bindings/github.com/dev0hq/dev0/internal/app/logsapi';
 import * as wailsPlugins from '../../../bindings/github.com/dev0hq/dev0/internal/app/pluginsapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wplugins from '../../../bindings/github.com/dev0hq/dev0/internal/plugins/models';
 import { invoke } from '../../lib/invoke';
+import type { LogEntry } from '../../lib/types';
 
 export type PluginPack = wplugins.Pack;
 export interface PackLoadError {
@@ -24,6 +27,8 @@ export type PluginApproval = wapp.PluginApproval;
 export type PluginStatus = wplugins.PluginStatus;
 export type PluginTabInfo = wapp.PluginTabInfo;
 export type PluginMCPToolInfo = wapp.PluginMCPToolInfo;
+export type DBQueryStreamChunk = wplugins.DBQueryStreamChunk;
+export type PluginDBStreamResult = wapp.PluginDBStreamResult;
 
 export interface RegistryEntry {
   id: string;
@@ -61,6 +66,7 @@ export interface RegistryBookmark {
   id: string;
   name: string;
   url: string;
+  publicKey?: string;
   official?: boolean;
   createdAt?: string;
 }
@@ -163,6 +169,24 @@ export const pluginsApi = {
     ),
   queryPluginDB: (pluginID: string, query: string) =>
     invoke<unknown>('PluginsAPI', 'QueryPluginDB', () => wailsPlugins.QueryPluginDB(pluginID, query)),
+  streamDBQueryViaPlugin: (
+    pluginID: string,
+    connID: string,
+    sqlText: string,
+    batchSize = 250,
+    maxRows = 5000,
+    confirmProd = false,
+  ) =>
+    invoke<PluginDBStreamResult>('DBAPI', 'StreamDBQueryViaPlugin', () =>
+      wailsDb.StreamDBQueryViaPlugin(pluginID, connID, sqlText, batchSize, maxRows, confirmProd),
+    ),
+  parseLogsWithPlugin: (pluginID: string, source: string, lines: string[]) =>
+    invoke<LogEntry[]>(
+      'LogsAPI',
+      'ParseLogsWithPlugin',
+      () => wailsLogs.ParseLogsWithPlugin(pluginID, source, lines) as unknown as Promise<LogEntry[]>,
+      () => [],
+    ),
   proxyPluginLoopbackHTTP: (pluginID: string, method: string, rawURL: string, body: string) =>
     invoke<LoopbackHTTPResponse>('PluginsAPI', 'ProxyPluginLoopbackHTTP', () =>
       wailsPlugins.ProxyPluginLoopbackHTTP(pluginID, method, rawURL, body),

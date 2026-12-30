@@ -3,9 +3,7 @@ package daemon
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -87,23 +85,6 @@ func newMCPSessionStore(ttl time.Duration) *mcpSessionStore {
 		ttl:      ttl,
 		sessions: make(map[string]*mcpSession),
 	}
-}
-
-func negotiateMCPProtocolVersion(rawParams json.RawMessage) string {
-	var p struct {
-		ProtocolVersion string `json:"protocolVersion"`
-	}
-	if len(rawParams) > 0 && json.Unmarshal(rawParams, &p) == nil {
-		switch strings.TrimSpace(p.ProtocolVersion) {
-		case MCPProtocolVersionLegacy:
-			return MCPProtocolVersionLegacy
-		case MCPProtocolVersionV4:
-			return MCPProtocolVersionV4
-		case MCPProtocolVersionV5:
-			return MCPProtocolVersionV5
-		}
-	}
-	return MCPProtocolVersionV5
 }
 
 func generateMCPSessionID() (string, error) {
@@ -264,30 +245,6 @@ func (s *mcpSessionStore) count() int {
 	return n
 }
 
-func wantsSSEResponse(accept string) bool {
-	return mcpcore.WantsSSEResponse(accept)
-}
-
-func writeHubSSEMessage(w http.ResponseWriter, v any) error {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		return errors.New("streaming unsupported")
-	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	frame := mcpcore.FormatSSEMessage(mcpcore.SSEEvent{Event: "message", Data: raw})
-	if _, err := w.Write(frame); err != nil {
-		return err
-	}
-	flusher.Flush()
-	return nil
-}
-
 // SetOwned updates whether dev0d owns the MCP Hub live (used by daemon.config.reload).
 // Toggling ownership off while running stops the hub cleanly and denies pending approvals.
 func (m *MCPHubV3) SetOwned(own bool) {
@@ -401,17 +358,4 @@ func (m *MCPHubV3) subscribeNotifyForSession(sessionID string) (<-chan mcpHubNot
 			m.closeSubByID(sessionID, id)
 		})
 	}, nil
-}
-
-func (m *MCPHubV3) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
-	sessID := strings.TrimSpace(r.Header.Get(MCPSessionHeader))
-	if sessID == "" {
-		http.Error(w, "missing "+MCPSessionHeader+" header", http.StatusBadRequest)
-		return
-	}
-	if !m.ensureSessions().delete(sessID) {
-		http.Error(w, "session not found", http.StatusNotFound)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

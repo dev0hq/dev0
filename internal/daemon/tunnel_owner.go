@@ -259,6 +259,11 @@ func (t *TunnelOwner) Up(ctx context.Context, req TunnelUpRequest) (TunnelRecord
 	t.mu.Lock()
 	if _, exists := t.tunnels[rec.ID]; !exists && len(t.tunnels) >= maxOwnedTunnels {
 		t.mu.Unlock()
+		if hook != nil {
+			rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = hook.Down(rbCtx, rec.ID)
+			rbCancel()
+		}
 		return TunnelRecord{}, fmt.Errorf("tunnel registry full (max %d)", maxOwnedTunnels)
 	}
 	t.tunnels[rec.ID] = rec

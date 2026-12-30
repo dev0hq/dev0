@@ -37,6 +37,10 @@ updateFile('frontend/src/lib/version.ts', (s) =>
   s.replace(/^(export const FALLBACK_APP_VERSION = ')[^']+(';)/m, `$1${rawVersion}$2`),
 );
 
+updateFile('frontend/package.json', (s) =>
+  s.replace(/^(\s*"version":\s*")[^"]+(")/m, `$1${rawVersion}$2`),
+);
+
 updateFile('build/windows/info.json', (s) =>
   s
     .replace(/("file_version":\s*")[^"]+(")/, `$1${coreMatch[0]}$2`)

@@ -137,6 +137,18 @@ func ScanVersions(runtimesDir string, extraDirs []string) []PHPVersion {
 		{`C:\xampp\php`, "xampp"},
 		{`D:\xampp\php`, "xampp"},
 	}
+	for _, root := range homebrewOptRoots() {
+		globs = append(globs,
+			struct {
+				pattern string
+				source  string
+			}{pattern: filepath.Join(root, "php*", "bin"), source: "homebrew"},
+			struct {
+				pattern string
+				source  string
+			}{pattern: filepath.Join(root, "php*"), source: "homebrew"},
+		)
+	}
 	for _, g := range globs {
 		if matches, err := filepath.Glob(g.pattern); err == nil {
 			for _, m := range matches {
@@ -168,7 +180,12 @@ func ScanVersions(runtimesDir string, extraDirs []string) []PHPVersion {
 			continue
 		}
 		seen[key] = struct{}{}
-		cgiExe := firstExisting(filepath.Join(clean, "php-cgi.exe"), filepath.Join(clean, "php-cgi"))
+		cgiExe := firstExisting(
+			filepath.Join(clean, "php-cgi.exe"),
+			filepath.Join(clean, "php-cgi"),
+			filepath.Join(clean, "php-fpm"),
+			filepath.Join(filepath.Dir(clean), "sbin", "php-fpm"),
+		)
 		iniPath := filepath.Join(clean, "php.ini")
 		if _, err := os.Stat(iniPath); err != nil {
 			if _, err2 := os.Stat(filepath.Join(clean, "php.ini-development")); err2 == nil {
@@ -517,7 +534,24 @@ func detectVersionLabel(dir string) string {
 	if m := verFromStr.FindString(base); m != "" {
 		return m
 	}
+	if strings.EqualFold(base, "bin") || strings.EqualFold(base, "sbin") {
+		if m := verFromStr.FindString(filepath.Base(filepath.Dir(dir))); m != "" {
+			return m
+		}
+	}
 	return "auto"
+}
+
+func homebrewOptRoots() []string {
+	roots := []string{
+		"/opt/homebrew/opt",
+		"/usr/local/opt",
+		"/home/linuxbrew/.linuxbrew/opt",
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		roots = append(roots, filepath.Join(home, ".linuxbrew", "opt"))
+	}
+	return roots
 }
 
 func compareVersionsDesc(a, b string) bool {

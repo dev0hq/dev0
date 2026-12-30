@@ -3,9 +3,12 @@ package main
 import (
 	"crypto"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/sha512"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -17,19 +20,33 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
 // manifestSchemaVersion matches Wails v3.1.0 pkg/updater/providers/endpoint.
 const manifestSchemaVersion = 1
 
 type updateManifest struct {
-	SchemaVersion int              `json:"schemaVersion"`
-	Version       string           `json:"version"`
-	Channel       string           `json:"channel,omitempty"`
-	Name          string           `json:"name,omitempty"`
-	Notes         string           `json:"notes,omitempty"`
-	PublishedAt   string           `json:"publishedAt"`
-	Artifacts     []manifestObject `json:"artifacts"`
+	SchemaVersion int               `json:"schemaVersion"`
+	Version       string            `json:"version"`
+	Channel       string            `json:"channel,omitempty"`
+	Name          string            `json:"name,omitempty"`
+	Notes         string            `json:"notes,omitempty"`
+	PublishedAt   string            `json:"publishedAt"`
+	Artifacts     []manifestObject  `json:"artifacts"`
+	Metadata      *manifestMetadata `json:"metadata,omitempty"`
+}
+
+type manifestMetadata struct {
+	CoUpdate []coUpdatePair `json:"coUpdate,omitempty"`
+}
+
+type coUpdatePair struct {
+	Platform string         `json:"platform"`
+	Arch     string         `json:"arch"`
+	App      manifestObject `json:"app"`
+	Daemon   manifestObject `json:"daemon"`
 }
 
 type manifestObject struct {
@@ -43,10 +60,12 @@ type manifestObject struct {
 	Digest        string `json:"digest,omitempty"`
 	SignatureAlgo string `json:"signatureAlgo,omitempty"`
 	Signature     string `json:"signature,omitempty"`
+	SHA256        string `json:"sha256,omitempty"`
 }
 
 var (
 	semverRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
+	sha256Re = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 	platformPatterns = []struct {
 		goos string
@@ -330,43 +349,125 @@ func verifyManifest(m *updateManifest, dir string, pub ed25519.PublicKey) error 
 		return errors.New("invalid Ed25519 public key")
 	}
 	for _, a := range m.Artifacts {
-		name := a.Filename
-		if name == "" {
-			name = filenameFromURL(a.URL)
+		if err := verifyArtifactObject(a, dir, pub); err != nil {
+			return err
 		}
-		if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
-			return fmt.Errorf("invalid artifact filename %q", name)
-		}
-		if a.DigestAlgo != "sha512" {
-			return fmt.Errorf("%s: unsupported digestAlgo %q (expected sha512)", name, a.DigestAlgo)
-		}
-		if a.SignatureAlgo != "ed25519ph" {
-			return fmt.Errorf("%s: unsupported signatureAlgo %q (expected ed25519ph)", name, a.SignatureAlgo)
-		}
-		wantDigest, err := decodeBase64(a.Digest)
-		if err != nil {
-			return fmt.Errorf("%s: invalid base64 digest: %w", name, err)
-		}
-		sig, err := decodeBase64(a.Signature)
-		if err != nil {
-			return fmt.Errorf("%s: invalid base64 signature: %w", name, err)
-		}
-		path := filepath.Join(dir, name)
-		gotDigest, size, err := sha512File(path)
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		if a.Size > 0 && size != a.Size {
-			return fmt.Errorf("%s: size mismatch (got %d, want %d)", name, size, a.Size)
-		}
-		if string(gotDigest) != string(wantDigest) {
-			return fmt.Errorf("%s: sha512 digest mismatch", name)
-		}
-		if err := ed25519.VerifyWithOptions(pub, gotDigest, sig, &ed25519.Options{Hash: crypto.SHA512}); err != nil {
-			return fmt.Errorf("%s: ed25519ph signature verification failed: %w", name, err)
+	}
+	if m.Metadata != nil && len(m.Metadata.CoUpdate) > 0 {
+		if err := verifyCoUpdateEntries(m, dir, pub); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func verifyArtifactObject(a manifestObject, dir string, pub ed25519.PublicKey) error {
+	name := a.Filename
+	if name == "" {
+		name = filenameFromURL(a.URL)
+	}
+	if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("invalid artifact filename %q", name)
+	}
+	if a.DigestAlgo != "sha512" {
+		return fmt.Errorf("%s: unsupported digestAlgo %q (expected sha512)", name, a.DigestAlgo)
+	}
+	if a.SignatureAlgo != "ed25519ph" {
+		return fmt.Errorf("%s: unsupported signatureAlgo %q (expected ed25519ph)", name, a.SignatureAlgo)
+	}
+	wantDigest, err := decodeBase64(a.Digest)
+	if err != nil {
+		return fmt.Errorf("%s: invalid base64 digest: %w", name, err)
+	}
+	sig, err := decodeBase64(a.Signature)
+	if err != nil {
+		return fmt.Errorf("%s: invalid base64 signature: %w", name, err)
+	}
+	path := filepath.Join(dir, name)
+	gotDigest, gotSHA256, size, err := hashFile(path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if a.Size > 0 && size != a.Size {
+		return fmt.Errorf("%s: size mismatch (got %d, want %d)", name, size, a.Size)
+	}
+	if subtle.ConstantTimeCompare(gotDigest, wantDigest) != 1 {
+		return fmt.Errorf("%s: sha512 digest mismatch", name)
+	}
+	if err := ed25519.VerifyWithOptions(pub, gotDigest, sig, &ed25519.Options{Hash: crypto.SHA512}); err != nil {
+		return fmt.Errorf("%s: ed25519ph signature verification failed: %w", name, err)
+	}
+	if a.SHA256 != "" {
+		wantSHA256 := strings.ToLower(strings.TrimSpace(a.SHA256))
+		if !sha256Re.MatchString(wantSHA256) {
+			return fmt.Errorf("%s: invalid sha256 digest format", name)
+		}
+		if subtle.ConstantTimeCompare([]byte(gotSHA256), []byte(wantSHA256)) != 1 {
+			return fmt.Errorf("%s: sha256 digest mismatch (got %s, want %s)", name, gotSHA256, wantSHA256)
+		}
+	}
+	return nil
+}
+
+func verifyCoUpdateEntries(m *updateManifest, dir string, pub ed25519.PublicKey) error {
+	appByKey := make(map[string]manifestObject, len(m.Artifacts))
+	for _, a := range m.Artifacts {
+		appByKey[a.Platform+"/"+a.Arch] = a
+	}
+	seen := make(map[string]bool, len(m.Metadata.CoUpdate))
+	for _, pair := range m.Metadata.CoUpdate {
+		if strings.TrimSpace(pair.Platform) == "" || strings.TrimSpace(pair.Arch) == "" {
+			return errors.New("coUpdate pair missing platform or arch")
+		}
+		key := pair.Platform + "/" + pair.Arch
+		if seen[key] {
+			return fmt.Errorf("duplicate coUpdate pair for %s", key)
+		}
+		seen[key] = true
+		if pair.App.Platform != pair.Platform || pair.App.Arch != pair.Arch {
+			return fmt.Errorf("coUpdate %s: app platform/arch (%s/%s) mismatch", key, pair.App.Platform, pair.App.Arch)
+		}
+		if pair.Daemon.Platform != pair.Platform || pair.Daemon.Arch != pair.Arch {
+			return fmt.Errorf("coUpdate %s: daemon platform/arch (%s/%s) mismatch", key, pair.Daemon.Platform, pair.Daemon.Arch)
+		}
+		if !sha256Re.MatchString(strings.TrimSpace(pair.App.SHA256)) {
+			return fmt.Errorf("coUpdate %s: app missing valid 64-hex sha256 digest", key)
+		}
+		if !sha256Re.MatchString(strings.TrimSpace(pair.Daemon.SHA256)) {
+			return fmt.Errorf("coUpdate %s: daemon missing valid 64-hex sha256 digest", key)
+		}
+		top, ok := appByKey[key]
+		if !ok {
+			return fmt.Errorf("coUpdate %s: no matching top-level app artifact", key)
+		}
+		if pair.App.Filename != top.Filename || pair.App.URL != top.URL || pair.App.Size != top.Size ||
+			pair.App.DigestAlgo != top.DigestAlgo || pair.App.Digest != top.Digest ||
+			pair.App.SignatureAlgo != top.SignatureAlgo || pair.App.Signature != top.Signature {
+			return fmt.Errorf("coUpdate %s: app entry does not match top-level artifact", key)
+		}
+		if err := verifyArtifactObject(pair.App, dir, pub); err != nil {
+			return fmt.Errorf("coUpdate %s app: %w", key, err)
+		}
+		if err := verifyArtifactObject(pair.Daemon, dir, pub); err != nil {
+			return fmt.Errorf("coUpdate %s daemon: %w", key, err)
+		}
+	}
+	return nil
+}
+
+func hashFile(path string) ([]byte, string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	defer f.Close()
+	h512 := sha512.New()
+	h256 := sha256.New()
+	n, err := io.Copy(io.MultiWriter(h512, h256), f)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	return h512.Sum(nil), hex.EncodeToString(h256.Sum(nil)), n, nil
 }
 
 func sha512File(path string) ([]byte, int64, error) {
@@ -486,31 +587,5 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 			return err
 		}
 	}
-	tmp, err := os.CreateTemp(dir, ".sign-update-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	success := false
-	defer func() {
-		if !success {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	success = true
-	return nil
+	return fsutil.WriteAtomicTemp(dir, ".sign-update-*.tmp", path, data, mode)
 }

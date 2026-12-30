@@ -550,6 +550,12 @@ export function createTerminalState(deps: TerminalStateDeps) {
     get historyError() {
       return runner.historyError;
     },
+    get historyPreview() {
+      return runner.historyPreview;
+    },
+    get historyPreviewLoading() {
+      return runner.historyPreviewLoading;
+    },
     get confirmState() {
       return confirmState;
     },
@@ -588,6 +594,7 @@ export function createTerminalState(deps: TerminalStateDeps) {
     handleShellChange,
     browseWorkDir,
     loadHistory: runner.loadHistory,
+    toggleHistoryPreview: runner.toggleHistoryPreview,
     selectRunnerHistoryItem: runner.selectHistoryItem,
     sendHistoryToPTY: (item: ExecResult, execute: boolean) => dispatchToPTY(item.command, { execute }),
     runCmd: runner.runCmd,

@@ -238,7 +238,7 @@ func TestCLIConfigValidate(t *testing.T) {
 				t.Fatalf("v%d expected error, got ok=%v err=%v", tc.ver, ok, err)
 			}
 			report := res.(CLIConfigValidationReport)
-			if report.Valid || report.SchemaVersion != tc.ver || !strings.Contains(report.Error, "upgrade via v9.x") {
+			if report.Valid || report.SchemaVersion != tc.ver || !strings.Contains(report.Error, "upgrade via v10.x") {
 				t.Fatalf("v%d unexpected report: %+v", tc.ver, report)
 			}
 		})
@@ -250,10 +250,10 @@ func TestCLIConfigValidate(t *testing.T) {
 		wantVer     int
 		wantMigrate bool
 	}{
-		{"valid v6 needs migrate", `{"schemaVersion":6,"ui":{"theme":"dark"}}`, 6, true},
 		{"valid v7 needs migrate", `{"schemaVersion":7,"ui":{"theme":"dark"}}`, 7, true},
 		{"valid v8 needs migrate", `{"schemaVersion":8,"ui":{"theme":"dark"}}`, 8, true},
-		{"valid v9 current", `{"schemaVersion":9,"ui":{"theme":"dark"}}`, 9, false},
+		{"valid v9 needs migrate", `{"schemaVersion":9,"ui":{"theme":"dark"}}`, 9, true},
+		{"valid v10 current", `{"schemaVersion":10,"ui":{"theme":"dark"}}`, 10, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newCLITestApp(t)

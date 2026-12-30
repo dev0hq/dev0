@@ -1,6 +1,12 @@
 <script lang="ts">
-  import { UiButton, UiDropdownMenu, UiStatusDot, type UiMenuItem } from '../../components/ui';
+  import { UiButton, UiDropdownMenu, UiStatusDot } from '../../components/ui';
   import type { WorkspaceInspection, WorkspaceVaultStatus } from './api';
+  import {
+    buildWorkspaceOverflowItems,
+    getWorkspacePrimaryAction,
+    getWorkspaceTrustMeta,
+    shortHash,
+  } from './workspaceDetailHelpers';
 
   interface Props {
     inspection: WorkspaceInspection;
@@ -28,142 +34,18 @@
     onOpenVault,
   }: Props = $props();
 
-  const trustTone = $derived<'ok' | 'warn' | 'err' | 'off'>(
-    !inspection.hasManifest
-      ? 'off'
-      : inspection.trust.trusted
-        ? 'ok'
-        : inspection.trust.approvedSha256
-          ? 'err'
-          : 'warn',
+  const trustMeta = $derived(getWorkspaceTrustMeta(inspection));
+  const primaryAction = $derived(
+    getWorkspacePrimaryAction(inspection, isActive, hasOtherActive, busyAction, onLifecycle, onConfirm),
   );
-
-  const trustLabel = $derived(
-    !inspection.hasManifest
-      ? 'No manifest'
-      : inspection.trust.trusted
-        ? 'Trusted'
-        : inspection.trust.approvedSha256
-          ? 'Digest changed'
-          : 'Untrusted',
+  const overflowItems = $derived(
+    buildWorkspaceOverflowItems(inspection, isActive, busyAction, {
+      onLifecycle,
+      onConfirm,
+      onGenerateLock,
+      onOpenVault,
+    }),
   );
-
-  const trustBadgeClass = $derived(
-    !inspection.hasManifest
-      ? 'badge off'
-      : inspection.trust.trusted
-        ? 'badge ok'
-        : inspection.trust.approvedSha256
-          ? 'badge err'
-          : 'badge warn',
-  );
-
-  const primaryAction = $derived.by(() => {
-    if (!inspection.hasManifest) return null;
-    if (!inspection.trust.trusted) {
-      return {
-        label: 'Approve trust',
-        icon: 'shield',
-        loading: busyAction === 'trust',
-        run: () => onConfirm('trust'),
-      };
-    }
-    if (isActive) {
-      return {
-        label: 'Down',
-        icon: 'stop',
-        loading: busyAction === 'down',
-        run: () => onLifecycle('down'),
-      };
-    }
-    if (hasOtherActive) {
-      return {
-        label: 'Switch',
-        icon: 'layers',
-        loading: busyAction === 'switch',
-        run: () => onLifecycle('switch'),
-      };
-    }
-    return {
-      label: 'Up',
-      icon: 'play',
-      loading: busyAction === 'up',
-      run: () => onLifecycle('up'),
-    };
-  });
-
-  const overflowItems = $derived.by<UiMenuItem[]>(() => {
-    if (!inspection.hasManifest) return [];
-    const items: UiMenuItem[] = [
-      {
-        id: 'up',
-        label: 'Up',
-        icon: 'play',
-        disabled: Boolean(busyAction) || !inspection.trust.trusted,
-        onSelect: () => onLifecycle('up'),
-      },
-      {
-        id: 'switch',
-        label: 'Switch active',
-        icon: 'layers',
-        disabled: Boolean(busyAction) || !inspection.trust.trusted || isActive,
-        onSelect: () => onLifecycle('switch'),
-      },
-      {
-        id: 'down',
-        label: 'Down',
-        icon: 'stop',
-        disabled: Boolean(busyAction),
-        onSelect: () => onLifecycle('down'),
-      },
-      { kind: 'separator', id: 'sep-lock' },
-      {
-        id: 'lock',
-        label: 'Generate .dev0.lock',
-        icon: 'lock',
-        shortcut: 'L',
-        disabled: Boolean(busyAction),
-        onSelect: () => onGenerateLock(false),
-      },
-      {
-        id: 'lock-portable',
-        label: 'Generate portable lockfile',
-        icon: 'lock',
-        disabled: Boolean(busyAction),
-        onSelect: () => onGenerateLock(true),
-      },
-      {
-        id: 'vault',
-        label: 'Vault (.dev0.vault)…',
-        icon: 'key',
-        disabled: Boolean(busyAction),
-        onSelect: onOpenVault,
-      },
-    ];
-    if (inspection.needsMigration) {
-      items.push({
-        id: 'migrate',
-        label: 'Migrate v3 → v4',
-        icon: 'refresh',
-        disabled: Boolean(busyAction),
-        onSelect: () => onConfirm('migrate'),
-      });
-    }
-    if (inspection.trust.approvedSha256 || inspection.trust.trusted) {
-      items.push(
-        { kind: 'separator', id: 'sep-danger' },
-        {
-          id: 'revoke',
-          label: 'Revoke trust',
-          icon: 'shield',
-          danger: true,
-          disabled: Boolean(busyAction),
-          onSelect: () => onConfirm('revoke'),
-        },
-      );
-    }
-    return items;
-  });
 
   const runtimeEntries = $derived.by(() => {
     const rt = inspection.manifest?.runtimes;
@@ -180,19 +62,14 @@
   const hasVault = $derived(Boolean(vaultStatus?.vaultExists ?? inspection.vaultExists));
   const vaultBytes = $derived(vaultStatus?.sizeBytes ?? inspection.vaultSizeBytes ?? 0);
   const unsealedCount = $derived(vaultStatus?.unsealedKeys?.length ?? 0);
-
-  function shortHash(sha?: string): string {
-    if (!sha) return '—';
-    return sha.length > 16 ? `${sha.slice(0, 12)}…${sha.slice(-4)}` : sha;
-  }
 </script>
 
 <section class="ws-inspector">
   <header class="ws-head">
     <div class="ws-head-title">
-      <UiStatusDot tone={trustTone} />
+      <UiStatusDot tone={trustMeta.tone} />
       <h2 class="ws-title truncate">{inspection.manifest?.name || 'Workspace'}</h2>
-      <span class={trustBadgeClass}>{trustLabel}</span>
+      <span class={trustMeta.badgeClass}>{trustMeta.label}</span>
       {#if isActive}
         <span class="badge ok">Active</span>
       {/if}

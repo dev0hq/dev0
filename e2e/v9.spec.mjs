@@ -100,14 +100,14 @@ test.describe('dev0 v9.0.0 readiness smoke matrix', () => {
     await expect(page.getByRole('tab', { name: 'Snapshots' })).toBeVisible();
   });
 
-  test('renders v9 daemon shared data plane toggle and IPC v8 copy in Settings', async ({ page }) => {
+  test('renders v9 daemon shared data plane toggle and IPC v10 copy in Settings', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await installV9Runtime(page);
     await waitForAppBoot(page);
 
     await railButtonLocator(page, 'Settings').click();
     await expect(page.getByText('Host shared data plane in dev0d (opt-in)')).toBeVisible();
-    await expect(page.getByText(/IPC v8/).first()).toBeVisible();
+    await expect(page.getByText(/IPC v10/).first()).toBeVisible();
     await assertNoHorizontalOverflow(page, 'v9 daemon settings 1280x720');
   });
 

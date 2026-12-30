@@ -280,11 +280,14 @@
     mode={ts.mode}
     history={ts.history}
     historyError={ts.historyError}
+    showPreview={ts.historyPreview}
+    previewLoading={ts.historyPreviewLoading}
     collapsed={ts.mode === 'interactive' ? !showInteractiveHistory : runnerHistoryCollapsed}
     onToggleCollapsed={() => {
       if (ts.mode === 'interactive') showInteractiveHistory = false;
       else runnerHistoryCollapsed = true;
     }}
+    onTogglePreview={() => void ts.toggleHistoryPreview()}
     canSendToPTY={Boolean(ts.activeTab && ts.activeTab.status === 'connected')}
     onRetry={() => void ts.loadHistory()}
     onSelectRunnerItem={ts.selectRunnerHistoryItem}

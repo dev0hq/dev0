@@ -21,7 +21,24 @@ type cachedResp struct {
 	accountID string
 	etag      string
 	body      []byte
+	headers   http.Header
 	expiresAt time.Time
+}
+
+func cloneCachedPaginationHeaders(src http.Header) http.Header {
+	if len(src) == 0 {
+		return nil
+	}
+	var out http.Header
+	for _, name := range []string{"X-Next-Page", "Link", "X-Ms-Continuationtoken"} {
+		if val := strings.TrimSpace(src.Get(name)); val != "" {
+			if out == nil {
+				out = make(http.Header, 2)
+			}
+			out.Set(name, val)
+		}
+	}
+	return out
 }
 
 type boundedETagCache struct {
@@ -90,6 +107,7 @@ func (c *boundedETagCache) get(accountID, reqURL string) (cachedResp, bool) {
 		accountID: entry.accountID,
 		etag:      entry.etag,
 		body:      append([]byte(nil), entry.body...),
+		headers:   entry.headers.Clone(),
 		expiresAt: entry.expiresAt,
 	}, true
 }
@@ -110,7 +128,7 @@ func (c *boundedETagCache) touch(accountID, reqURL string) {
 	c.order.MoveToFront(el)
 }
 
-func (c *boundedETagCache) set(accountID, reqURL, etag string, body []byte) {
+func (c *boundedETagCache) set(accountID, reqURL, etag string, body []byte, hdrs ...http.Header) {
 	if etag == "" {
 		return
 	}
@@ -125,11 +143,16 @@ func (c *boundedETagCache) set(accountID, reqURL, etag string, body []byte) {
 	if len(body) > c.maxBytes || c.maxEntries <= 0 {
 		return
 	}
+	var cachedHdrs http.Header
+	if len(hdrs) > 0 {
+		cachedHdrs = cloneCachedPaginationHeaders(hdrs[0])
+	}
 	entry := &cachedResp{
 		key:       key,
 		accountID: accountID,
 		etag:      etag,
 		body:      append([]byte(nil), body...),
+		headers:   cachedHdrs,
 		expiresAt: now.Add(c.ttl),
 	}
 	el := c.order.PushFront(entry)
@@ -190,11 +213,16 @@ func tokenDigest(token string) string {
 }
 
 func doCachedGET(ctx context.Context, client *http.Client, accountID, reqURL string, headers map[string]string) ([]byte, error) {
+	body, _, err := doCachedGETWithHeaders(ctx, client, accountID, reqURL, headers)
+	return body, err
+}
+
+func doCachedGETWithHeaders(ctx context.Context, client *http.Client, accountID, reqURL string, headers map[string]string) ([]byte, http.Header, error) {
 	cached, hasCache := etagCache.get(accountID, reqURL)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
@@ -205,28 +233,29 @@ func doCachedGET(ctx context.Context, client *http.Client, accountID, reqURL str
 	resp, err := client.Do(req)
 	if err != nil {
 		if hasCache && cached.accountID == accountID && etagCache.now().Before(cached.expiresAt) {
-			return cached.body, nil
+			return cached.body, cached.headers.Clone(), nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotModified && hasCache && cached.accountID == accountID {
 		etagCache.touch(accountID, reqURL)
-		return cached.body, nil
+		return cached.body, cached.headers.Clone(), nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &httpStatusError{
+		return nil, nil, &httpStatusError{
 			StatusCode: resp.StatusCode,
 			Host:       req.Host,
 			Body:       store.Redact(string(body)),
 		}
 	}
+	clonedHdrs := cloneCachedPaginationHeaders(resp.Header)
 	if etag := resp.Header.Get("ETag"); etag != "" {
-		etagCache.set(accountID, reqURL, etag, body)
+		etagCache.set(accountID, reqURL, etag, body, clonedHdrs)
 	}
-	return body, nil
+	return body, clonedHdrs, nil
 }
