@@ -99,12 +99,12 @@ func hasTopLevelLimitWithMode(sql string, mode sqlScanMode) bool {
 }
 
 func validateQueryWithMode(trimmed string, mode sqlScanMode, readOnly, safeMode bool) (sqlScanFlags, error) {
-	stmts, unclosed, flags := scanAndSplitSQLWithMode(trimmed, mode)
+	stmts, unclosed, flags := parseASTStatementsWithMode(trimmed, mode, DialectSQLite)
 	if unclosed {
 		return flags, fmt.Errorf("blocked: SQL contains unterminated string literal or comment")
 	}
 	for _, st := range stmts {
-		if err := validateStatement(st.tokens, readOnly, safeMode); err != nil {
+		if err := evaluateASTStatement(st, readOnly, safeMode); err != nil {
 			return flags, err
 		}
 	}
@@ -212,7 +212,7 @@ func InjectPagination(sqlText string, limit, offset int) string {
 	return InjectPaginationForEngine("", sqlText, limit, offset)
 }
 
-// InjectPaginationForEngine applies dialect-aware pagination:
+// InjectPaginationForEngine applies dialect-aware pagination via the AST policy engine:
 // T-SQL OFFSET/FETCH for MSSQL, LIMIT/OFFSET for SQLite, MySQL, MariaDB, and PostgreSQL.
 func InjectPaginationForEngine(engine, sqlText string, limit, offset int) string {
 	if limit <= 0 {
@@ -226,31 +226,29 @@ func InjectPaginationForEngine(engine, sqlText string, limit, offset int) string
 	trimmed := strings.TrimRight(strings.TrimSpace(sqlText), ";")
 	dialect := NormalizeSQLDialect(engine)
 	mode := sqlScanModeForDialect(dialect)
-	verb := firstSQLVerbWithNesting(trimmed, mode.nestedComments)
-	switch verb {
-	case "SHOW", "PRAGMA", "EXPLAIN", "DESCRIBE", "DESC", "TABLE", "VALUES":
+	stmts, unclosed, _ := parseASTStatementsWithMode(trimmed, mode, dialect)
+	if unclosed || len(stmts) != 1 {
 		return sqlText
-	case "SELECT", "WITH":
-	default:
+	}
+	st := stmts[0]
+	if st.VerbQuoted || (st.Kind != StmtSelect && st.Kind != StmtWith) {
+		return sqlText
+	}
+	eligible, _ := evaluatePaginationEligibility(dialect, stmts, unclosed)
+	if !eligible {
+		if dialect == DialectMSSQL && (st.HasTop || st.HasOffset || st.HasFetch) {
+			return trimmed
+		}
+		if dialect != DialectMSSQL && st.HasLimit {
+			return trimmed
+		}
 		return sqlText
 	}
 	if dialect == DialectMSSQL {
-		if hasTopLevelMSSQLBound(trimmed) {
-			return trimmed
-		}
-		if stmts, unclosed, _ := scanAndSplitSQLWithMode(trimmed, mode); unclosed || len(stmts) > 1 {
-			return sqlText
-		}
-		if !hasTopLevelOrderBy(trimmed, mode) {
+		if !st.HasOrderBy {
 			return fmt.Sprintf("%s ORDER BY (SELECT NULL) OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", trimmed, offset, limit)
 		}
 		return fmt.Sprintf("%s OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", trimmed, offset, limit)
-	}
-	if hasTopLevelLimitWithMode(trimmed, mode) {
-		return trimmed
-	}
-	if stmts, unclosed, _ := scanAndSplitSQLWithMode(trimmed, mode); unclosed || len(stmts) > 1 {
-		return sqlText
 	}
 	return fmt.Sprintf("%s LIMIT %d OFFSET %d", trimmed, limit, offset)
 }
