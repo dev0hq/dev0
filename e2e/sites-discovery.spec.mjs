@@ -2,7 +2,6 @@ import { expect, test } from '@playwright/test';
 import {
   assertNoHorizontalOverflow,
   attachErrorCollectors,
-  installMockWailsRuntime,
   railButtonLocator,
   readBindingCallIds,
   waitForAppBoot,
@@ -21,16 +20,73 @@ async function installSitesRuntime(page, { sites = [] } = {}) {
 
   bind(shellIds, 'GetEnv', {});
   bind(sitesIds, 'ListSites', sites);
+  bind(sitesIds, 'ListWorktreeStacks', []);
+  bind(sitesIds, 'GitListBranches', []);
+  bind(sitesIds, 'GetPHPVersions', []);
+  bind(sitesIds, 'ListEditors', []);
+  bind(sitesIds, 'ReadSiteEnv', '');
   bind(svcIds, 'ListWatchers', []);
 
-  await installMockWailsRuntime(page, handlers, {
-    passthroughIds: new Set([shellIds.get('Bootstrap')].filter((v) => v !== undefined)),
+  const bootstrapId = shellIds.get('Bootstrap');
+  await page.route('**/wails/runtime', async (route) => {
+    let payload = {};
+    try {
+      payload = JSON.parse(route.request().postData() || '{}');
+    } catch {
+      payload = {};
+    }
+    const methodId = Number(payload.args?.methodID);
+    if (payload.object === 0 && methodId === bootstrapId) {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.sites = sites;
+      if (body.moduleData && typeof body.moduleData === 'object') {
+        body.moduleData.sites = sites;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+      return;
+    }
+    if (payload.object === 0 && handlers.has(methodId)) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(handlers.get(methodId)),
+      });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
+
+  await page.addInitScript(() => {
+    window.wails = { invoke: () => {} };
   });
 }
 
 const SAMPLE_SITES = [
-  { name: 'storefront', domain: 'storefront.test', path: 'C:\\www\\storefront', runtime: 'php', tlsEnabled: true },
-  { name: 'docs', domain: 'docs.test', path: 'C:\\www\\docs', runtime: 'static', tlsEnabled: false },
+  {
+    id: 'storefront',
+    name: 'storefront',
+    domain: 'storefront.test',
+    path: 'C:\\www\\storefront',
+    docRoot: 'C:\\www\\storefront\\public',
+    runtime: 'php',
+    proxyPort: 0,
+    tlsEnabled: true,
+    hasEnv: false,
+    git: { isRepo: false, branch: '', dirty: 0, summary: '' },
+  },
+  {
+    id: 'docs',
+    name: 'docs',
+    domain: 'docs.test',
+    path: 'C:\\www\\docs',
+    docRoot: 'C:\\www\\docs',
+    runtime: 'static',
+    proxyPort: 0,
+    tlsEnabled: false,
+    hasEnv: false,
+    git: { isRepo: false, branch: '', dirty: 0, summary: '' },
+  },
 ];
 
 test.describe('Sites Discovery & Filtering E2E', () => {
@@ -42,7 +98,7 @@ test.describe('Sites Discovery & Filtering E2E', () => {
     await waitForAppBoot(page);
 
     await railButtonLocator(page, 'Sites').click();
-    await expect(page.getByLabel('Filter sites')).toBeVisible();
+    await expect(page.getByRole('searchbox', { name: 'Filter sites' })).toBeVisible();
     await expect(page.getByText('storefront.test').first()).toBeVisible();
     await expect(page.getByText('docs.test').first()).toBeVisible();
     await assertNoHorizontalOverflow(page, 'sites 1280x720');
@@ -54,7 +110,7 @@ test.describe('Sites Discovery & Filtering E2E', () => {
     await waitForAppBoot(page);
 
     await railButtonLocator(page, 'Sites').click();
-    const filter = page.getByLabel('Filter sites');
+    const filter = page.getByRole('searchbox', { name: 'Filter sites' });
     await filter.fill('zzz-no-match');
     await expect(page.getByText('No matching sites')).toBeVisible();
 

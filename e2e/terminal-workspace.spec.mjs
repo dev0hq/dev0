@@ -36,6 +36,7 @@ test.describe('Terminal Workspace E2E', () => {
     await waitForAppBoot(page);
 
     await railButtonLocator(page, 'Terminal').click();
+    await page.getByRole('tab', { name: 'Runner' }).click();
     await expect(page.getByLabel('Command to execute')).toBeVisible();
     await assertNoHorizontalOverflow(page, 'terminal 1280x720');
   });
@@ -56,6 +57,7 @@ test.describe('Terminal Workspace E2E', () => {
     await waitForAppBoot(page);
 
     await railButtonLocator(page, 'Terminal').click();
+    await page.getByRole('tab', { name: 'Runner' }).click();
     const input = page.getByLabel('Command to execute');
     await input.fill('git status');
     await expect(input).toHaveValue('git status');

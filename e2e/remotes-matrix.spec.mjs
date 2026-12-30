@@ -62,7 +62,7 @@ test.describe('Remotes Devbox Matrix E2E', () => {
 
     await railButtonLocator(page, 'Remotes').click();
     await expect(page.locator('main')).toHaveCount(1);
-    await expect(page.getByRole('button', { name: 'New devbox' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'New devbox' }).first()).toBeVisible();
     await assertNoHorizontalOverflow(page, 'remotes empty 1280x720');
   });
 
@@ -98,7 +98,7 @@ test.describe('Remotes Devbox Matrix E2E', () => {
 
     await railButtonLocator(page, 'Remotes').click();
     await expect(page.getByRole('button', { name: 'Sync' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'New devbox' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'New devbox' }).first()).toBeVisible();
   });
 
   test('preserves Remotes layout at narrow 1024x680 viewport', async ({ page }) => {
