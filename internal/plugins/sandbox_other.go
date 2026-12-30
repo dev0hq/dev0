@@ -21,8 +21,10 @@ const (
 	DefaultPluginMemoryCapBytes uint64 = 256 << 20
 	// DefaultPluginMaxProcesses limits concurrent child processes inside a plugin sandbox (best-effort).
 	DefaultPluginMaxProcesses uint32 = 8
-	defaultWatchdogInterval          = 250 * time.Millisecond
-	defaultPluginMaxNoFile    uint64 = 1024
+	// DefaultPluginCPUTimeLimitSec bounds per-process CPU time (RLIMIT_CPU) for supervised Tier B plugins.
+	DefaultPluginCPUTimeLimitSec uint64 = 3600
+	defaultWatchdogInterval             = 250 * time.Millisecond
+	defaultPluginMaxNoFile       uint64 = 1024
 )
 
 // SandboxLimits configures OS-level memory, CPU, and process caps for supervised Tier B plugins.
@@ -38,6 +40,7 @@ func DefaultSandboxLimits() SandboxLimits {
 	return SandboxLimits{
 		MemoryLimitBytes: DefaultPluginMemoryCapBytes,
 		MaxProcesses:     DefaultPluginMaxProcesses,
+		CPUTimeLimitSec:  DefaultPluginCPUTimeLimitSec,
 	}
 }
 
@@ -61,6 +64,9 @@ func NewSandbox(limits SandboxLimits) (*Sandbox, error) {
 	if limits.MaxProcesses == 0 {
 		limits.MaxProcesses = DefaultPluginMaxProcesses
 	}
+	if limits.CPUTimeLimitSec == 0 {
+		limits.CPUTimeLimitSec = DefaultPluginCPUTimeLimitSec
+	}
 	job, err := winproc.NewJobObject()
 	if err != nil {
 		return nil, err
@@ -69,11 +75,16 @@ func NewSandbox(limits SandboxLimits) (*Sandbox, error) {
 }
 
 // ConfigureCmd places cmd into its own POSIX process group so teardown terminates the entire tree.
-// On macOS (darwin), where SYS_PRLIMIT64 is unavailable, it wraps cmd in a POSIX sh trampoline that
-// sets ulimit core=0, nofile<=1024, and best-effort data segment caps before exec-ing the verified binary.
+// On Linux it wraps execution with `setpriv --no-new-privs --` when available so even uncooperative
+// non-Go plugin binaries cannot gain privileges via execve. On macOS (darwin), where SYS_PRLIMIT64
+// is unavailable, it wraps cmd in a POSIX sh trampoline setting ulimit core=0, nofile<=1024, and
+// best-effort data segment caps before exec-ing the verified binary.
 func (s *Sandbox) ConfigureCmd(cmd *exec.Cmd) {
 	winproc.ConfigureHiddenProcessGroup(cmd)
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "linux":
+		applyLinuxNoNewPrivsWrapper(cmd)
+	case "darwin":
 		applyDarwinRLimitWrapper(cmd, s.Limits())
 	}
 }
@@ -121,7 +132,7 @@ func (s *Sandbox) Assign(cmd *exec.Cmd) error {
 		return err
 	}
 	if cmd != nil && cmd.Process != nil && cmd.Process.Pid > 0 {
-		applyChildPrlimit(cmd.Process.Pid, s.limits)
+		_ = applyChildPrlimit(cmd.Process.Pid, s.limits)
 		s.startWatchdog(cmd.Process.Pid)
 	}
 	return nil
@@ -214,10 +225,13 @@ func ApplySelfRLimitBestEffort(limits SandboxLimits) error {
 		return err
 	}
 	next := cur
+	if next.Max == 0 || limits.MemoryLimitBytes < next.Max {
+		next.Max = limits.MemoryLimitBytes
+	}
 	if next.Cur == 0 || limits.MemoryLimitBytes < next.Cur {
 		next.Cur = limits.MemoryLimitBytes
 	}
-	if next.Max != 0 && next.Cur > next.Max {
+	if next.Cur > next.Max {
 		next.Cur = next.Max
 	}
 	err := syscall.Setrlimit(syscall.RLIMIT_DATA, &next)
@@ -225,10 +239,13 @@ func ApplySelfRLimitBestEffort(limits SandboxLimits) error {
 		var cpuCur syscall.Rlimit
 		if gErr := syscall.Getrlimit(syscall.RLIMIT_CPU, &cpuCur); gErr == nil {
 			cpuNext := cpuCur
+			if cpuNext.Max == 0 || limits.CPUTimeLimitSec < cpuNext.Max {
+				cpuNext.Max = limits.CPUTimeLimitSec
+			}
 			if cpuNext.Cur == 0 || limits.CPUTimeLimitSec < cpuNext.Cur {
 				cpuNext.Cur = limits.CPUTimeLimitSec
 			}
-			if cpuNext.Max != 0 && cpuNext.Cur > cpuNext.Max {
+			if cpuNext.Cur > cpuNext.Max {
 				cpuNext.Cur = cpuNext.Max
 			}
 			_ = syscall.Setrlimit(syscall.RLIMIT_CPU, &cpuNext)
