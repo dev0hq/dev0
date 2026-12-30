@@ -15,7 +15,11 @@
 
   let { open, onClose, onChanged, onLog }: Props = $props();
 
-  const state = createMailpitModalState({ isOpen: () => open, onChanged: () => onChanged?.(), onLog });
+  const state = createMailpitModalState({
+    isOpen: () => open,
+    onChanged: () => onChanged?.(),
+    onLog: (source, level, message) => onLog(source, level, message),
+  });
   const extras = state.extras;
 
   const inboxMenuItems = $derived(
