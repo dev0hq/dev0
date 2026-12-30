@@ -1,7 +1,14 @@
 <script lang="ts">
   import { UiButton, UiDialog, UiFormField, UiTabs } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
-  import { workspacesApi, type BundleDiffPreview, type BundleExportResult, type BundleImportResult } from './api';
+  import {
+    workspacesApi,
+    type BundleConflictPolicy,
+    type BundleDiffPreview,
+    type BundleExportResult,
+    type BundleImportResult,
+  } from './api';
+  import WorkspaceBundleDiffList from './WorkspaceBundleDiffList.svelte';
   import { resolveBundleOutputPath, sanitizeBundleBaseName, SHA256_RE } from './workspacesHelpers';
 
   interface Props {
@@ -27,6 +34,8 @@
   let busy = $state(false);
   let errMsg = $state('');
   let copied = $state(false);
+  let conflictPolicy = $state<BundleConflictPolicy>('overwrite');
+  let selectedIds = $state<string[]>([]);
   let exportResult = $state.raw<BundleExportResult | null>(null);
   let diffPreview = $state.raw<BundleDiffPreview | null>(null);
   let importResult = $state.raw<BundleImportResult | null>(null);
@@ -34,6 +43,12 @@
   const shaTrimmed = $derived(expectedSha.trim());
   const shaValid = $derived(SHA256_RE.test(shaTrimmed));
   const resolvedOutPath = $derived(resolveBundleOutputPath(outDir, fileName));
+  const importableCount = $derived(
+    diffPreview
+      ? diffPreview.items.filter((it) => it.section !== 'workspace' && it.section !== 'workspace-query').length
+      : 0,
+  );
+  const nothingSelected = $derived(diffPreview !== null && importableCount > 0 && selectedIds.length === 0);
 
   $effect(() => {
     if (!open) return;
@@ -43,6 +58,8 @@
     expectedSha = '';
     errMsg = '';
     copied = false;
+    conflictPolicy = 'overwrite';
+    selectedIds = [];
     exportResult = null;
     diffPreview = null;
     importResult = null;
@@ -104,8 +121,13 @@
     busy = true;
     errMsg = '';
     diffPreview = null;
+    selectedIds = [];
     try {
-      diffPreview = await workspacesApi.previewDev0Bundle(inPath.trim(), shaTrimmed.toLowerCase());
+      const preview = await workspacesApi.previewDev0Bundle(inPath.trim(), shaTrimmed.toLowerCase());
+      diffPreview = preview;
+      selectedIds = preview.items
+        .filter((it) => it.section !== 'workspace' && it.section !== 'workspace-query')
+        .map((it) => it.id);
     } catch (err) {
       errMsg = String(err);
     } finally {
@@ -120,7 +142,13 @@
     errMsg = '';
     importResult = null;
     try {
-      const res = await workspacesApi.importDev0Bundle(inPath.trim(), shaTrimmed.toLowerCase());
+      const useOptions = diffPreview !== null || conflictPolicy !== 'overwrite';
+      const res = useOptions
+        ? await workspacesApi.importDev0BundleWithOptions(inPath.trim(), shaTrimmed.toLowerCase(), {
+            conflictPolicy,
+            onlyIds: diffPreview && importableCount > 0 ? selectedIds : undefined,
+          })
+        : await workspacesApi.importDev0Bundle(inPath.trim(), shaTrimmed.toLowerCase());
       importResult = res;
       onLog('workspaces', 'ok', `Imported verified bundle "${res.name || inPath}"`);
     } catch (err) {
@@ -246,27 +274,7 @@
         />
       </UiFormField>
       {#if diffPreview}
-        <div class="bd-note" role="status">
-          <div class="row-between">
-            <strong>Dry-run diff ({diffPreview.name || 'bundle'})</strong>
-            <span class="mono muted">
-              +{diffPreview.created} create · ~{diffPreview.updated} update · ={diffPreview.unchanged} unchanged
-            </span>
-          </div>
-          {#if diffPreview.items.length > 0}
-            <div class="bd-diff-list mono">
-              {#each diffPreview.items.slice(0, 12) as item (item.id)}
-                <div class="bd-diff-row">
-                  <span class="badge {item.action === 'create' ? 'ok' : item.action === 'update' ? 'warn' : ''}">
-                    {item.action}
-                  </span>
-                  <span>{item.section}</span>
-                  <span class="truncate">{item.label}</span>
-                </div>
-              {/each}
-            </div>
-          {/if}
-        </div>
+        <WorkspaceBundleDiffList preview={diffPreview} bind:conflictPolicy bind:selectedIds disabled={busy} />
       {/if}
       {#if importResult}
         <div class="bd-result" role="status">
@@ -274,6 +282,10 @@
           <div class="mono muted bd-counts">
             {importResult.importedDb} DB · {importResult.importedRedis} Redis · {importResult.importedSsh} SSH ·
             {importResult.importedQueries} queries · {importResult.importedHttp} HTTP
+          </div>
+          <div class="mono muted bd-counts">
+            +{importResult.created ?? 0} created · ~{importResult.updated ?? 0} updated · ={importResult.unchanged ?? 0} unchanged
+            {#if importResult.skipped}· {importResult.skipped} skipped{/if}
           </div>
         </div>
       {/if}
@@ -292,7 +304,7 @@
           variant="primary"
           icon="upload"
           loading={busy}
-          disabled={busy || !inPath.trim() || !shaValid}
+          disabled={busy || !inPath.trim() || !shaValid || nothingSelected}
           onclick={() => void handleImport()}
         >
           Verify &amp; import
@@ -332,20 +344,5 @@
   }
   .bd-counts {
     font-size: 0.7857rem;
-  }
-  .bd-diff-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin-top: 6px;
-    font-size: 0.7857rem;
-    max-height: 140px;
-    overflow-y: auto;
-  }
-  .bd-diff-row {
-    display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
-    gap: 6px;
-    align-items: center;
   }
 </style>

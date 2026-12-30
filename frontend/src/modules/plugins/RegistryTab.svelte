@@ -1,10 +1,22 @@
 <script lang="ts">
   import { UiButton, UiEmptyState } from '../../components/ui';
-  import type { RegistryBookmark, RegistryEntry, RegistryEntryStatus } from './api';
+  import RegistryTrustControls from './RegistryTrustControls.svelte';
+  import type {
+    RegistryBookmark,
+    RegistryEntry,
+    RegistryEntryStatus,
+    RegistrySignatureMode,
+    RegistryTrustSummary,
+  } from './api';
 
   let {
     indexUrl = $bindable(''),
     pinnedKey = $bindable(''),
+    verifyMode = $bindable<RegistrySignatureMode>('any'),
+    cosignPem = $bindable(''),
+    cosignBundleUrl = $bindable(''),
+    cosignBundleJson = $bindable(''),
+    trustSummary = null,
     entries = [],
     bookmarks = [],
     officialPreset,
@@ -14,11 +26,17 @@
     onSelectPreset,
     onSaveBookmark,
     onDeleteBookmark,
+    onRequestResetPin,
     onInstall,
     onUpdate,
   }: {
     indexUrl: string;
     pinnedKey?: string;
+    verifyMode?: RegistrySignatureMode;
+    cosignPem?: string;
+    cosignBundleUrl?: string;
+    cosignBundleJson?: string;
+    trustSummary?: RegistryTrustSummary | null;
     entries: RegistryEntryStatus[];
     bookmarks: RegistryBookmark[];
     officialPreset: RegistryBookmark | null;
@@ -28,12 +46,10 @@
     onSelectPreset: (url: string) => void;
     onSaveBookmark: (name: string, url: string) => void;
     onDeleteBookmark: (id: string) => void;
+    onRequestResetPin: (bookmark: RegistryBookmark) => void;
     onInstall: (entry: RegistryEntry) => void;
     onUpdate: (entry: RegistryEntry) => void;
   } = $props();
-
-  let bookmarkName = $state('');
-  let showBookmarkForm = $state(false);
 
   function shortHash(sha?: string): string {
     if (!sha) return '—';
@@ -49,117 +65,29 @@
       return null;
     }
   }
-
-  function submitBookmark() {
-    const cleanUrl = indexUrl.trim();
-    if (!cleanUrl) return;
-    const cleanName = bookmarkName.trim() || deriveHostLabel(cleanUrl);
-    onSaveBookmark(cleanName, cleanUrl);
-    bookmarkName = '';
-    showBookmarkForm = false;
-  }
-
-  function deriveHostLabel(raw: string): string {
-    try {
-      return new URL(raw).hostname || 'Custom registry';
-    } catch {
-      return 'Custom registry';
-    }
-  }
 </script>
 
-<div class="reg-toolbar">
-  <input
-    class="reg-input mono"
-    type="url"
-    placeholder="https://registry.example.com/index.json or file:///path/to/index.json"
-    aria-label="Registry index URL"
-    bind:value={indexUrl}
-    onkeydown={(e) => {
-      if (e.key === 'Enter' && indexUrl.trim()) onLoad();
-    }}
-  />
-  <UiButton size="sm" variant="primary" icon="download" {loading} disabled={!indexUrl.trim()} onclick={onLoad}>
-    Load index
-  </UiButton>
-  <UiButton
-    size="sm"
-    variant="ghost"
-    icon="plus"
-    disabled={!indexUrl.trim()}
-    onclick={() => (showBookmarkForm = !showBookmarkForm)}
-  >
-    Save
-  </UiButton>
-</div>
-
-{#if showBookmarkForm}
-  <form
-    class="reg-bm-form"
-    onsubmit={(e) => {
-      e.preventDefault();
-      submitBookmark();
-    }}
-  >
-    <input
-      class="reg-input"
-      type="text"
-      aria-label="Registry bookmark name"
-      placeholder="Bookmark name (e.g. Team Registry)"
-      bind:value={bookmarkName}
-    />
-    <UiButton type="submit" size="sm" variant="primary" disabled={!indexUrl.trim()}>Save bookmark</UiButton>
-    <UiButton size="sm" variant="ghost" onclick={() => (showBookmarkForm = false)}>Cancel</UiButton>
-  </form>
-{/if}
-
-<div class="reg-presets">
-  {#if officialPreset}
-    <UiButton
-      size="sm"
-      variant={indexUrl.trim() === officialPreset.url ? 'default' : 'ghost'}
-      icon="globe"
-      onclick={() => onSelectPreset(officialPreset.url)}
-    >
-      {officialPreset.name}
-    </UiButton>
-  {/if}
-  {#each bookmarks as bm (bm.id)}
-    <div class="reg-bm-chip">
-      <UiButton
-        size="sm"
-        variant={indexUrl.trim() === bm.url ? 'default' : 'ghost'}
-        onclick={() => onSelectPreset(bm.url)}
-      >
-        {bm.name}
-      </UiButton>
-      {#if bm.publicKey}
-        <span class="badge ok mono" title="TOFU-pinned Ed25519 key: {shortHash(bm.publicKey)}">TOFU</span>
-      {/if}
-      <UiButton
-        size="sm"
-        variant="icon"
-        icon="close"
-        ariaLabel="Remove bookmark {bm.name}"
-        onclick={() => onDeleteBookmark(bm.id)}
-      />
-    </div>
-  {/each}
-</div>
-
-<div class="reg-toolbar">
-  <input
-    class="reg-input mono"
-    type="text"
-    placeholder="Optional Ed25519 pinned public key (hex or base64, fail-closed verification)"
-    aria-label="Pinned Ed25519 public key"
-    bind:value={pinnedKey}
-  />
-</div>
+<RegistryTrustControls
+  bind:indexUrl
+  bind:pinnedKey
+  bind:verifyMode
+  bind:cosignPem
+  bind:cosignBundleUrl
+  bind:cosignBundleJson
+  {trustSummary}
+  {bookmarks}
+  {officialPreset}
+  {loading}
+  {onLoad}
+  {onSelectPreset}
+  {onSaveBookmark}
+  {onDeleteBookmark}
+  {onRequestResetPin}
+/>
 
 <p class="reg-note">
-  Read-only SHA-256 index (1 MiB max) with fail-closed Ed25519 signature verification when signed or pinned. Installed
-  and updated plugins are never auto-enabled or auto-approved.
+  Read-only SHA-256 index (1 MiB max) with fail-closed Ed25519 or Cosign verification. Installed and updated plugins are
+  never auto-enabled or auto-approved.
 </p>
 
 {#if entries.length === 0 && !loading}
@@ -246,34 +174,6 @@
 {/if}
 
 <style>
-  .reg-toolbar,
-  .reg-bm-form {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .reg-presets {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .reg-bm-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-  }
-  .reg-input {
-    flex: 1;
-    min-width: 0;
-    height: var(--input-h-sm);
-    padding: 0 9px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.8571rem;
-  }
   .reg-note {
     margin: 0;
     font-size: 0.7857rem;

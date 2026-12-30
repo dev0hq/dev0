@@ -274,3 +274,88 @@ func TestWorkspaceHooksTrustGatedFailClosed(t *testing.T) {
 		t.Fatalf("expected blocked error on tampered onDown hook, got %+v", downTampered)
 	}
 }
+
+func TestWorkspaceVaultUnsealConflictPolicies(t *testing.T) {
+	mod, _, secrets := newTestWorkspacesModuleWithSecrets(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":8,"name":"vault-merge"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const pass = "vault-conflict-passphrase-2026"
+	vaultPath := filepath.Join(dir, config.WorkspaceVaultFilename)
+	// Seal initial vault with A, B.
+	if _, err := mod.api.SealWorkspaceVault(dir, pass, map[string]string{"KEY_A": "vault-a", "KEY_B": "vault-b"}); err != nil {
+		t.Fatalf("SealWorkspaceVault: %v", err)
+	}
+	// Mutate keyring so KEY_A differs and LOCAL_ONLY exists only in keyring.
+	canon, err := mod.api.GetWorkspaceVaultStatus(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = secrets.Set(workspaceVaultSecretRef(canon.Path, "KEY_A"), "local-a")
+	_ = secrets.Set(workspaceVaultSecretRef(canon.Path, "LOCAL_ONLY"), "keep-me")
+	_ = secrets.Set(workspaceVaultKeysRef(canon.Path), `["KEY_A","LOCAL_ONLY"]`)
+
+	// Invalid policy fails closed.
+	if _, err := mod.api.UnsealWorkspaceVaultWithOptions(dir, pass, VaultUnsealOptions{ConflictPolicy: "nope"}); err == nil {
+		t.Fatal("expected invalid vault conflict policy rejected")
+	}
+
+	// keep_local adds missing KEY_B, keeps KEY_A=local-a and LOCAL_ONLY=keep-me.
+	resKeep, err := mod.api.UnsealWorkspaceVaultWithOptions(dir, pass, VaultUnsealOptions{ConflictPolicy: "keep_local"})
+	if err != nil || resKeep.SecretCount != 3 {
+		t.Fatalf("keep_local got=%+v err=%v", resKeep, err)
+	}
+	if v, _ := secrets.Get(workspaceVaultSecretRef(canon.Path, "KEY_A")); v != "local-a" {
+		t.Fatalf("keep_local overwrote KEY_A: %q", v)
+	}
+	if v, _ := secrets.Get(workspaceVaultSecretRef(canon.Path, "KEY_B")); v != "vault-b" {
+		t.Fatalf("keep_local did not add KEY_B: %q", v)
+	}
+	if v, _ := secrets.Get(workspaceVaultSecretRef(canon.Path, "LOCAL_ONLY")); v != "keep-me" {
+		t.Fatalf("keep_local removed LOCAL_ONLY: %q", v)
+	}
+
+	// merge overwrites KEY_A with vault-a while keeping LOCAL_ONLY.
+	resMerge, err := mod.api.UnsealWorkspaceVaultWithOptions(dir, pass, VaultUnsealOptions{ConflictPolicy: "merge"})
+	if err != nil || resMerge.SecretCount != 3 {
+		t.Fatalf("merge got=%+v err=%v", resMerge, err)
+	}
+	if v, _ := secrets.Get(workspaceVaultSecretRef(canon.Path, "KEY_A")); v != "vault-a" {
+		t.Fatalf("merge did not update KEY_A: %q", v)
+	}
+	if v, _ := secrets.Get(workspaceVaultSecretRef(canon.Path, "LOCAL_ONLY")); v != "keep-me" {
+		t.Fatalf("merge deleted LOCAL_ONLY: %q", v)
+	}
+
+	// selectedKeys updates only selected keys and preserves unselected keyring keys.
+	_ = secrets.Set(workspaceVaultSecretRef(canon.Path, "KEY_A"), "local-a-2")
+	_ = secrets.Set(workspaceVaultSecretRef(canon.Path, "KEY_B"), "local-b-2")
+	if _, err := mod.api.UnsealWorkspaceVaultWithOptions(dir, pass, VaultUnsealOptions{
+		ConflictPolicy: "overwrite",
+		SelectedKeys:   []string{"KEY_A"},
+	}); err != nil {
+		t.Fatalf("selectedKeys unseal: %v", err)
+	}
+	if v, _ := secrets.Get(workspaceVaultSecretRef(canon.Path, "KEY_A")); v != "vault-a" {
+		t.Fatalf("expected selected KEY_A updated, got %q", v)
+	}
+	if v, _ := secrets.Get(workspaceVaultSecretRef(canon.Path, "KEY_B")); v != "local-b-2" {
+		t.Fatalf("expected unselected KEY_B preserved, got %q", v)
+	}
+	if _, err := os.Stat(vaultPath); err != nil {
+		t.Fatalf("vault file missing: %v", err)
+	}
+
+	// overwrite with keepRemoved=true updates vault keys and retains LOCAL_ONLY.
+	resKeepRem, err := mod.api.UnsealWorkspaceVaultWithOptions(dir, pass, VaultUnsealOptions{
+		ConflictPolicy: "overwrite",
+		KeepRemoved:    true,
+	})
+	if err != nil || resKeepRem.SecretCount != 3 {
+		t.Fatalf("overwrite keepRemoved got=%+v err=%v", resKeepRem, err)
+	}
+	if v, _ := secrets.Get(workspaceVaultSecretRef(canon.Path, "LOCAL_ONLY")); v != "keep-me" {
+		t.Fatalf("keepRemoved dropped LOCAL_ONLY: %q", v)
+	}
+}

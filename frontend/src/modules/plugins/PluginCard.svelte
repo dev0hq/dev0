@@ -1,5 +1,6 @@
 <script lang="ts">
   import { UiButton, UiDropdownMenu, UiStatusDot, type UiMenuItem } from '../../components/ui';
+  import PluginTrustSection from './PluginTrustSection.svelte';
   import type { PluginInfo } from './api';
 
   let {
@@ -8,6 +9,7 @@
     panelLoading = false,
     onApprove,
     onRevoke,
+    onRevokeSessionToken,
     onStart,
     onStop,
     onOpenPanel,
@@ -20,6 +22,7 @@
     panelLoading: boolean;
     onApprove: () => void;
     onRevoke: () => void;
+    onRevokeSessionToken?: () => void;
     onStart: () => void;
     onStop: () => void;
     onOpenPanel: () => void;
@@ -120,10 +123,8 @@
       {/if}
       <span class="pl-name truncate">{p.manifest.name}</span>
       <span class="mono muted pl-ver">v{p.manifest.version}</span>
-      {#if p.protocolVersion === 3}
-        <span class="badge ok mono">v3</span>
-      {:else if p.protocolVersion === 2}
-        <span class="badge off mono">v2 compat</span>
+      {#if (p.protocolVersion ?? 0) > 0}
+        <span class="badge {(p.protocolVersion ?? 0) >= 7 ? 'ok' : 'off'} mono">v{p.protocolVersion}</span>
       {/if}
       {#if !p.digestOk}
         <span class="badge err">Digest mismatch</span>
@@ -170,6 +171,8 @@
         <p class="pl-desc">{p.manifest.description}</p>
       {/if}
 
+      <PluginTrustSection plugin={p} {busy} {onRevokeSessionToken} />
+
       <div class="pl-kv">
         <div class="kv-row">
           <span class="kv-label">ID</span>
@@ -178,7 +181,9 @@
         <div class="kv-row">
           <span class="kv-label">Protocol</span>
           <span class="mono">
-            {p.protocolVersion === 3 ? 'v3 (bidirectional JSON-RPC 2.0)' : 'v2 compatibility shim'}
+            {(p.protocolVersion ?? 0) >= 7
+              ? `v${p.protocolVersion} (zero-trust JSON-RPC 2.0)`
+              : `v${p.protocolVersion ?? 0} (legacy)`}
           </span>
         </div>
         <div class="kv-row">

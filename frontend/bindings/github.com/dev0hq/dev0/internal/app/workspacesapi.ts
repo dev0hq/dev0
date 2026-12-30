@@ -113,6 +113,16 @@ export function ImportDev0Bundle(inPath: string, expectedSHA256: string): $Cance
 }
 
 /**
+ * ImportDev0BundleWithOptions imports a SHA-256-verified .dev0.bundle using explicit conflict policy
+ * (overwrite | skip | keep_both) and optional item selection filters (onlyIds / skipIds).
+ */
+export function ImportDev0BundleWithOptions(inPath: string, expectedSHA256: string, opts: $models.BundleImportOptions): $CancellablePromise<$models.BundleImportResult> {
+    return $Call.ByID(3705699824, inPath, expectedSHA256, opts).then(($result: any) => {
+        return $$createType6($result);
+    });
+}
+
+/**
  * InspectWorkspace loads manifest, lockfile, and fail-closed trust status without executing commands.
  */
 export function InspectWorkspace(projectDir: string): $CancellablePromise<workspace$0.Inspection> {
@@ -217,6 +227,16 @@ export function TrustWorkspace(projectDir: string): $CancellablePromise<workspac
  */
 export function UnsealWorkspaceVault(projectDir: string, passphrase: string): $CancellablePromise<$models.WorkspaceVaultResult> {
     return $Call.ByID(3872290299, projectDir, passphrase).then(($result: any) => {
+        return $$createType11($result);
+    });
+}
+
+/**
+ * UnsealWorkspaceVaultWithOptions decrypts <projectDir>/.dev0.vault and reconciles keys with the
+ * OS keyring according to opts (overwrite | keep_local | merge, keepRemoved, selectedKeys).
+ */
+export function UnsealWorkspaceVaultWithOptions(projectDir: string, passphrase: string, opts: $models.VaultUnsealOptions): $CancellablePromise<$models.WorkspaceVaultResult> {
+    return $Call.ByID(2247519895, projectDir, passphrase, opts).then(($result: any) => {
         return $$createType11($result);
     });
 }

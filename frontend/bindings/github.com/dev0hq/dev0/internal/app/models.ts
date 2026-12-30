@@ -199,16 +199,17 @@ export class BootstrapPayload {
  */
 export class BundleDiffItem {
     /**
-     * db | redis | ssh | query | http
+     * db | redis | ssh | query | http | workspace | workspace-query
      */
     "section": string;
     "id": string;
     "label": string;
 
     /**
-     * create | update | unchanged
+     * create | update | unchanged | info | drift
      */
     "action": string;
+    "changes"?: string[];
 
     /** Creates a new BundleDiffItem instance. */
     constructor($$source: Partial<BundleDiffItem> = {}) {
@@ -232,7 +233,11 @@ export class BundleDiffItem {
      * Creates a new BundleDiffItem instance from a string or object.
      */
     static createFrom($$source: any = {}): BundleDiffItem {
+        const $$createField4_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("changes" in $$parsedSource) {
+            $$parsedSource["changes"] = $$createField4_0($$parsedSource["changes"]);
+        }
         return new BundleDiffItem($$parsedSource as Partial<BundleDiffItem>);
     }
 }
@@ -280,7 +285,7 @@ export class BundleDiffPreview {
      * Creates a new BundleDiffPreview instance from a string or object.
      */
     static createFrom($$source: any = {}): BundleDiffPreview {
-        const $$createField6_0 = $$createType16;
+        const $$createField6_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
             $$parsedSource["items"] = $$createField6_0($$parsedSource["items"]);
@@ -346,6 +351,40 @@ export class BundleExportResult {
 }
 
 /**
+ * BundleImportOptions controls conflict resolution and selective item import for .dev0.bundle files.
+ */
+export class BundleImportOptions {
+    /**
+     * overwrite | skip | keep_both
+     */
+    "conflictPolicy"?: string;
+    "skipIds"?: string[];
+    "onlyIds"?: string[];
+
+    /** Creates a new BundleImportOptions instance. */
+    constructor($$source: Partial<BundleImportOptions> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BundleImportOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): BundleImportOptions {
+        const $$createField1_0 = $$createType15;
+        const $$createField2_0 = $$createType15;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("skipIds" in $$parsedSource) {
+            $$parsedSource["skipIds"] = $$createField1_0($$parsedSource["skipIds"]);
+        }
+        if ("onlyIds" in $$parsedSource) {
+            $$parsedSource["onlyIds"] = $$createField2_0($$parsedSource["onlyIds"]);
+        }
+        return new BundleImportOptions($$parsedSource as Partial<BundleImportOptions>);
+    }
+}
+
+/**
  * BundleImportResult describes the outcome of a verified .dev0.bundle import.
  */
 export class BundleImportResult {
@@ -359,6 +398,7 @@ export class BundleImportResult {
     "created": number;
     "updated": number;
     "unchanged": number;
+    "skipped": number;
 
     /** Creates a new BundleImportResult instance. */
     constructor($$source: Partial<BundleImportResult> = {}) {
@@ -391,6 +431,9 @@ export class BundleImportResult {
         }
         if (!("unchanged" in $$source)) {
             this["unchanged"] = 0;
+        }
+        if (!("skipped" in $$source)) {
+            this["skipped"] = 0;
         }
 
         Object.assign(this, $$source);
@@ -428,8 +471,8 @@ export class DBCDCPollResult {
      * Creates a new DBCDCPollResult instance from a string or object.
      */
     static createFrom($$source: any = {}): DBCDCPollResult {
-        const $$createField0_0 = $$createType18;
-        const $$createField1_0 = $$createType19;
+        const $$createField0_0 = $$createType19;
+        const $$createField1_0 = $$createType20;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField0_0($$parsedSource["events"]);
@@ -570,7 +613,7 @@ export class DaemonBridgeStatus {
      * Creates a new DaemonBridgeStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): DaemonBridgeStatus {
-        const $$createField6_0 = $$createType20;
+        const $$createField6_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("capabilities" in $$parsedSource) {
             $$parsedSource["capabilities"] = $$createField6_0($$parsedSource["capabilities"]);
@@ -873,7 +916,7 @@ export class HTTPEnvironment {
      */
     static createFrom($$source: any = {}): HTTPEnvironment {
         const $$createField2_0 = $$createType28;
-        const $$createField4_0 = $$createType20;
+        const $$createField4_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("variables" in $$parsedSource) {
             $$parsedSource["variables"] = $$createField2_0($$parsedSource["variables"]);
@@ -954,7 +997,7 @@ export class HTTPRuleEvalResult {
      */
     static createFrom($$source: any = {}): HTTPRuleEvalResult {
         const $$createField0_0 = $$createType28;
-        const $$createField1_0 = $$createType20;
+        const $$createField1_0 = $$createType15;
         const $$createField2_0 = $$createType31;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("extracted" in $$parsedSource) {
@@ -1673,7 +1716,7 @@ export class PluginApproval {
      * Creates a new PluginApproval instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginApproval {
-        const $$createField2_0 = $$createType20;
+        const $$createField2_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("capabilities" in $$parsedSource) {
             $$parsedSource["capabilities"] = $$createField2_0($$parsedSource["capabilities"]);
@@ -1711,7 +1754,7 @@ export class PluginDBStreamResult {
      * Creates a new PluginDBStreamResult instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginDBStreamResult {
-        const $$createField1_0 = $$createType20;
+        const $$createField1_0 = $$createType15;
         const $$createField2_0 = $$createType37;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
@@ -1755,7 +1798,7 @@ export class PluginHostContextSnapshot {
      * Creates a new PluginHostContextSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginHostContextSnapshot {
-        const $$createField1_0 = $$createType20;
+        const $$createField1_0 = $$createType15;
         const $$createField2_0 = $$createType39;
         const $$createField3_0 = $$createType41;
         const $$createField4_0 = $$createType43;
@@ -1783,6 +1826,8 @@ export class PluginInfo {
     "manifest": plugins$0.PluginManifest;
     "dir": string;
     "protocolVersion"?: number;
+    "features"?: string[];
+    "sessionToken"?: plugins$0.SessionTokenInfo | null;
     "approved": boolean;
     "approvedSha256"?: string;
     "approvedCapabilities"?: string[];
@@ -1828,13 +1873,21 @@ export class PluginInfo {
      */
     static createFrom($$source: any = {}): PluginInfo {
         const $$createField0_0 = $$createType44;
-        const $$createField5_0 = $$createType20;
+        const $$createField3_0 = $$createType15;
+        const $$createField4_0 = $$createType46;
+        const $$createField7_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("manifest" in $$parsedSource) {
             $$parsedSource["manifest"] = $$createField0_0($$parsedSource["manifest"]);
         }
+        if ("features" in $$parsedSource) {
+            $$parsedSource["features"] = $$createField3_0($$parsedSource["features"]);
+        }
+        if ("sessionToken" in $$parsedSource) {
+            $$parsedSource["sessionToken"] = $$createField4_0($$parsedSource["sessionToken"]);
+        }
         if ("approvedCapabilities" in $$parsedSource) {
-            $$parsedSource["approvedCapabilities"] = $$createField5_0($$parsedSource["approvedCapabilities"]);
+            $$parsedSource["approvedCapabilities"] = $$createField7_0($$parsedSource["approvedCapabilities"]);
         }
         return new PluginInfo($$parsedSource as Partial<PluginInfo>);
     }
@@ -1916,7 +1969,7 @@ export class PluginMCPToolInfo {
 }
 
 /**
- * PluginNegotiationResult reports the outcome of an explicit Protocol v7 negotiation handshake.
+ * PluginNegotiationResult reports the outcome of an explicit Protocol v9 negotiation handshake.
  */
 export class PluginNegotiationResult {
     "id": string;
@@ -1939,7 +1992,7 @@ export class PluginNegotiationResult {
      * Creates a new PluginNegotiationResult instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginNegotiationResult {
-        const $$createField2_0 = $$createType20;
+        const $$createField2_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("features" in $$parsedSource) {
             $$parsedSource["features"] = $$createField2_0($$parsedSource["features"]);
@@ -2013,7 +2066,7 @@ export class PluginSiteSnapshot {
      * Creates a new PluginSiteSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginSiteSnapshot {
-        const $$createField5_0 = $$createType20;
+        const $$createField5_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("aliases" in $$parsedSource) {
             $$parsedSource["aliases"] = $$createField5_0($$parsedSource["aliases"]);
@@ -2085,8 +2138,8 @@ export class PullRequestBatch {
      * Creates a new PullRequestBatch instance from a string or object.
      */
     static createFrom($$source: any = {}): PullRequestBatch {
-        const $$createField0_0 = $$createType46;
-        const $$createField1_0 = $$createType20;
+        const $$createField0_0 = $$createType48;
+        const $$createField1_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
             $$parsedSource["items"] = $$createField0_0($$parsedSource["items"]);
@@ -2125,8 +2178,8 @@ export class PullRequestCursorBatch {
      * Creates a new PullRequestCursorBatch instance from a string or object.
      */
     static createFrom($$source: any = {}): PullRequestCursorBatch {
-        const $$createField0_0 = $$createType46;
-        const $$createField1_0 = $$createType20;
+        const $$createField0_0 = $$createType48;
+        const $$createField1_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
             $$parsedSource["items"] = $$createField0_0($$parsedSource["items"]);
@@ -2214,6 +2267,40 @@ export class RegistryBookmark {
 }
 
 /**
+ * RegistryTrustSummary summarizes how a registry index passed fail-closed cryptographic verification.
+ */
+export class RegistryTrustSummary {
+    /**
+     * ed25519-pinned | ed25519-official | ed25519-tofu | cosign
+     */
+    "mode": string;
+    "keyFingerprint"?: string;
+    "tofuFirstSeen"?: boolean;
+    "cosignRekorIndex"?: number;
+    "verifiedAt": string;
+
+    /** Creates a new RegistryTrustSummary instance. */
+    constructor($$source: Partial<RegistryTrustSummary> = {}) {
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+        if (!("verifiedAt" in $$source)) {
+            this["verifiedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RegistryTrustSummary instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RegistryTrustSummary {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RegistryTrustSummary($$parsedSource as Partial<RegistryTrustSummary>);
+    }
+}
+
+/**
  * RemoteLogStreamInfo describes an active bounded remote log follow stream.
  */
 export class RemoteLogStreamInfo {
@@ -2296,7 +2383,7 @@ export class RemoteLogsResult {
      * Creates a new RemoteLogsResult instance from a string or object.
      */
     static createFrom($$source: any = {}): RemoteLogsResult {
-        const $$createField3_0 = $$createType20;
+        const $$createField3_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("lines" in $$parsedSource) {
             $$parsedSource["lines"] = $$createField3_0($$parsedSource["lines"]);
@@ -2414,8 +2501,8 @@ export class RemoteStatusReport {
      * Creates a new RemoteStatusReport instance from a string or object.
      */
     static createFrom($$source: any = {}): RemoteStatusReport {
-        const $$createField7_0 = $$createType47;
-        const $$createField8_0 = $$createType49;
+        const $$createField7_0 = $$createType49;
+        const $$createField8_0 = $$createType51;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("trust" in $$parsedSource) {
             $$parsedSource["trust"] = $$createField7_0($$parsedSource["trust"]);
@@ -2455,9 +2542,9 @@ export class RemoteSyncResult {
      * Creates a new RemoteSyncResult instance from a string or object.
      */
     static createFrom($$source: any = {}): RemoteSyncResult {
-        const $$createField0_0 = $$createType51;
-        const $$createField1_0 = $$createType20;
-        const $$createField2_0 = $$createType20;
+        const $$createField0_0 = $$createType53;
+        const $$createField1_0 = $$createType15;
+        const $$createField2_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("synced" in $$parsedSource) {
             $$parsedSource["synced"] = $$createField0_0($$parsedSource["synced"]);
@@ -2500,9 +2587,9 @@ export class RemoteWithTrust {
      * Creates a new RemoteWithTrust instance from a string or object.
      */
     static createFrom($$source: any = {}): RemoteWithTrust {
-        const $$createField0_0 = $$createType50;
-        const $$createField1_0 = $$createType47;
-        const $$createField2_0 = $$createType53;
+        const $$createField0_0 = $$createType52;
+        const $$createField1_0 = $$createType49;
+        const $$createField2_0 = $$createType55;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("devbox" in $$parsedSource) {
             $$parsedSource["devbox"] = $$createField0_0($$parsedSource["devbox"]);
@@ -2554,13 +2641,13 @@ export class RequestTraceDetail {
      * Creates a new RequestTraceDetail instance from a string or object.
      */
     static createFrom($$source: any = {}): RequestTraceDetail {
-        const $$createField0_0 = $$createType54;
+        const $$createField0_0 = $$createType56;
         const $$createField1_0 = $$createType28;
         const $$createField2_0 = $$createType28;
-        const $$createField3_0 = $$createType56;
-        const $$createField4_0 = $$createType58;
-        const $$createField5_0 = $$createType60;
-        const $$createField6_0 = $$createType62;
+        const $$createField3_0 = $$createType58;
+        const $$createField4_0 = $$createType60;
+        const $$createField5_0 = $$createType62;
+        const $$createField6_0 = $$createType64;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("summary" in $$parsedSource) {
             $$parsedSource["summary"] = $$createField0_0($$parsedSource["summary"]);
@@ -2723,8 +2810,8 @@ export class RequestTraceTimeline {
      * Creates a new RequestTraceTimeline instance from a string or object.
      */
     static createFrom($$source: any = {}): RequestTraceTimeline {
-        const $$createField0_0 = $$createType54;
-        const $$createField2_0 = $$createType64;
+        const $$createField0_0 = $$createType56;
+        const $$createField2_0 = $$createType66;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("summary" in $$parsedSource) {
             $$parsedSource["summary"] = $$createField0_0($$parsedSource["summary"]);
@@ -2968,9 +3055,9 @@ export class StackTopology {
      * Creates a new StackTopology instance from a string or object.
      */
     static createFrom($$source: any = {}): StackTopology {
-        const $$createField1_0 = $$createType66;
-        const $$createField2_0 = $$createType68;
-        const $$createField3_0 = $$createType70;
+        const $$createField1_0 = $$createType68;
+        const $$createField2_0 = $$createType70;
+        const $$createField3_0 = $$createType72;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("nodes" in $$parsedSource) {
             $$parsedSource["nodes"] = $$createField1_0($$parsedSource["nodes"]);
@@ -3028,10 +3115,10 @@ export class StackTopologyV7 {
      * Creates a new StackTopologyV7 instance from a string or object.
      */
     static createFrom($$source: any = {}): StackTopologyV7 {
-        const $$createField1_0 = $$createType66;
-        const $$createField2_0 = $$createType68;
-        const $$createField3_0 = $$createType70;
-        const $$createField4_0 = $$createType72;
+        const $$createField1_0 = $$createType68;
+        const $$createField2_0 = $$createType70;
+        const $$createField3_0 = $$createType72;
+        const $$createField4_0 = $$createType74;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("nodes" in $$parsedSource) {
             $$parsedSource["nodes"] = $$createField1_0($$parsedSource["nodes"]);
@@ -3091,7 +3178,7 @@ export class TopologyConflict {
      * Creates a new TopologyConflict instance from a string or object.
      */
     static createFrom($$source: any = {}): TopologyConflict {
-        const $$createField4_0 = $$createType20;
+        const $$createField4_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("nodes" in $$parsedSource) {
             $$parsedSource["nodes"] = $$createField4_0($$parsedSource["nodes"]);
@@ -3222,7 +3309,7 @@ export class TopologyNodeSparkline {
      * Creates a new TopologyNodeSparkline instance from a string or object.
      */
     static createFrom($$source: any = {}): TopologyNodeSparkline {
-        const $$createField1_0 = $$createType74;
+        const $$createField1_0 = $$createType76;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("samples" in $$parsedSource) {
             $$parsedSource["samples"] = $$createField1_0($$parsedSource["samples"]);
@@ -3558,6 +3645,105 @@ export class UpdateStatus {
 }
 
 /**
+ * VaultUnsealOptions controls conflict handling when applying .dev0.vault secrets to the OS keyring.
+ */
+export class VaultUnsealOptions {
+    /**
+     * overwrite | keep_local | merge
+     */
+    "conflictPolicy"?: string;
+    "keepRemoved"?: boolean;
+    "selectedKeys"?: string[];
+
+    /** Creates a new VaultUnsealOptions instance. */
+    constructor($$source: Partial<VaultUnsealOptions> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new VaultUnsealOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): VaultUnsealOptions {
+        const $$createField2_0 = $$createType15;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("selectedKeys" in $$parsedSource) {
+            $$parsedSource["selectedKeys"] = $$createField2_0($$parsedSource["selectedKeys"]);
+        }
+        return new VaultUnsealOptions($$parsedSource as Partial<VaultUnsealOptions>);
+    }
+}
+
+/**
+ * VerifiedRegistryCheckRequest configures fail-closed Ed25519, Cosign, or TOFU registry verification.
+ */
+export class VerifiedRegistryCheckRequest {
+    "indexUrl": string;
+
+    /**
+     * any | ed25519 | cosign
+     */
+    "mode"?: string;
+    "pinnedEd25519Key"?: string;
+    "cosignBundleJson"?: string;
+    "cosignBundleUrl"?: string;
+    "cosignPublicKeyPem"?: string;
+
+    /** Creates a new VerifiedRegistryCheckRequest instance. */
+    constructor($$source: Partial<VerifiedRegistryCheckRequest> = {}) {
+        if (!("indexUrl" in $$source)) {
+            this["indexUrl"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new VerifiedRegistryCheckRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): VerifiedRegistryCheckRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new VerifiedRegistryCheckRequest($$parsedSource as Partial<VerifiedRegistryCheckRequest>);
+    }
+}
+
+/**
+ * VerifiedRegistryUpdatesResult pairs cryptographic trust metadata with diffed registry entries.
+ */
+export class VerifiedRegistryUpdatesResult {
+    "trust": RegistryTrustSummary;
+    "entries": plugins$0.RegistryEntryStatus[];
+
+    /** Creates a new VerifiedRegistryUpdatesResult instance. */
+    constructor($$source: Partial<VerifiedRegistryUpdatesResult> = {}) {
+        if (!("trust" in $$source)) {
+            this["trust"] = (new RegistryTrustSummary());
+        }
+        if (!("entries" in $$source)) {
+            this["entries"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new VerifiedRegistryUpdatesResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): VerifiedRegistryUpdatesResult {
+        const $$createField0_0 = $$createType77;
+        const $$createField1_0 = $$createType79;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("trust" in $$parsedSource) {
+            $$parsedSource["trust"] = $$createField0_0($$parsedSource["trust"]);
+        }
+        if ("entries" in $$parsedSource) {
+            $$parsedSource["entries"] = $$createField1_0($$parsedSource["entries"]);
+        }
+        return new VerifiedRegistryUpdatesResult($$parsedSource as Partial<VerifiedRegistryUpdatesResult>);
+    }
+}
+
+/**
  * WebhookSnapshot represents the live state of the local webhook catcher.
  */
 export class WebhookSnapshot {
@@ -3584,7 +3770,7 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType76;
+        const $$createField2_0 = $$createType81;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
@@ -3686,12 +3872,12 @@ export class WorkspaceActionResult {
      * Creates a new WorkspaceActionResult instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceActionResult {
-        const $$createField4_0 = $$createType20;
-        const $$createField5_0 = $$createType20;
-        const $$createField6_0 = $$createType20;
-        const $$createField7_0 = $$createType20;
-        const $$createField9_0 = $$createType20;
-        const $$createField10_0 = $$createType20;
+        const $$createField4_0 = $$createType15;
+        const $$createField5_0 = $$createType15;
+        const $$createField6_0 = $$createType15;
+        const $$createField7_0 = $$createType15;
+        const $$createField9_0 = $$createType15;
+        const $$createField10_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("servicesStarted" in $$parsedSource) {
             $$parsedSource["servicesStarted"] = $$createField4_0($$parsedSource["servicesStarted"]);
@@ -3750,7 +3936,7 @@ export class WorkspaceOverlayInfo {
      * Creates a new WorkspaceOverlayInfo instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceOverlayInfo {
-        const $$createField4_0 = $$createType20;
+        const $$createField4_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sshTunnels" in $$parsedSource) {
             $$parsedSource["sshTunnels"] = $$createField4_0($$parsedSource["sshTunnels"]);
@@ -3794,7 +3980,7 @@ export class WorkspaceOverlayResult {
      * Creates a new WorkspaceOverlayResult instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceOverlayResult {
-        const $$createField4_0 = $$createType20;
+        const $$createField4_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sshTunnels" in $$parsedSource) {
             $$parsedSource["sshTunnels"] = $$createField4_0($$parsedSource["sshTunnels"]);
@@ -3854,10 +4040,10 @@ export class WorkspaceVaultDiff {
      * Creates a new WorkspaceVaultDiff instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceVaultDiff {
-        const $$createField1_0 = $$createType20;
-        const $$createField2_0 = $$createType20;
-        const $$createField3_0 = $$createType20;
-        const $$createField4_0 = $$createType20;
+        const $$createField1_0 = $$createType15;
+        const $$createField2_0 = $$createType15;
+        const $$createField3_0 = $$createType15;
+        const $$createField4_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("added" in $$parsedSource) {
             $$parsedSource["added"] = $$createField1_0($$parsedSource["added"]);
@@ -3910,7 +4096,7 @@ export class WorkspaceVaultResult {
      * Creates a new WorkspaceVaultResult instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceVaultResult {
-        const $$createField3_0 = $$createType20;
+        const $$createField3_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("keys" in $$parsedSource) {
             $$parsedSource["keys"] = $$createField3_0($$parsedSource["keys"]);
@@ -3947,7 +4133,7 @@ export class WorkspaceVaultStatus {
      * Creates a new WorkspaceVaultStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceVaultStatus {
-        const $$createField3_0 = $$createType20;
+        const $$createField3_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("unsealedKeys" in $$parsedSource) {
             $$parsedSource["unsealedKeys"] = $$createField3_0($$parsedSource["unsealedKeys"]);
@@ -4103,12 +4289,12 @@ const $$createType11 = share$0.TunnelInfo.createFrom;
 const $$createType12 = $Create.Array($$createType11);
 const $$createType13 = logs$0.Entry.createFrom;
 const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = BundleDiffItem.createFrom;
-const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = db$0.CDCEvent.createFrom;
-const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = db$0.CDCStatus.createFrom;
-const $$createType20 = $Create.Array($Create.Any);
+const $$createType15 = $Create.Array($Create.Any);
+const $$createType16 = BundleDiffItem.createFrom;
+const $$createType17 = $Create.Array($$createType16);
+const $$createType18 = db$0.CDCEvent.createFrom;
+const $$createType19 = $Create.Array($$createType18);
+const $$createType20 = db$0.CDCStatus.createFrom;
 const $$createType21 = daemon$0.ProxyOwnerStatus.createFrom;
 const $$createType22 = daemon$0.TunnelRecord.createFrom;
 const $$createType23 = $Create.Array($$createType22);
@@ -4133,35 +4319,40 @@ const $$createType41 = $Create.Array($$createType40);
 const $$createType42 = PluginLogSnapshot.createFrom;
 const $$createType43 = $Create.Array($$createType42);
 const $$createType44 = plugins$0.PluginManifest.createFrom;
-const $$createType45 = githost$0.PullRequest.createFrom;
-const $$createType46 = $Create.Array($$createType45);
-const $$createType47 = remote$0.TrustStatus.createFrom;
-const $$createType48 = remote$0.RemoteService.createFrom;
-const $$createType49 = $Create.Array($$createType48);
-const $$createType50 = remote$0.Devbox.createFrom;
+const $$createType45 = plugins$0.SessionTokenInfo.createFrom;
+const $$createType46 = $Create.Nullable($$createType45);
+const $$createType47 = githost$0.PullRequest.createFrom;
+const $$createType48 = $Create.Array($$createType47);
+const $$createType49 = remote$0.TrustStatus.createFrom;
+const $$createType50 = remote$0.RemoteService.createFrom;
 const $$createType51 = $Create.Array($$createType50);
-const $$createType52 = ssh$0.TunnelStatus.createFrom;
+const $$createType52 = remote$0.Devbox.createFrom;
 const $$createType53 = $Create.Array($$createType52);
-const $$createType54 = RequestTraceSummary.createFrom;
-const $$createType55 = TraceSQLActivity.createFrom;
-const $$createType56 = $Create.Array($$createType55);
-const $$createType57 = TraceRedisActivity.createFrom;
+const $$createType54 = ssh$0.TunnelStatus.createFrom;
+const $$createType55 = $Create.Array($$createType54);
+const $$createType56 = RequestTraceSummary.createFrom;
+const $$createType57 = TraceSQLActivity.createFrom;
 const $$createType58 = $Create.Array($$createType57);
-const $$createType59 = TraceLogEntry.createFrom;
+const $$createType59 = TraceRedisActivity.createFrom;
 const $$createType60 = $Create.Array($$createType59);
-const $$createType61 = TraceMailSummary.createFrom;
+const $$createType61 = TraceLogEntry.createFrom;
 const $$createType62 = $Create.Array($$createType61);
-const $$createType63 = TraceTimelineSpan.createFrom;
+const $$createType63 = TraceMailSummary.createFrom;
 const $$createType64 = $Create.Array($$createType63);
-const $$createType65 = TopologyNode.createFrom;
+const $$createType65 = TraceTimelineSpan.createFrom;
 const $$createType66 = $Create.Array($$createType65);
-const $$createType67 = TopologyEdge.createFrom;
+const $$createType67 = TopologyNode.createFrom;
 const $$createType68 = $Create.Array($$createType67);
-const $$createType69 = TopologyConflict.createFrom;
+const $$createType69 = TopologyEdge.createFrom;
 const $$createType70 = $Create.Array($$createType69);
-const $$createType71 = TopologyNodeSparkline.createFrom;
-const $$createType72 = $Create.Map($Create.Any, $$createType71);
-const $$createType73 = TopologySparklineSample.createFrom;
-const $$createType74 = $Create.Array($$createType73);
-const $$createType75 = httpclient$0.WebhookEvent.createFrom;
+const $$createType71 = TopologyConflict.createFrom;
+const $$createType72 = $Create.Array($$createType71);
+const $$createType73 = TopologyNodeSparkline.createFrom;
+const $$createType74 = $Create.Map($Create.Any, $$createType73);
+const $$createType75 = TopologySparklineSample.createFrom;
 const $$createType76 = $Create.Array($$createType75);
+const $$createType77 = RegistryTrustSummary.createFrom;
+const $$createType78 = plugins$0.RegistryEntryStatus.createFrom;
+const $$createType79 = $Create.Array($$createType78);
+const $$createType80 = httpclient$0.WebhookEvent.createFrom;
+const $$createType81 = $Create.Array($$createType80);

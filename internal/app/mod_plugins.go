@@ -46,21 +46,23 @@ type PluginTabUpdateEvent struct {
 
 // PluginInfo combines discovered plugin metadata, approval status, digest verification, and runtime state.
 type PluginInfo struct {
-	Manifest        plugins.PluginManifest `json:"manifest"`
-	Dir             string                 `json:"dir"`
-	ProtocolVersion int                    `json:"protocolVersion,omitempty"`
-	Approved        bool                   `json:"approved"`
-	ApprovedSHA256  string                 `json:"approvedSha256,omitempty"`
-	ApprovedCaps    []string               `json:"approvedCapabilities,omitempty"`
-	ApprovedAt      string                 `json:"approvedAt,omitempty"`
-	AutoStart       bool                   `json:"autoStart"`
-	DigestOK        bool                   `json:"digestOk"`
-	VerifyError     string                 `json:"verifyError,omitempty"`
-	Running         bool                   `json:"running"`
-	State           plugins.PluginState    `json:"state"`
-	PID             int                    `json:"pid,omitempty"`
-	LastStderr      string                 `json:"lastStderr,omitempty"`
-	LastError       string                 `json:"lastError,omitempty"`
+	Manifest        plugins.PluginManifest    `json:"manifest"`
+	Dir             string                    `json:"dir"`
+	ProtocolVersion int                       `json:"protocolVersion,omitempty"`
+	Features        []string                  `json:"features,omitempty"`
+	SessionToken    *plugins.SessionTokenInfo `json:"sessionToken,omitempty"`
+	Approved        bool                      `json:"approved"`
+	ApprovedSHA256  string                    `json:"approvedSha256,omitempty"`
+	ApprovedCaps    []string                  `json:"approvedCapabilities,omitempty"`
+	ApprovedAt      string                    `json:"approvedAt,omitempty"`
+	AutoStart       bool                      `json:"autoStart"`
+	DigestOK        bool                      `json:"digestOk"`
+	VerifyError     string                    `json:"verifyError,omitempty"`
+	Running         bool                      `json:"running"`
+	State           plugins.PluginState       `json:"state"`
+	PID             int                       `json:"pid,omitempty"`
+	LastStderr      string                    `json:"lastStderr,omitempty"`
+	LastError       string                    `json:"lastError,omitempty"`
 }
 
 // PluginVerifyResult reports SHA-256 and approval verification for a single plugin.
@@ -267,6 +269,8 @@ func (api *PluginsAPI) ListPlugins() ([]PluginInfo, error) {
 				if st.ProtocolVersion > 0 {
 					info.ProtocolVersion = st.ProtocolVersion
 				}
+				info.Features = st.Features
+				info.SessionToken = st.SessionToken
 				info.LastStderr, info.LastError = st.LastStderr, st.LastError
 			}
 		}
@@ -392,6 +396,26 @@ func (api *PluginsAPI) StopPlugin(id string) error {
 	}
 	if deps.OnMCPToolsChanged != nil {
 		deps.OnMCPToolsChanged()
+	}
+	return nil
+}
+
+// RevokePluginSessionToken immediately invalidates active session token(s) issued to plugin id
+// without stopping the process itself.
+func (api *PluginsAPI) RevokePluginSessionToken(id string) error {
+	deps, sup, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	cleanID := strings.TrimSpace(id)
+	if err := plugins.ValidateID(cleanID); err != nil {
+		return err
+	}
+	if sup != nil {
+		sup.RevokePluginTokens(cleanID)
+	}
+	if deps.Log != nil {
+		deps.Log("plugins", "ok", fmt.Sprintf("revoked session token for plugin %s", cleanID))
 	}
 	return nil
 }

@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/url"
@@ -416,4 +418,259 @@ func (api *PluginsAPI) DeleteRegistryBookmark(id string) error {
 	}
 	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM plugin_registry_bookmarks WHERE id = ?`, strings.TrimSpace(id))
 	return err
+}
+
+// VerifiedRegistryCheckRequest configures fail-closed Ed25519, Cosign, or TOFU registry verification.
+type VerifiedRegistryCheckRequest struct {
+	IndexURL           string `json:"indexUrl"`
+	Mode               string `json:"mode,omitempty"` // any | ed25519 | cosign
+	PinnedEd25519Key   string `json:"pinnedEd25519Key,omitempty"`
+	CosignBundleJSON   string `json:"cosignBundleJson,omitempty"`
+	CosignBundleURL    string `json:"cosignBundleUrl,omitempty"`
+	CosignPublicKeyPEM string `json:"cosignPublicKeyPem,omitempty"`
+}
+
+// RegistryTrustSummary summarizes how a registry index passed fail-closed cryptographic verification.
+type RegistryTrustSummary struct {
+	Mode             string `json:"mode"` // ed25519-pinned | ed25519-official | ed25519-tofu | cosign
+	KeyFingerprint   string `json:"keyFingerprint,omitempty"`
+	TOFUFirstSeen    bool   `json:"tofuFirstSeen,omitempty"`
+	CosignRekorIndex int64  `json:"cosignRekorIndex,omitempty"`
+	VerifiedAt       string `json:"verifiedAt"`
+}
+
+// VerifiedRegistryUpdatesResult pairs cryptographic trust metadata with diffed registry entries.
+type VerifiedRegistryUpdatesResult struct {
+	Trust   RegistryTrustSummary          `json:"trust"`
+	Entries []plugins.RegistryEntryStatus `json:"entries"`
+}
+
+func keyFingerprintSHA256(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(sum[:8])
+}
+
+func cosignPEMFingerprint(pemStr string) string {
+	block, _ := pem.Decode([]byte(strings.TrimSpace(pemStr)))
+	if block == nil {
+		return ""
+	}
+	return keyFingerprintSHA256(block.Bytes)
+}
+
+func verifyRegistryBytesWithTrust(
+	ctx context.Context,
+	deps Deps,
+	cleanURL string,
+	raw []byte,
+	req VerifiedRegistryCheckRequest,
+) (RegistryTrustSummary, error) {
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = plugins.FeedSignatureModeAnySigned
+	}
+	switch mode {
+	case plugins.FeedSignatureModeAnySigned, plugins.FeedSignatureModeEd25519, plugins.FeedSignatureModeCosign:
+	default:
+		return RegistryTrustSummary{}, fmt.Errorf("unsupported registry signature mode %q (expected any, ed25519, or cosign)", req.Mode)
+	}
+
+	var edPub []byte
+	trimmedEd := strings.TrimSpace(req.PinnedEd25519Key)
+	if trimmedEd != "" {
+		pub, err := plugins.ParseEd25519PublicKey(trimmedEd)
+		if err != nil {
+			return RegistryTrustSummary{}, err
+		}
+		edPub = pub
+	}
+
+	var cosignBundle []byte
+	if bJSON := strings.TrimSpace(req.CosignBundleJSON); bJSON != "" {
+		cosignBundle = []byte(bJSON)
+	} else if bURL := strings.TrimSpace(req.CosignBundleURL); bURL != "" {
+		fetched, err := plugins.FetchRegistryIndexBytes(ctx, bURL)
+		if err != nil {
+			return RegistryTrustSummary{}, fmt.Errorf("fetch cosign bundle: %w", err)
+		}
+		cosignBundle = fetched
+	}
+	cosignPEM := strings.TrimSpace(req.CosignPublicKeyPEM)
+
+	verifiedAt := time.Now().UTC().Format(time.RFC3339)
+
+	// 1. Explicit Cosign mode.
+	if mode == plugins.FeedSignatureModeCosign {
+		if err := plugins.VerifyRegistryFeedMandatory(raw, plugins.FeedSignatureModeCosign, nil, cosignBundle, []byte(cosignPEM)); err != nil {
+			return RegistryTrustSummary{}, err
+		}
+		return RegistryTrustSummary{
+			Mode:             "cosign",
+			KeyFingerprint:   cosignPEMFingerprint(cosignPEM),
+			CosignRekorIndex: plugins.ParseCosignRekorIndex(cosignBundle),
+			VerifiedAt:       verifiedAt,
+		}, nil
+	}
+
+	// 2. Explicit Ed25519 pinned key (takes precedence in ed25519/any modes).
+	if len(edPub) > 0 {
+		if err := plugins.VerifyRegistryFeedMandatory(raw, plugins.FeedSignatureModeEd25519, edPub, nil, nil); err != nil {
+			return RegistryTrustSummary{}, err
+		}
+		return RegistryTrustSummary{
+			Mode:           "ed25519-pinned",
+			KeyFingerprint: keyFingerprintSHA256(edPub),
+			VerifiedAt:     verifiedAt,
+		}, nil
+	}
+
+	// 3. In "any" mode, honor Cosign if explicitly supplied.
+	if mode == plugins.FeedSignatureModeAnySigned && len(cosignBundle) > 0 && cosignPEM != "" {
+		if err := plugins.VerifyRegistryFeedMandatory(raw, plugins.FeedSignatureModeCosign, nil, cosignBundle, []byte(cosignPEM)); err != nil {
+			return RegistryTrustSummary{}, err
+		}
+		return RegistryTrustSummary{
+			Mode:             "cosign",
+			KeyFingerprint:   cosignPEMFingerprint(cosignPEM),
+			CosignRekorIndex: plugins.ParseCosignRekorIndex(cosignBundle),
+			VerifiedAt:       verifiedAt,
+		}, nil
+	}
+
+	// 4. Official registry preset when configured with a pinned key.
+	if cleanURL == plugins.OfficialRegistryURL && strings.TrimSpace(plugins.OfficialRegistryPublicKey) != "" {
+		pub, err := plugins.ParseEd25519PublicKey(plugins.OfficialRegistryPublicKey)
+		if err != nil {
+			return RegistryTrustSummary{}, err
+		}
+		if err := plugins.VerifyRegistryFeedMandatory(raw, plugins.FeedSignatureModeEd25519, pub, nil, nil); err != nil {
+			return RegistryTrustSummary{}, err
+		}
+		return RegistryTrustSummary{
+			Mode:           "ed25519-official",
+			KeyFingerprint: keyFingerprintSHA256(pub),
+			VerifiedAt:     verifiedAt,
+		}, nil
+	}
+
+	// 5. SQLite TOFU pin store fallback for Ed25519-signed feeds.
+	if deps.DB != nil && deps.DB.SQL() != nil {
+		pinStore := sqliteRegistryPinStore{db: deps.DB}
+		_, hadPin, _ := pinStore.LookupPin(cleanURL)
+		pub, err := plugins.VerifyOrPinRegistrySignature(raw, cleanURL, pinStore)
+		if err != nil {
+			return RegistryTrustSummary{}, err
+		}
+		return RegistryTrustSummary{
+			Mode:           "ed25519-tofu",
+			KeyFingerprint: keyFingerprintSHA256(pub),
+			TOFUFirstSeen:  !hadPin,
+			VerifiedAt:     verifiedAt,
+		}, nil
+	}
+
+	return RegistryTrustSummary{}, fmt.Errorf("%w: no pinned Ed25519 key, Cosign bundle, or TOFU pin store available", plugins.ErrFeedUnsigned)
+}
+
+// CheckRegistryUpdatesVerified fetches indexUrl, enforces fail-closed Ed25519, Cosign, or TOFU
+// verification, and returns trust metadata alongside diffed local pack/plugin statuses.
+func (api *PluginsAPI) CheckRegistryUpdatesVerified(req VerifiedRegistryCheckRequest) (VerifiedRegistryUpdatesResult, error) {
+	deps, _, err := api.m.state()
+	if err != nil {
+		return VerifiedRegistryUpdatesResult{}, err
+	}
+	cleanURL := strings.TrimSpace(req.IndexURL)
+	if _, err := plugins.ValidateRegistryURL(cleanURL); err != nil {
+		return VerifiedRegistryUpdatesResult{}, err
+	}
+	ctx := nonNilContext(deps.StopCtx)
+	raw, err := plugins.FetchRegistryIndexBytes(ctx, cleanURL)
+	if err != nil {
+		return VerifiedRegistryUpdatesResult{}, err
+	}
+	trust, err := verifyRegistryBytesWithTrust(ctx, deps, cleanURL, raw, req)
+	if err != nil {
+		return VerifiedRegistryUpdatesResult{}, err
+	}
+	entries, err := plugins.ParseVerifiedRegistryEntries(raw)
+	if err != nil {
+		return VerifiedRegistryUpdatesResult{}, err
+	}
+	installedPlugins, err := plugins.DiscoverPlugins(deps.Paths.BaseDir)
+	if err != nil {
+		return VerifiedRegistryUpdatesResult{}, err
+	}
+	installedPacks, err := plugins.LoadPacks(deps.Paths.BaseDir)
+	if err != nil {
+		return VerifiedRegistryUpdatesResult{}, err
+	}
+	return VerifiedRegistryUpdatesResult{
+		Trust:   trust,
+		Entries: plugins.DiffRegistryUpdates(entries, installedPlugins, installedPacks),
+	}, nil
+}
+
+// ClearRegistryBookmarkPin clears the TOFU-pinned Ed25519 public key for a saved registry bookmark.
+func (api *PluginsAPI) ClearRegistryBookmarkPin(id string) error {
+	deps, _, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return fmt.Errorf("plugin database is unavailable")
+	}
+	cleanID := strings.TrimSpace(id)
+	if cleanID == "" {
+		return fmt.Errorf("bookmark id is required")
+	}
+	res, err := deps.DB.SQL().ExecContext(context.Background(), `UPDATE plugin_registry_bookmarks SET public_key = '' WHERE id = ?`, cleanID)
+	if err != nil {
+		return fmt.Errorf("clear registry bookmark pin: %w", err)
+	}
+	if n, rErr := res.RowsAffected(); rErr == nil && n == 0 {
+		return fmt.Errorf("registry bookmark %q not found", cleanID)
+	}
+	if deps.Log != nil {
+		deps.Log("plugins", "ok", fmt.Sprintf("cleared TOFU key pin for registry bookmark %s", cleanID))
+	}
+	return nil
+}
+
+// PinRegistryBookmarkKey validates and pins an explicit Ed25519 public key on a saved registry bookmark.
+func (api *PluginsAPI) PinRegistryBookmarkKey(id, pubkey string) (RegistryBookmark, error) {
+	deps, _, err := api.m.state()
+	if err != nil {
+		return RegistryBookmark{}, err
+	}
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return RegistryBookmark{}, fmt.Errorf("plugin database is unavailable")
+	}
+	cleanID := strings.TrimSpace(id)
+	if cleanID == "" {
+		return RegistryBookmark{}, fmt.Errorf("bookmark id is required")
+	}
+	pub, err := plugins.ParseEd25519PublicKey(pubkey)
+	if err != nil {
+		return RegistryBookmark{}, err
+	}
+	pubHex := hex.EncodeToString(pub)
+	var bm RegistryBookmark
+	err = deps.DB.SQL().QueryRowContext(context.Background(),
+		`UPDATE plugin_registry_bookmarks SET public_key = ? WHERE id = ?
+		 RETURNING id, name, url, COALESCE(public_key, ''), created_at`,
+		pubHex, cleanID,
+	).Scan(&bm.ID, &bm.Name, &bm.URL, &bm.PublicKey, &bm.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RegistryBookmark{}, fmt.Errorf("registry bookmark %q not found", cleanID)
+	}
+	if err != nil {
+		return RegistryBookmark{}, fmt.Errorf("pin registry bookmark key: %w", err)
+	}
+	if deps.Log != nil {
+		deps.Log("plugins", "ok", fmt.Sprintf("pinned Ed25519 key for registry bookmark %s", bm.Name))
+	}
+	return bm, nil
 }

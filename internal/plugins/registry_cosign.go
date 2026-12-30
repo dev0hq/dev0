@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -180,4 +181,64 @@ func VerifyRegistryFeedMandatory(raw []byte, mode string, pinnedEd25519 []byte, 
 	default:
 		return fmt.Errorf("%w: unsupported signature mode %q", ErrFeedUnsigned, mode)
 	}
+}
+
+// FetchRegistryIndexBytes downloads up to MaxRegistryIndexBytes from indexURL for signature verification.
+func FetchRegistryIndexBytes(ctx context.Context, indexURL string) ([]byte, error) {
+	data, err := fetchRegistryBytes(ctx, indexURL, MaxRegistryIndexBytes)
+	if err != nil {
+		return nil, fmt.Errorf("fetch registry index: %w", err)
+	}
+	return data, nil
+}
+
+// ParseVerifiedRegistryEntries strictly decodes and validates entries from raw RegistryIndex JSON
+// after the caller has already verified its Ed25519, Cosign, or TOFU signature.
+func ParseVerifiedRegistryEntries(raw []byte) ([]RegistryEntry, error) {
+	if len(raw) > MaxRegistryIndexBytes {
+		return nil, fmt.Errorf("registry index exceeds %d byte limit", MaxRegistryIndexBytes)
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, fmt.Errorf("registry index is empty")
+	}
+	if trimmed[0] != '{' {
+		return nil, fmt.Errorf("registry index must be a JSON object")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	var idx RegistryIndex
+	if err := dec.Decode(&idx); err != nil {
+		return nil, fmt.Errorf("decode registry index: %w", err)
+	}
+	if err := ensureEOF(dec); err != nil {
+		return nil, fmt.Errorf("decode registry index: %w", err)
+	}
+	if len(idx.Entries) > MaxRegistryEntries {
+		return nil, fmt.Errorf("registry index exceeds max entries (%d)", MaxRegistryEntries)
+	}
+	seen := make(map[string]struct{}, len(idx.Entries))
+	out := make([]RegistryEntry, 0, len(idx.Entries))
+	for _, e := range idx.Entries {
+		e.SHA256 = strings.ToLower(strings.TrimSpace(e.SHA256))
+		if err := ValidateRegistryEntry(e); err != nil {
+			return nil, err
+		}
+		key := e.Kind + ":" + e.ID
+		if _, dup := seen[key]; dup {
+			return nil, fmt.Errorf("duplicate registry entry %s", key)
+		}
+		seen[key] = struct{}{}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// ParseCosignRekorIndex extracts the Rekor log index from a verified Cosign bundle JSON, if present.
+func ParseCosignRekorIndex(bundleJSON []byte) int64 {
+	var b CosignBundle
+	if json.Unmarshal(bytes.TrimSpace(bundleJSON), &b) != nil {
+		return 0
+	}
+	return b.RekorLogIndex
 }

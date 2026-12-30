@@ -53,6 +53,17 @@ type SessionToken struct {
 	Nonce        string   `json:"nonce"`
 }
 
+// SessionTokenInfo exposes non-secret metadata about a plugin's active or revoked session token.
+// Raw token strings and nonces are intentionally excluded.
+type SessionTokenInfo struct {
+	TokenID      string   `json:"tokenId"`
+	IssuedAt     string   `json:"issuedAt"`
+	ExpiresAt    string   `json:"expiresAt"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	Revoked      bool     `json:"revoked"`
+	TTLSeconds   int64    `json:"ttlSeconds"`
+}
+
 // SessionTokenManager issues, verifies, and revokes ephemeral HMAC-SHA256 plugin session tokens
 // using an in-memory CSPRNG secret. It never reads or writes the OS keyring or disk.
 type SessionTokenManager struct {

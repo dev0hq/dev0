@@ -24,6 +24,7 @@
     onPanelAction: (method: string, id: string) => void;
     onApprove: (plugin: PluginInfo) => void;
     onRevoke: (plugin: PluginInfo) => void;
+    onRevokeSessionToken?: (plugin: PluginInfo) => void;
     onStart: (plugin: PluginInfo) => void;
     onStop: (plugin: PluginInfo) => void;
     onOpenPanel: (plugin: PluginInfo) => void;
@@ -51,6 +52,7 @@
     onPanelAction,
     onApprove,
     onRevoke,
+    onRevokeSessionToken,
     onStart,
     onStop,
     onOpenPanel,
@@ -102,6 +104,7 @@
         panelLoading={panelLoading && panelPlugin?.manifest.id === p.manifest.id}
         onApprove={() => onApprove(p)}
         onRevoke={() => onRevoke(p)}
+        onRevokeSessionToken={onRevokeSessionToken ? () => onRevokeSessionToken(p) : undefined}
         onStart={() => onStart(p)}
         onStop={() => onStop(p)}
         onOpenPanel={() => onOpenPanel(p)}
