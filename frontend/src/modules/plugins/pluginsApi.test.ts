@@ -88,7 +88,10 @@ test('pluginsApi rejects mutations without desktop runtime', async () => {
   delete (globalThis as Record<string, unknown>).window;
   await assert.rejects(() => pluginsApi.approvePlugin('p1'), /PluginsAPI\.ApprovePlugin requires desktop runtime/);
   await assert.rejects(() => pluginsApi.startPlugin('p1'), /PluginsAPI\.StartPlugin requires desktop runtime/);
-  await assert.rejects(() => pluginsApi.queryPluginDB('p1', 'SELECT 1'), /PluginsAPI\.QueryPluginDB requires desktop runtime/);
+  await assert.rejects(
+    () => pluginsApi.queryPluginDB('p1', 'SELECT 1'),
+    /PluginsAPI\.QueryPluginDB requires desktop runtime/,
+  );
   await assert.rejects(() => pluginsApi.uninstallPlugin('p1'), /PluginsAPI\.UninstallPlugin requires desktop runtime/);
 });
 

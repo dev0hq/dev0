@@ -119,18 +119,29 @@ test('mergeConfigFields deep-clones selected fields into both draft and baseline
 });
 
 test('computeToggledModules protects required modules and enforces minimum of 2 enabled', () => {
-  const modules = [
-    { id: 'services', required: true },
-    { id: 'sites' },
-    { id: 'plugins' },
-  ] as never;
+  const modules = [{ id: 'services', required: true }, { id: 'sites' }, { id: 'plugins' }] as never;
 
-  assert.equal(computeToggledModules(modules, { enabledModules: ['services', 'sites'], disabledModules: ['plugins'] } as never, 'services'), null);
+  assert.equal(
+    computeToggledModules(
+      modules,
+      { enabledModules: ['services', 'sites'], disabledModules: ['plugins'] } as never,
+      'services',
+    ),
+    null,
+  );
 
-  const enabled = computeToggledModules(modules, { enabledModules: ['services', 'sites'], disabledModules: ['plugins'] } as never, 'plugins');
+  const enabled = computeToggledModules(
+    modules,
+    { enabledModules: ['services', 'sites'], disabledModules: ['plugins'] } as never,
+    'plugins',
+  );
   assert.deepEqual(enabled, { enabledModules: ['services', 'sites', 'plugins'], disabledModules: [] });
 
-  const refused = computeToggledModules(modules, { enabledModules: ['services', 'sites'], disabledModules: ['plugins'] } as never, 'sites');
+  const refused = computeToggledModules(
+    modules,
+    { enabledModules: ['services', 'sites'], disabledModules: ['plugins'] } as never,
+    'sites',
+  );
   assert.deepEqual(refused, { error: 'At least two modules must remain enabled.' });
 });
 

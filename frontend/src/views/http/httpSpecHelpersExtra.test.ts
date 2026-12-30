@@ -67,10 +67,31 @@ test('buildSideDiffRows pairs remove+add hunks and keeps standalone hunks aligne
   ] as never);
 
   assert.equal(rows.length, 5);
-  assert.deepEqual(rows[0], { leftNo: 1, leftText: 'same', leftOp: 'equal', rightNo: 1, rightText: 'same', rightOp: 'equal' });
-  assert.deepEqual(rows[1], { leftNo: 2, leftText: 'old', leftOp: 'remove', rightNo: 2, rightText: 'new', rightOp: 'add' });
+  assert.deepEqual(rows[0], {
+    leftNo: 1,
+    leftText: 'same',
+    leftOp: 'equal',
+    rightNo: 1,
+    rightText: 'same',
+    rightOp: 'equal',
+  });
+  assert.deepEqual(rows[1], {
+    leftNo: 2,
+    leftText: 'old',
+    leftOp: 'remove',
+    rightNo: 2,
+    rightText: 'new',
+    rightOp: 'add',
+  });
   assert.deepEqual(rows[2], { leftNo: 3, leftText: 'gone', leftOp: 'remove', rightText: '', rightOp: 'empty' });
-  assert.deepEqual(rows[3], { leftNo: 4, leftText: 'mid', leftOp: 'equal', rightNo: 3, rightText: 'mid', rightOp: 'equal' });
+  assert.deepEqual(rows[3], {
+    leftNo: 4,
+    leftText: 'mid',
+    leftOp: 'equal',
+    rightNo: 3,
+    rightText: 'mid',
+    rightOp: 'equal',
+  });
   assert.deepEqual(rows[4], { leftText: '', leftOp: 'empty', rightNo: 4, rightText: 'extra', rightOp: 'add' });
 });
 
@@ -120,7 +141,10 @@ test('saveImportedCollection uses fallback collection name, prefixes folder, and
   assert.deepEqual(result, { name: 'Imported Collection', count: 1 });
   assert.equal(calls.requests[0].collectionId, 'col-99');
   assert.equal(calls.requests[0].name, 'Users / List');
-  const reqPayload = calls.requests[0].request as { headers: Record<string, string>; multipart: Record<string, string> };
+  const reqPayload = calls.requests[0].request as {
+    headers: Record<string, string>;
+    multipart: Record<string, string>;
+  };
   assert.deepEqual(reqPayload.headers, { Accept: 'application/json' });
   assert.deepEqual(reqPayload.multipart, { file: 'a.txt' });
 });

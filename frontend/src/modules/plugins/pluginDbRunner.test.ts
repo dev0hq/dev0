@@ -58,7 +58,9 @@ const {
   streamPluginDbQuery,
 } = await import('./pluginDbRunner.ts');
 
-function makePlugin(overrides: Partial<{ approved: boolean; digestOk: boolean; running: boolean; caps: string[] }> = {}) {
+function makePlugin(
+  overrides: Partial<{ approved: boolean; digestOk: boolean; running: boolean; caps: string[] }> = {},
+) {
   return {
     approved: overrides.approved ?? true,
     digestOk: overrides.digestOk ?? true,
@@ -134,7 +136,14 @@ test('streamPluginDbQuery forwards defaults and exposes stream metadata', async 
 
   const res = await streamPluginDbQuery('duckdb', '  SELECT * FROM events  ');
   assert.deepEqual(calls.streamDBQueryViaPlugin, [
-    { pluginId: 'duckdb', connId: '', sqlText: 'SELECT * FROM events', batchSize: 250, maxRows: 5000, confirmProd: false },
+    {
+      pluginId: 'duckdb',
+      connId: '',
+      sqlText: 'SELECT * FROM events',
+      batchSize: 250,
+      maxRows: 5000,
+      confirmProd: false,
+    },
   ]);
   assert.equal(res.streamed, true);
   assert.equal(res.totalRows, 42);

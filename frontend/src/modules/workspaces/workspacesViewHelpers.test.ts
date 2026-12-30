@@ -33,7 +33,12 @@ test('buildWorkspaceRailEntries merges local sites and recent dirs with site pre
   assert.equal(entries.length, 3);
   assert.deepEqual(entries[0], { path: 'C:\\www\\shop', label: 'shop.test', subtitle: 'C:\\www\\shop', isSite: true });
   assert.deepEqual(entries[1], { path: '/srv/api', label: 'api', subtitle: '/srv/api', isSite: true });
-  assert.deepEqual(entries[2], { path: '/srv/recent-one/', label: 'recent-one', subtitle: '/srv/recent-one/', isSite: false });
+  assert.deepEqual(entries[2], {
+    path: '/srv/recent-one/',
+    label: 'recent-one',
+    subtitle: '/srv/recent-one/',
+    isSite: false,
+  });
 });
 
 test('buildWorkspaceRailEntries deduplicates repeated sites case-insensitively', () => {

@@ -54,10 +54,7 @@ test('parseCurlCommand parses headers, body, and infers POST when body is suppli
 });
 
 test('sanitizeLogURL and sanitizeURLsInText strip credentials, query strings, and fragments', () => {
-  assert.equal(
-    sanitizeLogURL('https://user:secret@api.test/path?token=xyz#frag'),
-    'https://api.test/path',
-  );
+  assert.equal(sanitizeLogURL('https://user:secret@api.test/path?token=xyz#frag'), 'https://api.test/path');
   assert.equal(
     sanitizeURLsInText('calling https://u:p@a.test/x?k=1 and http://b.test/y#h'),
     'calling https://a.test/x and http://b.test/y',

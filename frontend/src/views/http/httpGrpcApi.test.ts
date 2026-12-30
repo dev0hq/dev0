@@ -18,13 +18,9 @@ const { buildProtoSampleJSON, findReflectedMethod, parseGRPCMetadata, streamResu
   await import('./httpGrpcApi.ts');
 
 test('parseGRPCMetadata trims entries, preserves colons in values, and ignores malformed lines', () => {
-  const raw = [
-    '',
-    'authorization: Bearer tok:abc',
-    '  x-trace-id :  12345  ',
-    ':missing-key',
-    'no-colon-here',
-  ].join('\n');
+  const raw = ['', 'authorization: Bearer tok:abc', '  x-trace-id :  12345  ', ':missing-key', 'no-colon-here'].join(
+    '\n',
+  );
   assert.deepEqual(parseGRPCMetadata(raw), {
     authorization: 'Bearer tok:abc',
     'x-trace-id': '12345',

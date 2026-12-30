@@ -55,7 +55,9 @@
   <div class="sftp-transfers" aria-label="SFTP transfer queue">
     <div class="tx-queue-head mono">
       <span>
-        Queue · {summary.active} active{#if summary.queued > 0} · {summary.queued} queued{/if}{#if summary.terminal > 0} · {summary.terminal} done{/if}
+        Queue · {summary.active} active{#if summary.queued > 0}
+          · {summary.queued} queued{/if}{#if summary.terminal > 0}
+          · {summary.terminal} done{/if}
       </span>
       {#if summary.terminal > 0 && onClearFinished}
         <button class="tx-clear-btn mono" type="button" onclick={onClearFinished}>Clear done</button>

@@ -18,7 +18,15 @@ test('normalizeSpanKind allows known kinds and defaults unknown values to log', 
 
 test('buildLocalTraceTimeline builds root HTTP span and flags error status codes', () => {
   const ok = buildLocalTraceTimeline({
-    summary: { id: 'r1', method: 'GET', host: 'api.test', url: 'https://api.test/ok', statusCode: 200, durationMs: 40, startedAtMs: 1000 },
+    summary: {
+      id: 'r1',
+      method: 'GET',
+      host: 'api.test',
+      url: 'https://api.test/ok',
+      statusCode: 200,
+      durationMs: 40,
+      startedAtMs: 1000,
+    },
   } as never);
   assert.equal(ok.totalMs, 40);
   assert.equal(ok.rows.length, 1);
@@ -27,7 +35,15 @@ test('buildLocalTraceTimeline builds root HTTP span and flags error status codes
   assert.equal(ok.rows[0].meta, '200 · 40 ms');
 
   const fail = buildLocalTraceTimeline({
-    summary: { id: 'r2', method: 'POST', host: 'api.test', url: 'https://api.test/err', statusCode: 0, durationMs: 0, startedAtMs: 1000 },
+    summary: {
+      id: 'r2',
+      method: 'POST',
+      host: 'api.test',
+      url: 'https://api.test/err',
+      statusCode: 0,
+      durationMs: 0,
+      startedAtMs: 1000,
+    },
   } as never);
   assert.equal(fail.totalMs, 1);
   assert.equal(fail.rows[0].isError, true);
