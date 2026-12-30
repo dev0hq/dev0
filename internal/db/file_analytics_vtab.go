@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/store"
@@ -71,7 +72,16 @@ func (m *fileAnalyticsVtabModule) Connect(ctx vtab.Context, args []string) (vtab
 	if len(args) >= 5 {
 		rawFormat = unquoteVtabArg(args[4])
 	}
-	abs, _, err := validateAnalyticsFilePath(rawPath)
+	trackerToken := ""
+	if len(args) >= 6 {
+		trackerToken = unquoteVtabArg(args[5])
+	}
+	tableAlias := ""
+	if len(args) >= 7 {
+		tableAlias = unquoteVtabArg(args[6])
+	}
+	tracker := lookupVtabTracker(trackerToken)
+	abs, info, err := validateAnalyticsVtabFilePath(rawPath)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +89,10 @@ func (m *fileAnalyticsVtabModule) Connect(ctx vtab.Context, args []string) (vtab
 	if err != nil {
 		return nil, err
 	}
-
+	var scanCtx context.Context
+	if tracker != nil {
+		scanCtx = tracker.ctx
+	}
 	var (
 		cols     []string
 		rawCols  []string
@@ -93,9 +106,7 @@ func (m *fileAnalyticsVtabModule) Connect(ctx vtab.Context, args []string) (vtab
 	case "parquet":
 		cols, estRows, err = InspectParquetFile(abs)
 	default:
-		var count int
-		detected, rawCols, cols, count, _, err = inspectJSONLSchema(context.Background(), abs, fmtName, maxAnalyticsRows)
-		estRows = int64(count)
+		detected, rawCols, cols, estRows, err = sampleJSONLSchemaForVtab(scanCtx, abs, fmtName, info.Size())
 	}
 	if err != nil {
 		return nil, err
@@ -111,12 +122,23 @@ func (m *fileAnalyticsVtabModule) Connect(ctx vtab.Context, args []string) (vtab
 	if err := ctx.Declare(fmt.Sprintf(`CREATE TABLE x (%s)`, strings.Join(colDefs, ", "))); err != nil {
 		return nil, fmt.Errorf("declare virtual table schema: %w", err)
 	}
+	var srcStats *vtabSourceStats
+	if tracker != nil {
+		key := tableAlias
+		if key == "" {
+			key = abs
+		}
+		srcStats = tracker.ensureSource(key)
+		srcStats.setMeta(detected, cols, estRows)
+	}
 	return &fileAnalyticsVtabTable{
-		path:    abs,
-		format:  detected,
-		cols:    cols,
-		rawCols: rawCols,
-		estRows: estRows,
+		path:     abs,
+		format:   detected,
+		cols:     cols,
+		rawCols:  rawCols,
+		estRows:  estRows,
+		tracker:  tracker,
+		srcStats: srcStats,
 	}, nil
 }
 
@@ -158,11 +180,13 @@ func inspectCSVHeaderOnly(path string) ([]string, error) {
 }
 
 type fileAnalyticsVtabTable struct {
-	path    string
-	format  string
-	cols    []string
-	rawCols []string
-	estRows int64
+	path     string
+	format   string
+	cols     []string
+	rawCols  []string
+	estRows  int64
+	tracker  *vtabQueryTracker
+	srcStats *vtabSourceStats
 }
 
 func (t *fileAnalyticsVtabTable) BestIndex(info *vtab.IndexInfo) error {
@@ -212,6 +236,10 @@ func (c *fileAnalyticsVtabCursor) Filter(_ int, _ string, _ []vtab.Value) error 
 	c.rowid = 0
 	c.curRow = make([]vtab.Value, len(c.table.cols))
 
+	var byteCounter *atomic.Int64
+	if c.table.tracker != nil {
+		byteCounter = &c.table.tracker.bytesRead
+	}
 	switch c.table.format {
 	case "csv":
 		f, err := os.Open(c.table.path) //nolint:gosec // G304: validated by Connect
@@ -220,7 +248,11 @@ func (c *fileAnalyticsVtabCursor) Filter(_ int, _ string, _ []vtab.Value) error 
 			return err
 		}
 		c.file = f
-		r := csv.NewReader(bufio.NewReaderSize(f, 64<<10))
+		var src io.Reader = f
+		if byteCounter != nil {
+			src = &countingReader{r: f, counter: byteCounter}
+		}
+		r := csv.NewReader(bufio.NewReaderSize(src, 64<<10))
 		r.FieldsPerRecord = -1
 		r.LazyQuotes = true
 		if _, err := r.Read(); err != nil {
@@ -253,7 +285,11 @@ func (c *fileAnalyticsVtabCursor) Filter(_ int, _ string, _ []vtab.Value) error 
 			return err
 		}
 		c.file = f
-		sc := bufio.NewScanner(f)
+		var src io.Reader = f
+		if byteCounter != nil {
+			src = &countingReader{r: f, counter: byteCounter}
+		}
+		sc := bufio.NewScanner(src)
 		sc.Buffer(make([]byte, 64<<10), maxAnalyticsLineBytes)
 		c.scanner = sc
 	}
@@ -264,19 +300,35 @@ func (c *fileAnalyticsVtabCursor) Next() error {
 	if c.eof {
 		return nil
 	}
-	if c.rowid >= maxAnalyticsRows {
+	if c.table.tracker != nil && c.table.tracker.ctx != nil {
+		if err := c.table.tracker.ctx.Err(); err != nil {
+			c.eof = true
+			_ = c.Close()
+			return err
+		}
+	}
+	if c.rowid >= maxVtabScanRows {
 		c.eof = true
+		c.table.srcStats.setTruncated()
 		_ = c.Close()
 		return nil
 	}
+	var err error
 	switch c.table.format {
 	case "csv":
-		return c.nextCSV()
+		err = c.nextCSV()
 	case "parquet":
-		return c.nextParquet()
+		err = c.nextParquet()
 	default:
-		return c.nextJSONL()
+		err = c.nextJSONL()
 	}
+	if err == nil && !c.eof {
+		if c.table.tracker != nil {
+			c.table.tracker.rowsScanned.Add(1)
+		}
+		c.table.srcStats.recordRow(c.rowid)
+	}
+	return err
 }
 
 func (c *fileAnalyticsVtabCursor) nextCSV() error {
@@ -309,6 +361,13 @@ func (c *fileAnalyticsVtabCursor) nextJSONL() error {
 		return nil
 	}
 	for c.scanner.Scan() {
+		if c.table.tracker != nil && c.table.tracker.ctx != nil {
+			if err := c.table.tracker.ctx.Err(); err != nil {
+				c.eof = true
+				_ = c.Close()
+				return err
+			}
+		}
 		line := strings.TrimSpace(c.scanner.Text())
 		if line == "" {
 			continue
@@ -371,14 +430,15 @@ func (c *fileAnalyticsVtabCursor) nextParquet() error {
 			_ = c.Close()
 			return fmt.Errorf("parquet row group column count mismatch (%d vs %d)", len(rg.columns), len(c.pqLeaves))
 		}
-		if rg.numRows < 0 || rg.numRows > maxAnalyticsRows {
+		if rg.numRows < 0 || rg.numRows > maxVtabScanRows {
 			_ = c.Close()
 			return fmt.Errorf("invalid parquet row group row count (%d)", rg.numRows)
 		}
 		want := int(rg.numRows)
-		remaining := maxAnalyticsRows - int(c.rowid)
+		remaining := maxVtabScanRows - int(c.rowid)
 		if remaining <= 0 {
 			c.eof = true
+			c.table.srcStats.setTruncated()
 			return c.Close()
 		}
 		if want > remaining {
@@ -389,10 +449,20 @@ func (c *fileAnalyticsVtabCursor) nextParquet() error {
 		}
 		colVals := make([][]any, len(c.pqLeaves))
 		for ci := range c.pqLeaves {
+			if c.table.tracker != nil && c.table.tracker.ctx != nil {
+				if err := c.table.tracker.ctx.Err(); err != nil {
+					c.eof = true
+					_ = c.Close()
+					return err
+				}
+			}
 			vals, err := readColumnChunkValues(c.file, c.pqFileSz, rg.columns[ci], c.pqLeaves[ci], want)
 			if err != nil {
 				_ = c.Close()
 				return fmt.Errorf("parquet column %q: %w", c.pqLeaves[ci].name, err)
+			}
+			if c.table.tracker != nil && rg.columns[ci].meta.totalCompressedSz > 0 {
+				c.table.tracker.bytesRead.Add(rg.columns[ci].meta.totalCompressedSz)
 			}
 			colVals[ci] = vals
 		}
@@ -508,6 +578,9 @@ func RunFileAnalyticsVtabQuery(parentCtx context.Context, req FileAnalyticsReque
 	defer cancel()
 
 	start := time.Now()
+	tracker := newVtabQueryTracker(ctx)
+	defer tracker.release()
+
 	mem, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		return FileAnalyticsResult{}, fmt.Errorf("open virtual table analytics engine: %w", err)
@@ -525,7 +598,7 @@ func RunFileAnalyticsVtabQuery(parentCtx context.Context, req FileAnalyticsReque
 		if err := ctx.Err(); err != nil {
 			return FileAnalyticsResult{}, err
 		}
-		abs, info, err := validateAnalyticsFilePath(src.Path)
+		abs, info, err := validateAnalyticsVtabFilePath(src.Path)
 		if err != nil {
 			return FileAnalyticsResult{}, err
 		}
@@ -547,20 +620,30 @@ func RunFileAnalyticsVtabQuery(parentCtx context.Context, req FileAnalyticsReque
 		seen[low] = true
 
 		createSQL := fmt.Sprintf(
-			`CREATE VIRTUAL TABLE "%s" USING %s(%s, %s)`,
+			`CREATE VIRTUAL TABLE "%s" USING %s(%s, %s, %s, %s)`,
 			table,
 			FileAnalyticsVtabModuleName,
 			escapeSQLiteStringLiteral(abs),
 			escapeSQLiteStringLiteral(fmtName),
+			escapeSQLiteStringLiteral(tracker.token),
+			escapeSQLiteStringLiteral(table),
 		)
 		if _, err := mem.ExecContext(ctx, createSQL); err != nil {
+			if ctx.Err() != nil {
+				return FileAnalyticsResult{}, ctx.Err()
+			}
 			return FileAnalyticsResult{}, fmt.Errorf("mount virtual table %q: %w", table, err)
+		}
+		stFormat, stCols, _, _ := tracker.getSource(table).snapshot(fmtName == "parquet")
+		if stFormat == "" {
+			stFormat = fmtName
 		}
 		summaries = append(summaries, AnalyticsSourceSummary{
 			Table:     table,
 			Path:      abs,
-			Format:    fmtName,
+			Format:    stFormat,
 			SizeBytes: info.Size(),
+			Columns:   stCols,
 		})
 	}
 
@@ -569,6 +652,9 @@ func RunFileAnalyticsVtabQuery(parentCtx context.Context, req FileAnalyticsReque
 	}
 	rows, err := mem.QueryContext(ctx, sqlText)
 	if err != nil {
+		if ctx.Err() != nil {
+			return FileAnalyticsResult{}, ctx.Err()
+		}
 		return FileAnalyticsResult{}, fmt.Errorf("vtab analytics query failed: %s", store.Redact(err.Error()))
 	}
 	defer func() { _ = rows.Close() }()
@@ -603,14 +689,38 @@ func RunFileAnalyticsVtabQuery(parentCtx context.Context, req FileAnalyticsReque
 		resultRows = append(resultRows, vals)
 	}
 	if err := rows.Err(); err != nil {
+		if ctx.Err() != nil {
+			return FileAnalyticsResult{}, ctx.Err()
+		}
 		return FileAnalyticsResult{}, fmt.Errorf("vtab analytics scan failed: %s", store.Redact(err.Error()))
 	}
+	for i := range summaries {
+		if st := tracker.getSource(summaries[i].Table); st != nil {
+			sf, sc, rc, tr := st.snapshot(summaries[i].Format == "parquet")
+			if sf != "" {
+				summaries[i].Format = sf
+			}
+			if len(sc) > 0 {
+				summaries[i].Columns = sc
+			}
+			summaries[i].RowCount = rc
+			summaries[i].Truncated = tr
+		}
+	}
+	if outCols == nil {
+		outCols = []string{}
+	}
 	return FileAnalyticsResult{
-		Columns:    outCols,
-		Rows:       resultRows,
-		RowCount:   len(resultRows),
-		Truncated:  truncated,
-		DurationMs: time.Since(start).Milliseconds(),
-		Sources:    summaries,
+		Columns:     outCols,
+		Rows:        resultRows,
+		RowCount:    len(resultRows),
+		Truncated:   truncated,
+		DurationMs:  time.Since(start).Milliseconds(),
+		EngineMode:  "vtab",
+		ZeroCopy:    true,
+		Spilled:     false,
+		RowsScanned: tracker.rowsScanned.Load(),
+		BytesRead:   tracker.bytesRead.Load(),
+		Sources:     summaries,
 	}, nil
 }

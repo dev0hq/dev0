@@ -6,8 +6,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/daemon"
@@ -24,26 +28,100 @@ type CDCWiringOptions struct {
 	Resolver          CDCHandleResolver
 	RedisHook         db.CDCRedisHook
 	OnRedisInvalidate daemon.CDCRedisInvalidateFunc
+	CheckOwned        func() bool
 	RingSize          int
 }
 
 // DaemonCDCRegistry owns daemon-managed CDC sessions and their event fan-out hub.
 type DaemonCDCRegistry struct {
-	mu       sync.Mutex
-	srv      *daemon.Server
-	hub      *daemon.CDCEventHub
-	resolver CDCHandleResolver
-	hook     db.CDCRedisHook
-	sessions map[string]*managedCDCSession
+	mu         sync.Mutex
+	srv        *daemon.Server
+	hub        *daemon.CDCEventHub
+	resolver   CDCHandleResolver
+	hook       db.CDCRedisHook
+	checkOwned func() bool
+	sessions   map[string]*managedCDCSession
 }
 
 type managedCDCSession struct {
-	id      string
-	cfg     db.CDCHybridConfig
-	hybrid  *db.CDCHybridFeed
-	cancel  context.CancelFunc
-	done    chan struct{}
-	release func()
+	id           string
+	cfg          db.CDCHybridConfig
+	hybrid       *db.CDCHybridFeed
+	pollMu       sync.Mutex
+	stopped      atomic.Bool
+	eventCount   *atomic.Uint64
+	lastPollAtMs atomic.Int64
+	cancel       context.CancelFunc
+	done         chan struct{}
+	release      func()
+}
+
+func (r *DaemonCDCRegistry) requireOwned() error {
+	if r.checkOwned != nil && !r.checkOwned() {
+		return daemon.ErrDataPlaneNotOwned
+	}
+	return nil
+}
+
+func (r *DaemonCDCRegistry) sessionStatus(s *managedCDCSession) db.CDCHybridStatus {
+	st := s.hybrid.Status()
+	st.Running = !s.stopped.Load()
+	st.ViaDaemon = true
+	if s.eventCount != nil {
+		if n := s.eventCount.Load(); n > st.EventCount {
+			st.EventCount = n
+		}
+	}
+	if ts := s.lastPollAtMs.Load(); ts > st.LastPollAtMs {
+		st.LastPollAtMs = ts
+	}
+	switch st.Mode {
+	case db.CDCModeTrigger:
+		st.Source = "sqlite_trigger"
+	case db.CDCModeLogical:
+		st.Source = "pg_logical"
+	}
+	st.CDCStatus.Mode = string(st.Mode)
+	st.CDCStatus.FallbackReason = st.FallbackReason
+	return st
+}
+
+func buildDaemonPostgresConnString(conn store.DBConnection, password string) string {
+	host := strings.TrimSpace(conn.Host)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port := conn.Port
+	if port <= 0 {
+		port = 5432
+	}
+	u := &url.URL{
+		Scheme: "postgres",
+		Host:   net.JoinHostPort(host, strconv.Itoa(port)),
+		Path:   "/" + strings.TrimPrefix(strings.TrimSpace(conn.DatabaseName), "/"),
+	}
+	if conn.Username != "" || password != "" {
+		u.User = url.UserPassword(conn.Username, password)
+	}
+	q := u.Query()
+	mode := strings.ToLower(strings.TrimSpace(conn.TLSMode))
+	switch mode {
+	case "disable", "require", "verify-ca", "verify-full":
+		q.Set("sslmode", mode)
+	case "skip-verify":
+		q.Set("sslmode", "require")
+	case "":
+		if strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1" {
+			q.Set("sslmode", "disable")
+		} else {
+			q.Set("sslmode", "verify-full")
+		}
+	}
+	if conn.ReadOnly {
+		q.Set("default_transaction_read_only", "on")
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 func decodeCDCParams[T any](raw json.RawMessage) (T, error) {
@@ -78,7 +156,7 @@ func toDaemonCDCEvent(sessionID string, mode db.CDCMode, ev db.CDCEvent) daemon.
 }
 
 // RegisterCDCStreamHandlers registers the credit-controlled db.cdc.event stream
-// (emitting topic "db:cdc-event") and db.cdc.{start,stop,list,status,events} RPC methods
+// (emitting topic "db:cdc-event") and db.cdc.{start,stop,poll,list,status,events} RPC methods
 // onto srv. It returns the created DaemonCDCRegistry so the caller can close all active
 // feeds during daemon shutdown.
 func RegisterCDCStreamHandlers(srv *daemon.Server, opts CDCWiringOptions) (*DaemonCDCRegistry, error) {
@@ -90,16 +168,20 @@ func RegisterCDCStreamHandlers(srv *daemon.Server, opts CDCWiringOptions) (*Daem
 		return nil, err
 	}
 	reg := &DaemonCDCRegistry{
-		srv:      srv,
-		hub:      hub,
-		resolver: opts.Resolver,
-		hook:     opts.RedisHook,
-		sessions: make(map[string]*managedCDCSession),
+		srv:        srv,
+		hub:        hub,
+		resolver:   opts.Resolver,
+		hook:       opts.RedisHook,
+		checkOwned: opts.CheckOwned,
+		sessions:   make(map[string]*managedCDCSession),
 	}
 	if err := srv.Register("db.cdc.start", reg.handleStart); err != nil {
 		return nil, err
 	}
 	if err := srv.Register("db.cdc.stop", reg.handleStop); err != nil {
+		return nil, err
+	}
+	if err := srv.Register("db.cdc.poll", reg.handlePoll); err != nil {
 		return nil, err
 	}
 	if err := srv.Register("db.cdc.list", reg.handleList); err != nil {
@@ -140,6 +222,7 @@ func (r *DaemonCDCRegistry) Close() {
 }
 
 func (s *managedCDCSession) stop() {
+	s.stopped.Store(true)
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -172,6 +255,9 @@ type cdcStartRequest struct {
 }
 
 func (r *DaemonCDCRegistry) handleStart(ctx context.Context, raw json.RawMessage) (any, error) {
+	if err := r.requireOwned(); err != nil {
+		return nil, err
+	}
 	req, err := decodeCDCParams[cdcStartRequest](raw)
 	if err != nil {
 		return nil, err
@@ -222,6 +308,7 @@ func (r *DaemonCDCRegistry) handleStart(ctx context.Context, raw json.RawMessage
 		return nil, err
 	}
 
+	evCount := &atomic.Uint64{}
 	sCtx, sCancel := context.WithCancel(context.Background())
 	var logicalAttempt func(context.Context) error
 	if eng == "postgres" && strings.TrimSpace(pgConnString) != "" && strings.TrimSpace(cfg.SlotName) != "" && strings.TrimSpace(cfg.PublicationName) != "" {
@@ -236,6 +323,7 @@ func (r *DaemonCDCRegistry) handleStart(ctx context.Context, raw json.RawMessage
 				redact,
 				func(ev db.CDCEvent) error {
 					r.hub.PublishAndFanout(lCtx, r.srv, toDaemonCDCEvent(sessionID, db.CDCModeLogical, ev))
+					evCount.Add(1)
 					return nil
 				},
 			)
@@ -263,12 +351,13 @@ func (r *DaemonCDCRegistry) handleStart(ctx context.Context, raw json.RawMessage
 
 	done := make(chan struct{})
 	sess := &managedCDCSession{
-		id:      sessionID,
-		cfg:     cfg,
-		hybrid:  hybrid,
-		cancel:  sCancel,
-		done:    done,
-		release: release,
+		id:         sessionID,
+		cfg:        cfg,
+		hybrid:     hybrid,
+		eventCount: evCount,
+		cancel:     sCancel,
+		done:       done,
+		release:    release,
 	}
 	r.mu.Lock()
 	prev := r.sessions[sessionID]
@@ -292,7 +381,7 @@ func (r *DaemonCDCRegistry) handleStart(ctx context.Context, raw json.RawMessage
 		if intervalMs < 100 {
 			intervalMs = 1000
 		}
-		r.emitPollOnce(sCtx, sess)
+		_, _ = r.emitPollOnce(sCtx, sess)
 		ticker := time.NewTicker(time.Duration(intervalMs) * time.Millisecond)
 		defer ticker.Stop()
 		for {
@@ -300,25 +389,74 @@ func (r *DaemonCDCRegistry) handleStart(ctx context.Context, raw json.RawMessage
 			case <-sCtx.Done():
 				return
 			case <-ticker.C:
-				r.emitPollOnce(sCtx, sess)
+				_, _ = r.emitPollOnce(sCtx, sess)
 			}
 		}
 	}()
 
-	st := hybrid.Status()
+	st := r.sessionStatus(sess)
 	st.Mode = mode
+	st.CDCStatus.Mode = string(mode)
+	switch mode {
+	case db.CDCModeTrigger:
+		st.Source = "sqlite_trigger"
+	case db.CDCModeLogical:
+		st.Source = "pg_logical"
+	}
 	return st, nil
 }
 
-func (r *DaemonCDCRegistry) emitPollOnce(ctx context.Context, sess *managedCDCSession) {
+func (r *DaemonCDCRegistry) emitPollOnce(ctx context.Context, sess *managedCDCSession) ([]daemon.CDCStreamEvent, error) {
+	sess.pollMu.Lock()
+	defer sess.pollMu.Unlock()
+	if sess.stopped.Load() {
+		return []daemon.CDCStreamEvent{}, nil
+	}
 	evs, err := sess.hybrid.PollOnce(ctx)
-	if err != nil || len(evs) == 0 {
-		return
+	sess.lastPollAtMs.Store(time.Now().UnixMilli())
+	if err != nil {
+		return []daemon.CDCStreamEvent{}, err
+	}
+	if len(evs) == 0 {
+		return []daemon.CDCStreamEvent{}, nil
 	}
 	mode := sess.hybrid.Status().Mode
+	stored := make([]daemon.CDCStreamEvent, 0, len(evs))
 	for _, ev := range evs {
-		r.hub.PublishAndFanout(ctx, r.srv, toDaemonCDCEvent(sess.id, mode, ev))
+		se := r.hub.PublishAndFanout(ctx, r.srv, toDaemonCDCEvent(sess.id, mode, ev))
+		if sess.eventCount != nil {
+			sess.eventCount.Add(1)
+		}
+		stored = append(stored, se)
 	}
+	return stored, nil
+}
+
+func (r *DaemonCDCRegistry) handlePoll(ctx context.Context, raw json.RawMessage) (any, error) {
+	if err := r.requireOwned(); err != nil {
+		return nil, err
+	}
+	req, err := decodeCDCParams[struct {
+		SessionID string `json:"sessionId"`
+	}](raw)
+	if err != nil {
+		return nil, err
+	}
+	id := strings.TrimSpace(req.SessionID)
+	r.mu.Lock()
+	sess := r.sessions[id]
+	r.mu.Unlock()
+	if sess == nil {
+		return nil, fmt.Errorf("unknown CDC session %q", id)
+	}
+	evs, err := r.emitPollOnce(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"events": evs,
+		"status": r.sessionStatus(sess),
+	}, nil
 }
 
 func (r *DaemonCDCRegistry) handleStop(_ context.Context, raw json.RawMessage) (any, error) {
@@ -341,16 +479,22 @@ func (r *DaemonCDCRegistry) handleStop(_ context.Context, raw json.RawMessage) (
 }
 
 func (r *DaemonCDCRegistry) handleList(_ context.Context, _ json.RawMessage) (any, error) {
+	if err := r.requireOwned(); err != nil {
+		return nil, err
+	}
 	r.mu.Lock()
 	out := make([]db.CDCHybridStatus, 0, len(r.sessions))
 	for _, s := range r.sessions {
-		out = append(out, s.hybrid.Status())
+		out = append(out, r.sessionStatus(s))
 	}
 	r.mu.Unlock()
 	return out, nil
 }
 
 func (r *DaemonCDCRegistry) handleStatus(_ context.Context, raw json.RawMessage) (any, error) {
+	if err := r.requireOwned(); err != nil {
+		return nil, err
+	}
 	req, err := decodeCDCParams[struct {
 		SessionID string `json:"sessionId,omitempty"`
 	}](raw)
@@ -367,10 +511,13 @@ func (r *DaemonCDCRegistry) handleStatus(_ context.Context, raw json.RawMessage)
 	if sess == nil {
 		return nil, fmt.Errorf("unknown CDC session %q", id)
 	}
-	return sess.hybrid.Status(), nil
+	return r.sessionStatus(sess), nil
 }
 
 func (r *DaemonCDCRegistry) handleEvents(_ context.Context, raw json.RawMessage) (any, error) {
+	if err := r.requireOwned(); err != nil {
+		return nil, err
+	}
 	req, err := decodeCDCParams[struct {
 		SessionID string `json:"sessionId,omitempty"`
 		Table     string `json:"table,omitempty"`

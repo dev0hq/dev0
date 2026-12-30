@@ -998,8 +998,9 @@ export function SnapshotDB(connID: string): $CancellablePromise<db$0.BackupInfo>
 }
 
 /**
- * StartDBCDCSession starts an opt-in pure-Go local CDC watcher (SQLite PRAGMA data_version delta,
- * safe RO SQL polling fallback, or injected Redis stream hook) against connID or streamKey.
+ * StartDBCDCSession starts an opt-in pure-Go local CDC watcher (dev0d db.cdc.event stream when
+ * daemon.ownDataPlane is active, SQLite PRAGMA data_version delta, safe RO SQL polling fallback,
+ * or injected Redis stream hook) against connID or streamKey.
  */
 export function StartDBCDCSession(req: $models.DBCDCStartRequest): $CancellablePromise<db$0.CDCStatus> {
     return $Call.ByID(654602368, req).then(($result: any) => {
@@ -1008,7 +1009,7 @@ export function StartDBCDCSession(req: $models.DBCDCStartRequest): $CancellableP
 }
 
 /**
- * StopDBCDCSession stops and releases an active CDC polling session.
+ * StopDBCDCSession stops and releases an active CDC polling or daemon streaming session.
  */
 export function StopDBCDCSession(sessionID: string): $CancellablePromise<void> {
     return $Call.ByID(1194668896, sessionID);

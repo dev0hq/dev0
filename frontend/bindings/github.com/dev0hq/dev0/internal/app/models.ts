@@ -459,6 +459,9 @@ export class DBCDCStartRequest {
      * nil defaults to true
      */
     "redactSecrets"?: boolean | null;
+    "slotName"?: string;
+    "publicationName"?: string;
+    "allowPollFallback"?: boolean | null;
 
     /** Creates a new DBCDCStartRequest instance. */
     constructor($$source: Partial<DBCDCStartRequest> = {}) {

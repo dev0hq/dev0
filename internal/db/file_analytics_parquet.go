@@ -336,6 +336,10 @@ func WriteParquetFile(path string, columns []string, rows [][]any) error {
 
 // WriteParquetFileWithOptions writes columns and rows atomically to path with Parquet v2 codec/dictionary options.
 func WriteParquetFileWithOptions(path string, columns []string, rows [][]any, opts ParquetWriteOptions) error {
+	return writeParquetFileWithOptionsAndCap(path, columns, rows, opts, MaxAnalyticsFileBytes)
+}
+
+func writeParquetFileWithOptionsAndCap(path string, columns []string, rows [][]any, opts ParquetWriteOptions, maxBytes int64) error {
 	clean, err := validateAnalyticsOutputPath(path)
 	if err != nil {
 		return err
@@ -344,8 +348,8 @@ func WriteParquetFileWithOptions(path string, columns []string, rows [][]any, op
 	if err != nil {
 		return err
 	}
-	if len(data) > MaxAnalyticsFileBytes {
-		return fmt.Errorf("parquet export exceeds %d MiB cap", MaxAnalyticsFileBytes>>20)
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return fmt.Errorf("parquet export exceeds %d MiB cap", maxBytes>>20)
 	}
 	dir := filepath.Dir(clean)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

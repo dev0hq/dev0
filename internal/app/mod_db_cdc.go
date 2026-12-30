@@ -16,15 +16,18 @@ const maxActiveCDCSessions = 16
 // DBCDCStartRequest configures an opt-in local CDC polling session over an existing DB connection
 // or an injected Redis stream hook (when StreamKey is set).
 type DBCDCStartRequest struct {
-	SessionID      string `json:"sessionId,omitempty"`
-	ConnID         string `json:"connId"`
-	Table          string `json:"table"`
-	StreamKey      string `json:"streamKey,omitempty"`
-	PKColumn       string `json:"pkColumn,omitempty"`
-	CursorColumn   string `json:"cursorColumn,omitempty"`
-	PollIntervalMs int    `json:"pollIntervalMs,omitempty"`
-	MaxBatch       int    `json:"maxBatch,omitempty"`
-	RedactSecrets  *bool  `json:"redactSecrets,omitempty"` // nil defaults to true
+	SessionID         string `json:"sessionId,omitempty"`
+	ConnID            string `json:"connId"`
+	Table             string `json:"table"`
+	StreamKey         string `json:"streamKey,omitempty"`
+	PKColumn          string `json:"pkColumn,omitempty"`
+	CursorColumn      string `json:"cursorColumn,omitempty"`
+	PollIntervalMs    int    `json:"pollIntervalMs,omitempty"`
+	MaxBatch          int    `json:"maxBatch,omitempty"`
+	RedactSecrets     *bool  `json:"redactSecrets,omitempty"` // nil defaults to true
+	SlotName          string `json:"slotName,omitempty"`
+	PublicationName   string `json:"publicationName,omitempty"`
+	AllowPollFallback *bool  `json:"allowPollFallback,omitempty"`
 }
 
 // DBCDCPollResult bundles newly observed CDC events and the latest feed status.
@@ -35,6 +38,7 @@ type DBCDCPollResult struct {
 
 type cdcSessionEntry struct {
 	feed    *db.CDCFeed
+	daemon  *daemonCDCHandle
 	release func()
 }
 
@@ -82,10 +86,7 @@ func CleanupDBCDCSessions(m *DBModule) {
 	reg.redisHook = nil
 	reg.mu.Unlock()
 	for _, entry := range entries {
-		entry.feed.Stop()
-		if entry.release != nil {
-			entry.release()
-		}
+		stopCDCEntry(entry)
 	}
 }
 
@@ -93,14 +94,21 @@ func stopCDCEntry(entry *cdcSessionEntry) {
 	if entry == nil {
 		return
 	}
-	entry.feed.Stop()
+	if entry.daemon != nil {
+		stopDaemonCDCEntry(entry.daemon)
+		return
+	}
+	if entry.feed != nil {
+		entry.feed.Stop()
+	}
 	if entry.release != nil {
 		entry.release()
 	}
 }
 
-// StartDBCDCSession starts an opt-in pure-Go local CDC watcher (SQLite PRAGMA data_version delta,
-// safe RO SQL polling fallback, or injected Redis stream hook) against connID or streamKey.
+// StartDBCDCSession starts an opt-in pure-Go local CDC watcher (dev0d db.cdc.event stream when
+// daemon.ownDataPlane is active, SQLite PRAGMA data_version delta, safe RO SQL polling fallback,
+// or injected Redis stream hook) against connID or streamKey.
 func (api *DBAPI) StartDBCDCSession(req DBCDCStartRequest) (db.CDCStatus, error) {
 	sqlMgr, deps, err := api.m.state()
 	if err != nil {
@@ -139,14 +147,19 @@ func (api *DBAPI) StartDBCDCSession(req DBCDCStartRequest) (db.CDCStatus, error)
 		if err != nil {
 			return db.CDCStatus{}, err
 		}
+		if sid == "" {
+			sid = fmt.Sprintf("cdc-%s-%d", cid, time.Now().UnixMilli())
+		}
+		if ep, ok := api.m.daemonDataPlaneEndpoint(deps); ok {
+			if st, handled, dErr := startDaemonCDCSession(deps, reg, ep, sid, conn, req, redact); handled {
+				return st, dErr
+			}
+		}
 		handle, release, err = sqlMgr.AcquireHandle(conn, pw)
 		if err != nil {
 			return db.CDCStatus{}, err
 		}
 		engine = conn.Engine
-		if sid == "" {
-			sid = fmt.Sprintf("cdc-%s-%d", cid, time.Now().UnixMilli())
-		}
 	}
 	spec := db.CDCSourceSpec{
 		SessionID:      sid,
@@ -182,10 +195,7 @@ func (api *DBAPI) StartDBCDCSession(req DBCDCStartRequest) (db.CDCStatus, error)
 	if old != nil {
 		stopCDCEntry(old)
 	}
-	parentCtx := deps.StopCtx
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
+	parentCtx := nonNilContext(deps.StopCtx)
 	if err := feed.Start(parentCtx); err != nil {
 		reg.mu.Lock()
 		if reg.sessions[sid] == entry {
@@ -200,7 +210,7 @@ func (api *DBAPI) StartDBCDCSession(req DBCDCStartRequest) (db.CDCStatus, error)
 	return feed.Status(), nil
 }
 
-// StopDBCDCSession stops and releases an active CDC polling session.
+// StopDBCDCSession stops and releases an active CDC polling or daemon streaming session.
 func (api *DBAPI) StopDBCDCSession(sessionID string) error {
 	if _, _, err := api.m.state(); err != nil {
 		return err
@@ -237,11 +247,10 @@ func (api *DBAPI) PollDBCDCSession(sessionID string) (DBCDCPollResult, error) {
 	if !ok {
 		return DBCDCPollResult{}, fmt.Errorf("CDC session %q not found", sessionID)
 	}
-	parentCtx := deps.StopCtx
-	if parentCtx == nil {
-		parentCtx = context.Background()
+	if entry.daemon != nil {
+		return pollDaemonCDCSession(deps.StopCtx, entry.daemon)
 	}
-	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 10*time.Second)
 	defer cancel()
 	evs, err := entry.feed.PollOnce(ctx)
 	return DBCDCPollResult{Events: evs, Status: entry.feed.Status()}, err
@@ -249,7 +258,8 @@ func (api *DBAPI) PollDBCDCSession(sessionID string) (DBCDCPollResult, error) {
 
 // ListDBCDCEvents returns buffered CDC events with Seq > sinceSeq for sessionID.
 func (api *DBAPI) ListDBCDCEvents(sessionID string, sinceSeq uint64, limit int) ([]db.CDCEvent, error) {
-	if _, _, err := api.m.state(); err != nil {
+	_, deps, err := api.m.state()
+	if err != nil {
 		return nil, err
 	}
 	sid := strings.TrimSpace(sessionID)
@@ -260,12 +270,16 @@ func (api *DBAPI) ListDBCDCEvents(sessionID string, sinceSeq uint64, limit int) 
 	if !ok {
 		return nil, fmt.Errorf("CDC session %q not found", sessionID)
 	}
+	if entry.daemon != nil {
+		return listDaemonCDCEvents(deps.StopCtx, entry.daemon, sinceSeq, limit)
+	}
 	return entry.feed.EventsSince(sinceSeq, limit), nil
 }
 
 // ListDBCDCSessions returns status snapshots for all active CDC sessions.
 func (api *DBAPI) ListDBCDCSessions() []db.CDCStatus {
-	if _, _, err := api.m.state(); err != nil {
+	_, deps, err := api.m.state()
+	if err != nil {
 		return []db.CDCStatus{}
 	}
 	reg := api.m.cdcRegistry()
@@ -277,9 +291,5 @@ func (api *DBAPI) ListDBCDCSessions() []db.CDCStatus {
 		}
 	}
 	reg.mu.Unlock()
-	out := make([]db.CDCStatus, 0, len(entries))
-	for _, entry := range entries {
-		out = append(out, entry.feed.Status())
-	}
-	return out
+	return mergeDaemonCDCSessions(deps.StopCtx, entries)
 }

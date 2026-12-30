@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -601,11 +602,16 @@ func main() {
 			if hErr != nil {
 				return nil, "", nil, scrubDPErr(hErr, pw)
 			}
-			return handle, "", release, nil
+			var pgConnStr string
+			if strings.EqualFold(conn.Engine, "postgres") && strings.TrimSpace(conn.SSHHostID) == "" {
+				pgConnStr = buildDaemonPostgresConnString(conn, pw)
+			}
+			return handle, pgConnStr, release, nil
 		}
 	}
 	cdcReg, err := RegisterCDCStreamHandlers(srv, CDCWiringOptions{
-		Resolver: cdcResolver,
+		Resolver:   cdcResolver,
+		CheckOwned: dataPlane.IsOwned,
 	})
 	if err != nil {
 		log.Fatalf("dev0d: register cdc stream handlers: %v", err)

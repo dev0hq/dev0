@@ -135,6 +135,8 @@ func (h *CDCHybridFeed) Status() CDCHybridStatus {
 	mode := h.mode
 	reason := h.fallbackReason
 	h.mu.Unlock()
+	st.Mode = string(mode)
+	st.FallbackReason = reason
 	return CDCHybridStatus{
 		CDCStatus:      st,
 		Mode:           mode,

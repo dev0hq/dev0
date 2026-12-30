@@ -16,6 +16,20 @@
     if (typeof v === 'object') return JSON.stringify(v);
     return String(v);
   }
+
+  function formatBytes(n?: number): string {
+    if (!n || n <= 0) return '';
+    if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MiB`;
+    if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1)} KiB`;
+    return `${n} B`;
+  }
+
+  function engineBadge(r: FileAnalyticsResult): string {
+    if (r.engineMode === 'vtab' || r.zeroCopy) return 'vtab · zero-copy';
+    if (r.engineMode === 'spill' || r.spilled) return 'spill';
+    if (r.engineMode === 'ingest') return 'ingest';
+    return '';
+  }
 </script>
 
 <div class="fa-results">
@@ -24,11 +38,22 @@
       centered
       icon="table"
       title="Join local CSV, JSONL, Parquet, and Redis snapshots"
-      description="Mount exported files as temporary tables and run read-only SELECT/WITH queries without Docker or DuckDB."
+      description="Stream exported files directly via dev0_file_vtab and run read-only SELECT/WITH queries without Docker or DuckDB."
     />
   {:else}
     <div class="fa-meta-bar mono muted">
-      <span>{result.rowCount} row(s){result.truncated ? ' (truncated)' : ''} · {result.durationMs} ms</span>
+      <div class="fa-meta-stats">
+        {#if engineBadge(result)}
+          <span class={result.zeroCopy ? 'badge mono ok' : 'badge mono'}>{engineBadge(result)}</span>
+        {/if}
+        <span>{result.rowCount} row(s){result.truncated ? ' (truncated)' : ''} · {result.durationMs} ms</span>
+        {#if result.rowsScanned}
+          <span>scanned {result.rowsScanned.toLocaleString()} row(s)</span>
+        {/if}
+        {#if formatBytes(result.bytesRead)}
+          <span>{formatBytes(result.bytesRead)} read</span>
+        {/if}
+      </div>
       <div class="row-gap-sm">
         <UiButton size="sm" variant="ghost" onclick={() => onExportClient('csv')}>Export CSV</UiButton>
         <UiButton size="sm" variant="ghost" onclick={() => onExportClient('json')}>Export JSON</UiButton>
@@ -73,11 +98,18 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
     font-size: 0.7143rem;
     padding: 3px 8px;
     border-bottom: 1px solid var(--border);
     background: var(--bg-ctx);
+  }
+  .fa-meta-stats {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .fa-table-wrap {
     flex: 1;

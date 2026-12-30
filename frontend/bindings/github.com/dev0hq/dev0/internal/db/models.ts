@@ -200,6 +200,9 @@ export class CDCStatus {
     "engine": string;
     "table": string;
     "source": string;
+    "mode"?: string;
+    "fallbackReason"?: string;
+    "viaDaemon"?: boolean;
     "lastVersion": number;
     "lastCursor"?: string;
     "eventCount": number;
@@ -1341,6 +1344,11 @@ export class FileAnalyticsRequest {
     "maxRows"?: number;
     "timeoutSec"?: number;
 
+    /**
+     * "" / auto | vtab | ingest
+     */
+    "mode"?: string;
+
     /** Creates a new FileAnalyticsRequest instance. */
     constructor($$source: Partial<FileAnalyticsRequest> = {}) {
         if (!("sources" in $$source)) {
@@ -1367,7 +1375,7 @@ export class FileAnalyticsRequest {
 }
 
 /**
- * FileAnalyticsResult holds tabular rows, schema summaries, and timing from an ad-hoc file analytics query.
+ * FileAnalyticsResult holds tabular rows, schema summaries, timing, and engine telemetry from an ad-hoc file analytics query.
  */
 export class FileAnalyticsResult {
     "columns": string[];
@@ -1375,6 +1383,15 @@ export class FileAnalyticsResult {
     "rowCount": number;
     "truncated"?: boolean;
     "durationMs": number;
+
+    /**
+     * vtab | ingest | spill
+     */
+    "engineMode"?: string;
+    "zeroCopy"?: boolean;
+    "spilled"?: boolean;
+    "rowsScanned"?: number;
+    "bytesRead"?: number;
     "sources": AnalyticsSourceSummary[];
 
     /** Creates a new FileAnalyticsResult instance. */
@@ -1404,7 +1421,7 @@ export class FileAnalyticsResult {
     static createFrom($$source: any = {}): FileAnalyticsResult {
         const $$createField0_0 = $$createType0;
         const $$createField1_0 = $$createType21;
-        const $$createField5_0 = $$createType23;
+        const $$createField10_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -1413,7 +1430,7 @@ export class FileAnalyticsResult {
             $$parsedSource["rows"] = $$createField1_0($$parsedSource["rows"]);
         }
         if ("sources" in $$parsedSource) {
-            $$parsedSource["sources"] = $$createField5_0($$parsedSource["sources"]);
+            $$parsedSource["sources"] = $$createField10_0($$parsedSource["sources"]);
         }
         return new FileAnalyticsResult($$parsedSource as Partial<FileAnalyticsResult>);
     }

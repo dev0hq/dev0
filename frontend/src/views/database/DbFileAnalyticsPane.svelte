@@ -27,10 +27,17 @@
     { value: 'parquet', label: 'Parquet' },
   ];
 
+  const modeItems: UiSelectItem[] = [
+    { value: 'auto', label: 'Auto (vtab)' },
+    { value: 'vtab', label: 'Zero-copy vtab' },
+    { value: 'ingest', label: 'Ingest / Spill' },
+  ];
+
   let nextId = 2;
   let reqSeq = 0;
   let activeQueryId = '';
   let sources = $state<SourceRow[]>([{ id: 1, table: 'data', path: '', format: 'auto' }]);
+  let engineMode = $state<'auto' | 'vtab' | 'ingest'>('auto');
   let sql = $state('SELECT * FROM data LIMIT 50');
   let maxRows = $state(500);
   let timeoutSec = $state(15);
@@ -99,6 +106,7 @@
       sql: sql.trim(),
       maxRows: rowCap,
       timeoutSec: timeCap,
+      mode: engineMode,
     };
   }
 
@@ -123,7 +131,11 @@
       const res = await databaseApi.runFileAnalyticsQuery(buildAnalyticsRequest(qid));
       if (seq !== reqSeq) return;
       result = res;
-      onLog?.('db', 'ok', `File analytics returned ${res.rowCount} row(s) in ${res.durationMs} ms`);
+      onLog?.(
+        'db',
+        'ok',
+        `File analytics (${res.engineMode || 'vtab'}) returned ${res.rowCount} row(s) in ${res.durationMs} ms`,
+      );
     } catch (err) {
       if (seq === reqSeq) errMsg = String(err);
     } finally {
@@ -176,7 +188,15 @@
   <div class="fa-sources">
     <div class="fa-head">
       <span class="fa-title">Local File SQL Analytics</span>
-      <span class="mono muted fa-hint">Pure-Go SQLite · Read-only · 64 MiB cap</span>
+      <span class="mono muted fa-hint">Pure-Go SQLite · Zero-copy vtab · Read-only</span>
+      <UiSelect
+        compact
+        ariaLabel="Analytics engine mode"
+        items={modeItems}
+        value={engineMode}
+        onValueChange={(v) => (engineMode = v as 'auto' | 'vtab' | 'ingest')}
+        className="fa-mode"
+      />
       <label class="fa-lim mono muted">
         Rows
         <input
@@ -320,6 +340,10 @@
   }
   :global(.fa-fmt) {
     width: 120px;
+    flex: none;
+  }
+  :global(.fa-mode) {
+    width: 136px;
     flex: none;
   }
   .fa-lim {

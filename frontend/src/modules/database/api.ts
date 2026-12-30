@@ -840,6 +840,7 @@ export interface FileAnalyticsRequest {
   sql: string;
   maxRows?: number;
   timeoutSec?: number;
+  mode?: 'auto' | 'vtab' | 'ingest';
 }
 
 export interface FileAnalyticsResult {
@@ -848,6 +849,11 @@ export interface FileAnalyticsResult {
   rowCount: number;
   truncated?: boolean;
   durationMs: number;
+  engineMode?: string;
+  zeroCopy?: boolean;
+  spilled?: boolean;
+  rowsScanned?: number;
+  bytesRead?: number;
   sources: AnalyticsSourceSummary[];
 }
 
@@ -871,4 +877,7 @@ export interface DBCDCStartRequest {
   pollIntervalMs?: number;
   maxBatch?: number;
   redactSecrets?: boolean | null;
+  slotName?: string;
+  publicationName?: string;
+  allowPollFallback?: boolean | null;
 }

@@ -304,18 +304,23 @@ func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, 
 }
 
 func runAnalyticsQueryRowsWithThreshold(parentCtx context.Context, req FileAnalyticsRequest, spillThreshold int64, onRow func(cols []string, row []any) error) ([]AnalyticsSourceSummary, []string, error) {
+	summaries, outCols, _, err := runAnalyticsQueryRowsWithSpill(parentCtx, req, spillThreshold, onRow)
+	return summaries, outCols, err
+}
+
+func runAnalyticsQueryRowsWithSpill(parentCtx context.Context, req FileAnalyticsRequest, spillThreshold int64, onRow func(cols []string, row []any) error) ([]AnalyticsSourceSummary, []string, bool, error) {
 	if len(req.Sources) == 0 {
-		return nil, nil, fmt.Errorf("at least one analytics source file is required")
+		return nil, nil, false, fmt.Errorf("at least one analytics source file is required")
 	}
 	if len(req.Sources) > maxAnalyticsSources {
-		return nil, nil, fmt.Errorf("at most %d analytics sources are allowed per query", maxAnalyticsSources)
+		return nil, nil, false, fmt.Errorf("at most %d analytics sources are allowed per query", maxAnalyticsSources)
 	}
 	sqlText := strings.TrimSpace(req.SQL)
 	if sqlText == "" {
-		return nil, nil, fmt.Errorf("SQL query is required")
+		return nil, nil, false, fmt.Errorf("SQL query is required")
 	}
 	if err := ValidateQuery(sqlText, true, true); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -332,39 +337,40 @@ func runAnalyticsQueryRowsWithThreshold(parentCtx context.Context, req FileAnaly
 
 	totalBytes, err := SumAnalyticsSourceBytes(req.Sources)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	spillHandle, err := OpenAnalyticsSpillDB(totalBytes, spillThreshold)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	defer func() { _ = spillHandle.Close() }()
+	spilled := spillHandle.Spilled
 	mem := spillHandle.DB
 
 	seenTables := make(map[string]bool, len(req.Sources))
 	summaries := make([]AnalyticsSourceSummary, 0, len(req.Sources))
 	for i, src := range req.Sources {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, spilled, err
 		}
 		abs, info, err := validateAnalyticsFilePath(src.Path)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, spilled, err
 		}
 		fmtName, err := detectAnalyticsFormat(abs, src.Format)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, spilled, err
 		}
 		table := strings.TrimSpace(src.Table)
 		if table == "" {
 			table = sanitizeAnalyticsIdent(strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs)), fmt.Sprintf("t%d", i+1))
 		}
 		if !validAnalyticsTableRe.MatchString(table) {
-			return nil, nil, fmt.Errorf("invalid table alias %q", table)
+			return nil, nil, spilled, fmt.Errorf("invalid table alias %q", table)
 		}
 		lowTable := strings.ToLower(table)
 		if seenTables[lowTable] {
-			return nil, nil, fmt.Errorf("duplicate table alias %q", table)
+			return nil, nil, spilled, fmt.Errorf("duplicate table alias %q", table)
 		}
 		seenTables[lowTable] = true
 
@@ -382,7 +388,7 @@ func runAnalyticsQueryRowsWithThreshold(parentCtx context.Context, req FileAnaly
 			fmtName, cols, rowCount, truncated, err = streamJSONLToSQLite(ctx, mem, table, abs, fmtName, maxAnalyticsRows)
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, spilled, err
 		}
 		summaries = append(summaries, AnalyticsSourceSummary{
 			Table:     table,
@@ -396,21 +402,21 @@ func runAnalyticsQueryRowsWithThreshold(parentCtx context.Context, req FileAnaly
 	}
 
 	if _, err := mem.ExecContext(ctx, `PRAGMA query_only = ON`); err != nil {
-		return nil, nil, err
+		return nil, nil, spilled, err
 	}
 	qRows, err := mem.QueryContext(ctx, sqlText)
 	if err != nil {
-		return nil, nil, fmt.Errorf("analytics query failed: %s", store.Redact(err.Error()))
+		return nil, nil, spilled, fmt.Errorf("analytics query failed: %s", store.Redact(err.Error()))
 	}
 	defer func() { _ = qRows.Close() }()
 
 	outCols, err := qRows.Columns()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, spilled, err
 	}
 	for qRows.Next() {
 		if err := ctx.Err(); err != nil {
-			return nil, outCols, err
+			return nil, outCols, spilled, err
 		}
 		vals := make([]any, len(outCols))
 		ptrs := make([]any, len(outCols))
@@ -418,7 +424,7 @@ func runAnalyticsQueryRowsWithThreshold(parentCtx context.Context, req FileAnaly
 			ptrs[i] = &vals[i]
 		}
 		if err := qRows.Scan(ptrs...); err != nil {
-			return nil, outCols, err
+			return nil, outCols, spilled, err
 		}
 		for i, v := range vals {
 			if b, ok := v.([]byte); ok {
@@ -427,15 +433,15 @@ func runAnalyticsQueryRowsWithThreshold(parentCtx context.Context, req FileAnaly
 		}
 		if err := onRow(outCols, vals); err != nil {
 			if errors.Is(err, errAnalyticsStop) {
-				return summaries, outCols, nil
+				return summaries, outCols, spilled, nil
 			}
-			return nil, outCols, err
+			return nil, outCols, spilled, err
 		}
 	}
 	if err := qRows.Err(); err != nil {
-		return nil, outCols, fmt.Errorf("analytics scan failed: %s", store.Redact(err.Error()))
+		return nil, outCols, spilled, fmt.Errorf("analytics scan failed: %s", store.Redact(err.Error()))
 	}
-	return summaries, outCols, nil
+	return summaries, outCols, spilled, nil
 }
 
 var errAnalyticsStop = errors.New("analytics stream stop")

@@ -2,10 +2,14 @@ package db
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFileAnalyticsVtabCSVNDJSONParquet(t *testing.T) {
@@ -111,5 +115,166 @@ func TestFileAnalyticsVtabSecurityAndCleanup(t *testing.T) {
 	}
 	if cur.file != nil || !cur.Eof() {
 		t.Fatalf("expected closed cursor with nil file and EOF=true")
+	}
+}
+
+func TestFileAnalyticsVtabRedisJSONLAndParquetV2(t *testing.T) {
+	dir := t.TempDir()
+	redisPath := filepath.Join(dir, "redis.jsonl")
+	redisData := strings.Join([]string{
+		`{"format":"dev0-redis-snapshot/v1","key":"sess:1","type":"string","ttlMs":5000,"sizeBytes":42,"valuePreview":"alice","shard":"127.0.0.1:7000"}`,
+		`{"format":"dev0-redis-snapshot/v1","key":"sess:2","type":"hash","ttlMs":-1,"sizeBytes":100,"valuePreview":"bob","shard":"127.0.0.1:7001"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(redisPath, []byte(redisData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, fmtOpt := range []string{"auto", "redis_jsonl"} {
+		res, err := RunFileAnalyticsQuery(context.Background(), FileAnalyticsRequest{
+			Sources: []AnalyticsSourceSpec{{Table: "cache", Path: redisPath, Format: fmtOpt}},
+			SQL:     `SELECT key, type, size_bytes FROM cache ORDER BY key`,
+		})
+		if err != nil {
+			t.Fatalf("redis_jsonl (%s) failed: %v", fmtOpt, err)
+		}
+		if res.EngineMode != "vtab" || !res.ZeroCopy || res.Spilled || res.RowsScanned != 2 || res.BytesRead == 0 {
+			t.Fatalf("unexpected telemetry (%s): %+v", fmtOpt, res)
+		}
+		if res.Sources[0].Format != "redis_jsonl" || res.Sources[0].RowCount != 2 || len(res.Sources[0].Columns) != 8 {
+			t.Fatalf("unexpected source summary (%s): %+v", fmtOpt, res.Sources[0])
+		}
+	}
+
+	// Multi-row-group Parquet (> 2048 rows) with Snappy, Zstd, and Dictionary pages.
+	const numRows = parquetRowGroupRows + 50
+	rows := make([][]any, numRows)
+	for i := range numRows {
+		rows[i] = []any{int64(i + 1), fmt.Sprintf("k%d", i%4), float64(i) * 0.5}
+	}
+	for _, tc := range []struct {
+		name string
+		opts ParquetWriteOptions
+	}{
+		{"snappy_dict", ParquetWriteOptions{Codec: ParquetCodecSnappy, Dictionary: true}},
+		{"zstd_dict", ParquetWriteOptions{Codec: ParquetCodecZstd, Dictionary: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pqPath := filepath.Join(dir, tc.name+".parquet")
+			if err := WriteParquetFileWithOptions(pqPath, []string{"id", "grp", "val"}, rows, tc.opts); err != nil {
+				t.Fatalf("WriteParquetFileWithOptions: %v", err)
+			}
+			res, err := RunFileAnalyticsVtabQuery(context.Background(), FileAnalyticsRequest{
+				Sources: []AnalyticsSourceSpec{{Table: "pq", Path: pqPath, Format: "parquet"}},
+				SQL:     `SELECT grp, COUNT(*) AS cnt FROM pq GROUP BY grp ORDER BY grp`,
+			})
+			if err != nil {
+				t.Fatalf("vtab %s failed: %v", tc.name, err)
+			}
+			if res.RowCount != 4 || res.RowsScanned != numRows || res.BytesRead == 0 || res.Sources[0].RowCount != numRows {
+				t.Fatalf("unexpected parquet vtab result (%s): %+v", tc.name, res)
+			}
+		})
+	}
+}
+
+func TestFileAnalyticsVtabCancelAndModes(t *testing.T) {
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "small.csv")
+	if err := os.WriteFile(csvPath, []byte("id,val\n1,a\n2,b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ingRes, err := RunFileAnalyticsQuery(context.Background(), FileAnalyticsRequest{
+		Sources: []AnalyticsSourceSpec{{Table: "s", Path: csvPath}},
+		SQL:     `SELECT COUNT(*) FROM s`,
+		Mode:    "ingest",
+	})
+	if err != nil {
+		t.Fatalf("ingest mode failed: %v", err)
+	}
+	if ingRes.EngineMode != "ingest" || ingRes.ZeroCopy || ingRes.Spilled || ingRes.RowsScanned != 2 || ingRes.BytesRead == 0 {
+		t.Fatalf("unexpected ingest telemetry: %+v", ingRes)
+	}
+
+	if _, err := RunFileAnalyticsQuery(context.Background(), FileAnalyticsRequest{
+		Sources: []AnalyticsSourceSpec{{Table: "s", Path: csvPath}},
+		SQL:     `SELECT 1`,
+		Mode:    "bogus",
+	}); err == nil {
+		t.Fatal("expected error for unsupported analytics mode")
+	}
+
+	// Pre-cancelled context on vtab returns context.Canceled cleanly.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := RunFileAnalyticsVtabQuery(ctx, FileAnalyticsRequest{
+		Sources: []AnalyticsSourceSpec{{Table: "s", Path: csvPath}},
+		SQL:     `SELECT * FROM s`,
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+
+	// Mid-scan cancellation on a large CSV must abort promptly.
+	bigCSV := filepath.Join(dir, "cancel.csv")
+	generateLargeCSVFixture(t, bigCSV, 12<<20)
+	midCtx, midCancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(15 * time.Millisecond)
+		midCancel()
+	}()
+	_, midErr := RunFileAnalyticsVtabQuery(midCtx, FileAnalyticsRequest{
+		Sources:    []AnalyticsSourceSpec{{Table: "big", Path: bigCSV, Format: "csv"}},
+		SQL:        `SELECT grp, COUNT(*) FROM big GROUP BY grp`,
+		TimeoutSec: 20,
+	})
+	if midErr != nil && !errors.Is(midErr, context.Canceled) {
+		t.Fatalf("expected nil or context.Canceled on mid-scan cancel, got %v", midErr)
+	}
+}
+
+func TestFileAnalyticsVtabLargeFilesBoundedHeap(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping > 64 MiB vtab test in short mode")
+	}
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "big66.csv")
+	wantCSVRows := generateLargeCSVFixture(t, csvPath, 65<<20)
+	jsonlPath := filepath.Join(dir, "big66.jsonl")
+	wantJSONLRows := generateLargeJSONLFixture(t, jsonlPath, 65<<20)
+
+	for _, tc := range []struct {
+		name     string
+		path     string
+		format   string
+		wantRows int64
+	}{
+		{"csv_65mib", csvPath, "csv", wantCSVRows},
+		{"jsonl_65mib", jsonlPath, "jsonl", wantJSONLRows},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime.GC()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			res, err := RunFileAnalyticsQuery(context.Background(), FileAnalyticsRequest{
+				Sources:    []AnalyticsSourceSpec{{Table: "t", Path: tc.path, Format: tc.format}},
+				SQL:        `SELECT grp, COUNT(*) AS cnt FROM t GROUP BY grp ORDER BY grp`,
+				TimeoutSec: 30,
+			})
+			runtime.GC()
+			runtime.ReadMemStats(&after)
+			if err != nil {
+				t.Fatalf("large %s vtab query failed: %v", tc.name, err)
+			}
+			if res.EngineMode != "vtab" || !res.ZeroCopy || res.BytesRead < 65<<20 || res.RowsScanned != tc.wantRows || res.RowCount != 8 {
+				t.Fatalf("unexpected large %s result: mode=%s zero=%v bytes=%d scanned=%d wantRows=%d rowCount=%d",
+					tc.name, res.EngineMode, res.ZeroCopy, res.BytesRead, res.RowsScanned, tc.wantRows, res.RowCount)
+			}
+			var growth int64
+			if after.HeapAlloc > before.HeapAlloc {
+				growth = int64(after.HeapAlloc - before.HeapAlloc)
+			}
+			if growth >= 48<<20 {
+				t.Fatalf("heap growth %d MiB exceeded 48 MiB cap on %s", growth>>20, tc.name)
+			}
+		})
 	}
 }
