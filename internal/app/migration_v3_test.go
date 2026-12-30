@@ -29,8 +29,8 @@ func TestMigrationV8RejectsLegacyBelowV5ConfigAndWorkspace(t *testing.T) {
 		if err := fsutil.WriteAtomicTemp(paths.BaseDir, "legacy-*.tmp", paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-			t.Fatalf("expected upgrade via v9.x error for %s, got %v", raw, err)
+		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+			t.Fatalf("expected upgrade via v10.x error for %s, got %v", raw, err)
 		}
 	}
 
@@ -47,8 +47,8 @@ func TestMigrationV8RejectsLegacyBelowV5ConfigAndWorkspace(t *testing.T) {
 		if err := fsutil.WriteAtomicTemp(wsDir, "ws-legacy-*.tmp", wsPath, []byte(raw), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := config.LoadWorkspaceManifest(wsDir); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-			t.Fatalf("expected upgrade via v9.x workspace error for %s, got %v", raw, err)
+		if _, _, err := config.LoadWorkspaceManifest(wsDir); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+			t.Fatalf("expected upgrade via v10.x workspace error for %s, got %v", raw, err)
 		}
 	}
 }

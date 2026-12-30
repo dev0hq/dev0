@@ -68,8 +68,8 @@ func TestMigrationV8ToV9UpgradeAndRollbackDrill(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config.Load v8->v9: %v", err)
 	}
-	if cfg.SchemaVersion != config.CurrentSchemaVersion || config.CurrentSchemaVersion != 9 {
-		t.Fatalf("expected schemaVersion 9, got %d", cfg.SchemaVersion)
+	if cfg.SchemaVersion != config.CurrentSchemaVersion || config.CurrentSchemaVersion != 10 {
+		t.Fatalf("expected schemaVersion 10, got %d", cfg.SchemaVersion)
 	}
 	if cfg.Proxy.Engine != "caddy" {
 		t.Fatalf("expected caddy preserved, got proxy.engine=%q", cfg.Proxy.Engine)
@@ -103,8 +103,8 @@ func TestMigrationV8ToV9UpgradeAndRollbackDrill(t *testing.T) {
 	if err := json.Unmarshal(diskBytes, &doc); err != nil {
 		t.Fatalf("unmarshal v9 config: %v", err)
 	}
-	if doc["schemaVersion"] != float64(9) {
-		t.Fatalf("expected on-disk schemaVersion 9, got %v", doc["schemaVersion"])
+	if doc["schemaVersion"] != float64(10) {
+		t.Fatalf("expected on-disk schemaVersion 10, got %v", doc["schemaVersion"])
 	}
 
 	reloaded, err := config.Load(paths)
@@ -121,13 +121,13 @@ func TestMigrationV8ToV9UpgradeAndRollbackDrill(t *testing.T) {
 		t.Fatalf("expected clean v8 validation after rollback, got rep=%+v err=%v", rep, err)
 	}
 
-	// Legacy v5 and v4 configs are explicitly rejected in v10.0.0.
-	for _, old := range []string{`{"schemaVersion":5}`, `{"schemaVersion":4}`} {
+	// Legacy v6, v5 and v4 configs are explicitly rejected in v11.0.0.
+	for _, old := range []string{`{"schemaVersion":6}`, `{"schemaVersion":5}`, `{"schemaVersion":4}`} {
 		if err := fsutil.WriteAtomicTemp(paths.BaseDir, "old-*.tmp", paths.ConfigFile, []byte(old), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
-			t.Fatalf("expected %s rejected with upgrade-via-v9.x error, got %v", old, err)
+		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
+			t.Fatalf("expected %s rejected with upgrade-via-v10.x error, got %v", old, err)
 		}
 	}
 }
