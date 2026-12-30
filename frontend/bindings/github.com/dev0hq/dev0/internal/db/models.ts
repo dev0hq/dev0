@@ -637,7 +637,7 @@ export class DataDiffStreamOptions {
     "where"?: string;
 
     /**
-     * 0 = stream all rows (no 5,000 cap)
+     * 0 = stream all rows (no 5,000 cap; self-diffs cap at maxSelfDiffBufferRows)
      */
     "maxRows"?: number;
     "maxPreviewRows"?: number;

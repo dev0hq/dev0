@@ -144,16 +144,16 @@ func TestWorkspaceManifestV7MigrationAndTemplateValidation(t *testing.T) {
 	if err := fsutil.WriteAtomicTemp(dir, "ws-*.tmp", wsPath, []byte(v6Raw), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.MigrateWorkspaceFileV7(dir); err != nil {
-		t.Fatalf("MigrateWorkspaceFileV7: %v", err)
+	if err := config.MigrateWorkspaceFileV7(dir); err == nil || !strings.Contains(err.Error(), "v10.x") {
+		t.Fatalf("expected v6 workspace rejection directing upgrade via v10.x, got %v", err)
 	}
-	baks, err := filepath.Glob(filepath.Join(dir, ".dev0.v6.*.bak.json"))
-	if err != nil || len(baks) != 1 {
-		t.Fatalf("expected 1 v6 workspace backup, got %v err=%v", baks, err)
+	v7Raw := `{"schemaVersion":7,"name":"wt-app","queriesDir":".dev0/queries","worktree":{"baseDir":".wt","domainSuffix":"wt.test","cloneDb":true,"postCreate":["echo ready"]}}`
+	if err := fsutil.WriteAtomicTemp(dir, "ws-*.tmp", wsPath, []byte(v7Raw), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	mf, needMig, err := config.LoadWorkspaceManifestV7(dir)
 	if err != nil || needMig || mf == nil || mf.SchemaVersion != 7 || mf.Worktree == nil || !mf.Worktree.CloneDB {
-		t.Fatalf("unexpected migrated v7 workspace: mf=%+v needMig=%v err=%v", mf, needMig, err)
+		t.Fatalf("unexpected v7 workspace: mf=%+v needMig=%v err=%v", mf, needMig, err)
 	}
 
 	// Reject glob characters in redisPrefix.

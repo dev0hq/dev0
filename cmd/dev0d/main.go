@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -581,6 +582,35 @@ func main() {
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v9 handlers: %v", err)
 	}
+	if err := daemon.RegisterIPCv10Handlers(srv, daemon.IPCv10Deps{
+		Hub:       winHub,
+		Broker:    broker,
+		DataPlane: dataPlane,
+		MCP:       mcpWiring.Handler,
+	}); err != nil {
+		log.Fatalf("dev0d: register ipc v10 handlers: %v", err)
+	}
+	var cdcResolver CDCHandleResolver
+	if dpExec != nil && host != nil && host.sqlMgr != nil {
+		cdcResolver = func(_ context.Context, connID, _ string) (*sql.DB, string, func(), error) {
+			conn, pw, rErr := dpExec.resolveSQLConn(connID, "")
+			if rErr != nil {
+				return nil, "", nil, rErr
+			}
+			handle, release, hErr := host.sqlMgr.AcquireHandle(conn, pw)
+			if hErr != nil {
+				return nil, "", nil, scrubDPErr(hErr, pw)
+			}
+			return handle, "", release, nil
+		}
+	}
+	cdcReg, err := RegisterCDCStreamHandlers(srv, CDCWiringOptions{
+		Resolver: cdcResolver,
+	})
+	if err != nil {
+		log.Fatalf("dev0d: register cdc stream handlers: %v", err)
+	}
+	defer cdcReg.Close()
 	ptyMux := daemon.NewPTYMux(nil, srv)
 	ownership.ptyMux = ptyMux
 	ptyMux.StartReaper(time.Minute)
