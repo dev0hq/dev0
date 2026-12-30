@@ -277,11 +277,11 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 		negTimeout = 2 * time.Second
 	}
 	negCtx, negCancel := context.WithTimeout(ctx, negTimeout)
-	protoVer, features, negErr := s.NegotiateProtocolV9(negCtx, mp.plugin.Manifest.ID)
+	protoVer, features, negErr := s.NegotiateProtocolV10(negCtx, mp.plugin.Manifest.ID)
 	negCancel()
 	if negErr != nil {
 		if s.cfg.OnLog != nil {
-			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v9 negotiation failed (stopping plugin): %s", s.cfg.Redact(negErr.Error())))
+			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v10 negotiation failed (stopping plugin): %s", s.cfg.Redact(negErr.Error())))
 		}
 		_ = s.stopManaged(mp)
 		s.mu.Lock()

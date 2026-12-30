@@ -259,9 +259,8 @@ func AdaptWorkspaceManifestV6(v6 WorkspaceManifestV6) *WorkspaceManifestV7 {
 	return out
 }
 
-// ParseWorkspaceManifestV7 decodes .dev0.json bytes into WorkspaceManifestV7, losslessly
-// auto-adapting v4, v5, and v6 manifests (returning needsMigration=true).
-// Manifests below v4, negative, or above v7 are rejected.
+// ParseWorkspaceManifestV7 decodes .dev0.json bytes into WorkspaceManifestV7.
+// Direct v7 adaptation was retired in v12.0.0 (WorkspaceSchemaVersionMin = 8).
 func ParseWorkspaceManifestV7(data []byte) (*WorkspaceManifestV7, bool, error) {
 	version, err := peekWorkspaceSchemaVersion(data)
 	if err != nil {

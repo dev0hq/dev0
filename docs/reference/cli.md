@@ -20,19 +20,19 @@ On failure, `ok` is `false`, `error` contains the message, stdout remains valid 
 ## `--cli` Commands
 
 ```powershell
-dev0.exe --cli doctor                                 # Run stack, dev0d, proxy, plugin & remote diagnostics
+dev0.exe --cli doctor [--fail-on-err|--strict]        # Run stack, dev0d, proxy, plugin, floor & remote diagnostics
 dev0.exe --cli protocol-floor                         # Report active CLI/IPC/Plugin/Schema floor versions (v6)
-dev0.exe --cli schema-validate                        # Validate config/workspace JSON against v10 floor
+dev0.exe --cli schema-validate                        # Validate config/workspace JSON against v11 floor
 dev0.exe --cli plugin-verify-sig                      # Verify plugin registry Ed25519/Cosign signature
 dev0.exe --cli daemon stop                            # Gracefully stop running dev0d daemon
 dev0.exe --cli db plan-check                          # CI exit-code gate for SQL EXPLAIN plan drift
 dev0.exe --cli mail                                   # Inspect Mailpit / zero-binary SMTP fallback messages
 dev0.exe --cli analytics                              # Run read-only local Parquet/CSV/NDJSON SQL analytics
-dev0.exe --cli schema export                          # Export v10/v9/v3 JSON schemas
+dev0.exe --cli schema export                          # Export v11/v10/v3 JSON schemas
 dev0.exe --cli top --table                            # Snapshot of services, watchers, RAM/CPU & dev0d
 dev0.exe --cli top --watch                            # Interactive ANSI TUI (1s tick, s/r/l/q controls)
 dev0.exe --cli attach <session>                       # Attach terminal to a live dev0d detachable PTY session
-dev0.exe --cli config validate                        # Read-only validation (v7/v8/v9->v10 needsMigrate, <v7 rejected)
+dev0.exe --cli config validate                        # Read-only validation (v8/v9/v10->v11 needsMigrate, <v8 rejected)
 dev0.exe --cli worktree up <site> <branch> [--clone-db] # Provision isolated <branch>.<site>.test worktree stack
 dev0.exe --cli worktree list [site]                   # List active ephemeral branch worktree stacks
 dev0.exe --cli worktree down <site> <branch>          # Tear down worktree stack, route, and cloned non-prod DB
@@ -46,7 +46,7 @@ dev0.exe --cli db schema <connId> <table> [database]  # Inspect full table DDL s
 dev0.exe --cli db processes <connId>                  # List active server sessions/queries
 dev0.exe --cli db query <connId> <sql> [--format json|csv|table] # Execute query headlessly
 dev0.exe --cli db diff <srcId> <tgtId> <table>        # Row-level data diff between two connections
-dev0.exe --cli workspace status .                     # Inspect .dev0.json v10, trust, and .dev0.lock v2 drift
+dev0.exe --cli workspace status .                     # Inspect .dev0.json v11, trust, and .dev0.lock v2 drift
 dev0.exe --cli workspace up .                         # Start declared services, pools, watchers & tunnels
 dev0.exe --cli workspace down .                       # Stop active workspace watchers
 dev0.exe --cli workspace switch .                     # Switch active workspace (tearing down prior watchers)
@@ -80,8 +80,8 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 | `daemon` | core (`cli_*.go`) | `daemon <status\|proxy\|tunnels\|jobs\|mcp\|pools\|windows\|pty\|reload\|stop>` — inspect, reload, or stop `dev0d` |
 | `mail` | `services` (`mod_services_mailpit.go`) | `mail [...]` — inspect Mailpit / zero-binary SMTP fallback inbox headlessly |
 | `analytics` | `database` (`mod_db_analytics.go`) | `analytics [...]` — run read-only streaming SQL queries over local Parquet/CSV/NDJSON files |
-| `schema` | core (`cli_*.go`) | `schema export` — export canonical `config.v10`, `dev0.v10`, `plugin.v9`, and `service.v3` JSON schemas |
-| `config` | core (`cli_v19.go`) | `config <path\|validate>` — print resolved paths or validate `config.json` v10 read-only |
+| `schema` | core (`cli_*.go`) | `schema export` — export canonical `config.v11`, `dev0.v11`, `plugin.v10`, and `service.v3` JSON schemas |
+| `config` | core (`cli_v19.go`) | `config <path\|validate>` — print resolved paths or validate `config.json` v11 read-only |
 | `attach` | core (`cli_attach.go`) | `attach <session>` — attach to a running `dev0d` detachable PTY session |
 | `up` / `down` | core (`cli_v19.go`) | Start all auto-start services or stop all running services and watchers |
 | `status` | core (`cli_v19.go`) | Compact status of services, PHP pools, watchers, proxy, and sites |
@@ -91,16 +91,16 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 
 ## Headless Daemon (`dev0d`) & `--in-process` Fallback
 
-In `v11.0.0`, `dev0d` (`cmd/dev0d`) is the default per-user runtime host speaking **IPC Protocol v10** (negotiating back to v9 via `MinProtocolVersion = 9`; legacy **v8 retired**) over a Windows Named Pipe or `0600` Unix socket (zero TCP listener):
+In `v12.0.0`, `dev0d` (`cmd/dev0d`) is the default per-user runtime host speaking **IPC Protocol v11** (negotiating back to v10 via `MinProtocolVersion = 10`; legacy **v9 retired**) over a Windows Named Pipe or `0600` Unix socket (zero TCP listener):
 
 ```powershell
-dev0d.exe -version              # Print "dev0d <version> (ipc v10)" and exit
+dev0d.exe -version              # Print "dev0d <version> (ipc v11)" and exit
 dev0d.exe -print-endpoint       # Print resolved per-user IPC endpoint and exit
 dev0d.exe -socket <endpoint>    # Override per-user IPC endpoint (validated)
 dev0.exe --in-process           # Emergency fallback: run GUI in-process without dev0d
 ```
 
-See [Headless Daemon (`dev0d`)](../guide/daemon.md) and [Upgrading v10 → v11](../migration/v10-to-v11.md).
+See [Headless Daemon (`dev0d`)](../guide/daemon.md) and [Upgrading v11 → v12](../migration/v11-to-v12.md).
 
 ## Opt-In MCP Bridge (`--mcp`)
 
@@ -124,13 +124,13 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | Global workbench config (`schemaVersion: 10`, sectioned layout with `daemon.own*` (`ownDataPlane`/`ownMCP` default `true`), `worktrees`, `mcp.policy`, `windowSync` & `activeOverlay`) |
-| `config.v{7,8,9}.*.bak.json` | Automatic timestamped backup (`0600`) created when migrating from v7/v8/v9 (`< v7` rejected) |
+| `config.json` | Global workbench config (`schemaVersion: 11`, sectioned layout with `daemon.own*` (`ownDataPlane`/`ownMCP` default `true`), `worktrees`, `mcp.policy`, `windowSync` & `activeOverlay`) |
+| `config.v{8,9,10}.*.bak.json` | Automatic timestamped backup (`0600`) created when migrating from v8/v9/v10 (`< v8` rejected) |
 | `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `redis_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `db_backup_schedules`, `worktree_stacks`, `http_realtime_templates`, `log_filter_presets`, `trusted_workspaces`, `trusted_remotes`, `remote_devboxes`, `plugin_approvals`, `mcp_audit_log`, `reviews_inbox_cache`, `kv_state`, `schema_migrations`, `module_migrations`) |
 | `dev0.v3.*.bak.db` | Pre-migration SQLite snapshot created before v4 breaking table migrations |
 | `services.d/` | Custom or overridden `ServiceManifest` v3 JSON files (`/schemas/service.v3.schema.json`) |
 | `packs.d/` | Tier A declarative JSON extension packs (zero executable code) |
-| `plugins.d/` | Tier B out-of-process stdio JSON-RPC v9 plugins (`plugin.json` + SHA-256 verified binary; v8/v7 fallback, v6 retired) |
+| `plugins.d/` | Tier B out-of-process stdio JSON-RPC v10 plugins (`plugin.json` + SHA-256 verified binary; v9/v8 fallback, v7 retired) |
 | `runtimes/` | Downloaded portable runtime binaries (SHA-256 verified) |
 | `logs/` | Managed daemon logs |
 | `backups/` | Scheduled and manual database backups |
@@ -141,7 +141,7 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 | Command | Mode | Notes |
 | --- | --- | --- |
 | `go build -trimpath -tags production -ldflags "-H windowsgui -s -w" -o build/bin/dev0.exe .` | Desktop app | Production build, no console window |
-| `go build -trimpath -ldflags "-s -w" -o build/bin/dev0d.exe ./cmd/dev0d` | Per-user daemon | Default runtime host (`IPC v10`) |
+| `go build -trimpath -ldflags "-s -w" -o build/bin/dev0d.exe ./cmd/dev0d` | Per-user daemon | Default runtime host (`IPC v11`) |
 | `go build -tags server -o build/bin/dev0-server.exe .` | Headless server | Binds `127.0.0.1:18080` with **no authentication** — keep loopback-only |
 | `go build -tags mcp -o build/bin/dev0-mcp.exe .` | Local AI/UI test server | Dev/testing only (`WAILS_MCP_HOST`, default `127.0.0.1`); never use for release builds |
 | `GOOS=linux go vet -tags purego ./internal/...` | Cross-OS check | Non-Windows compilation/vet verification |

@@ -78,33 +78,35 @@ func TestRunCLISiteTaskRequiresTrustStore(t *testing.T) {
 
 func TestMCPLoopbackHandlersRejectBadHostAndOrigin(t *testing.T) {
 	a, _ := newTestApp(t)
-	rpc := a.NewMCPLoopbackHandler("tok")
-	events := a.newMCPEventsHandler("tok")
+	handler := a.NewMCPLoopbackHandler("tok")
 
 	for _, tc := range []struct {
 		name   string
-		h      http.Handler
 		method string
+		accept string
 		host   string
 		origin string
 	}{
-		{"rpc_bad_host", rpc, http.MethodPost, "evil.example.com", ""},
-		{"rpc_bad_origin", rpc, http.MethodPost, "127.0.0.1:9999", "https://evil.example.com"},
-		{"rpc_null_origin", rpc, http.MethodPost, "127.0.0.1:9999", "null"},
-		{"events_bad_host", events, http.MethodGet, "evil.example.com", ""},
-		{"events_bad_origin", events, http.MethodGet, "127.0.0.1:9999", "https://evil.example.com"},
-		{"events_null_origin", events, http.MethodGet, "127.0.0.1:9999", "null"},
+		{"rpc_bad_host", http.MethodPost, "", "evil.example.com", ""},
+		{"rpc_bad_origin", http.MethodPost, "", "127.0.0.1:9999", "https://evil.example.com"},
+		{"rpc_null_origin", http.MethodPost, "", "127.0.0.1:9999", "null"},
+		{"events_bad_host", http.MethodGet, "text/event-stream", "evil.example.com", ""},
+		{"events_bad_origin", http.MethodGet, "text/event-stream", "127.0.0.1:9999", "https://evil.example.com"},
+		{"events_null_origin", http.MethodGet, "text/event-stream", "127.0.0.1:9999", "null"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, "/mcp", nil)
 			req.RemoteAddr = "127.0.0.1:54321"
 			req.Host = tc.host
+			if tc.accept != "" {
+				req.Header.Set("Accept", tc.accept)
+			}
 			if tc.origin != "" {
 				req.Header.Set("Origin", tc.origin)
 			}
 			req.Header.Set("Authorization", "Bearer tok")
 			rec := httptest.NewRecorder()
-			tc.h.ServeHTTP(rec, req)
+			handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("expected 403, got %d (body=%q)", rec.Code, rec.Body.String())
 			}

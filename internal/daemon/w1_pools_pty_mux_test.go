@@ -227,7 +227,7 @@ func TestMuxConnBackpressureCloseNoLeakAndVersionEcho(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Version = 9
+		req.Version = 10
 		if err := EncodeFrame(conn, req); err != nil {
 			t.Fatal(err)
 		}
@@ -235,34 +235,34 @@ func TestMuxConnBackpressureCloseNoLeakAndVersionEcho(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.Version != 9 {
-			t.Fatalf("%s echoed version %d, want 9 (frame=%+v)", method, resp.Version, resp)
+		if resp.Version != 10 {
+			t.Fatalf("%s echoed version %d, want 10 (frame=%+v)", method, resp.Version, resp)
 		}
 		return resp
 	}
 
-	sendV9("v9-sub", "subscribe", map[string]any{"topics": []string{"test.ev"}})
+	sendV9("v10-sub", "subscribe", map[string]any{"topics": []string{"test.ev"}})
 	if err := srv.Publish("test.ev", map[string]string{"ok": "1"}); err != nil {
 		t.Fatal(err)
 	}
 	evFrame, err := DecodeFrame(conn)
-	if err != nil || evFrame.Type != FrameTypeEvent || evFrame.Version != 9 {
-		t.Fatalf("expected v9 event frame, got %+v err=%v", evFrame, err)
+	if err != nil || evFrame.Type != FrameTypeEvent || evFrame.Version != 10 {
+		t.Fatalf("expected v10 event frame, got %+v err=%v", evFrame, err)
 	}
 
-	sendV9("v9-open", "stream.open", map[string]any{"streamId": "st-v9", "method": "flood.stream", "params": map[string]any{"n": 2}})
+	sendV9("v10-open", "stream.open", map[string]any{"streamId": "st-v10", "method": "flood.stream", "params": map[string]any{"n": 2}})
 	seenEOF := false
 	for !seenEOF {
 		chFrame, err := DecodeFrame(conn)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if chFrame.Type != FrameTypeStream || chFrame.Version != 9 {
-			t.Fatalf("expected v9 stream frame, got %+v", chFrame)
+		if chFrame.Type != FrameTypeStream || chFrame.Version != 10 {
+			t.Fatalf("expected v10 stream frame, got %+v", chFrame)
 		}
 		seenEOF = chFrame.EOF
 	}
-	sendV9("v9-close", "stream.close", map[string]any{"streamId": "st-v9"})
+	sendV9("v10-close", "stream.close", map[string]any{"streamId": "st-v10"})
 	errResp := sendV9("v9-err", "no.such.method", nil)
 	if errResp.Error == nil || !errors.Is(errResp.Error, errResp.Error) {
 		t.Fatalf("expected error response, got %+v", errResp)

@@ -55,14 +55,17 @@ func TestIPCv6NegotiationAndOwnershipRPCs(t *testing.T) {
 
 	client := NewClient(ep, DefaultDialTimeout)
 
-	// Handshake: v10 & v9 accepted, v8, v7, v6 & v5 retired.
-	h10, err := client.Hello(ctx, HelloParams{ClientProtocol: 10, RequestedCapabilities: []string{"proxy.owner", "tunnel.owner", "jobs.owner", "window.state.v2", "db.pool", "window.sync"}})
-	if err != nil || h10.ProtocolVersion != 10 || h10.MinProtocolVersion != 9 || len(h10.MatchedCapabilities) != 6 {
+	// Handshake: v11 & v10 accepted, v9, v8, v7, v6 & v5 retired.
+	h11, err := client.Hello(ctx, HelloParams{ClientProtocol: 11, RequestedCapabilities: []string{"proxy.owner", "tunnel.owner", "jobs.owner", "window.state.v2", "db.pool", "window.sync"}})
+	if err != nil || h11.ProtocolVersion != 11 || h11.MinProtocolVersion != 10 || len(h11.MatchedCapabilities) != 6 {
+		t.Fatalf("unexpected v11 handshake: res=%+v err=%v", h11, err)
+	}
+	h10, err := client.Hello(ctx, HelloParams{ClientProtocol: 10})
+	if err != nil || h10.ProtocolVersion != 10 || h10.ServerProtocolVersion != 11 {
 		t.Fatalf("unexpected v10 handshake: res=%+v err=%v", h10, err)
 	}
-	h9, err := client.Hello(ctx, HelloParams{ClientProtocol: 9})
-	if err != nil || h9.ProtocolVersion != 9 || h9.ServerProtocolVersion != 10 {
-		t.Fatalf("unexpected v9 handshake: res=%+v err=%v", h9, err)
+	if _, err := client.Hello(ctx, HelloParams{ClientProtocol: 9}); err == nil {
+		t.Fatal("expected v9 handshake retired/rejected")
 	}
 	if _, err := client.Hello(ctx, HelloParams{ClientProtocol: 8}); err == nil {
 		t.Fatal("expected v8 handshake retired/rejected")

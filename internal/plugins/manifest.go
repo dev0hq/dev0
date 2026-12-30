@@ -82,15 +82,15 @@ type PluginManifest struct {
 	Description     string   `json:"description,omitempty"`
 }
 
-// EffectiveProtocolVersion returns the declared protocol version (7, 8, or 9), defaulting to v7 when omitted.
+// EffectiveProtocolVersion returns the declared protocol version (8, 9, or 10), defaulting to v8 when omitted.
 func (m PluginManifest) EffectiveProtocolVersion() int {
 	switch m.ProtocolVersion {
+	case ProtocolVersionV10:
+		return ProtocolVersionV10
 	case ProtocolVersionV9:
 		return ProtocolVersionV9
-	case ProtocolVersionV8:
+	case ProtocolVersionV8, 0:
 		return ProtocolVersionV8
-	case ProtocolVersionV7, 0:
-		return ProtocolVersionV7
 	default:
 		return m.ProtocolVersion
 	}
@@ -122,7 +122,10 @@ func ValidateManifest(m PluginManifest) error {
 	if !isSafeVersion(m.Version) {
 		return fmt.Errorf("plugin %q has invalid version %q", m.ID, m.Version)
 	}
-	if m.ProtocolVersion != 0 && m.ProtocolVersion != ProtocolVersionV7 && m.ProtocolVersion != ProtocolVersionV8 && m.ProtocolVersion != ProtocolVersionV9 {
+	if m.ProtocolVersion != 0 && m.ProtocolVersion != ProtocolVersionV8 && m.ProtocolVersion != ProtocolVersionV9 && m.ProtocolVersion != ProtocolVersionV10 {
+		if m.ProtocolVersion == ProtocolVersionV7 {
+			return fmt.Errorf("plugin %q: %w", m.ID, ErrPluginProtocolV7Retired)
+		}
 		if m.ProtocolVersion == ProtocolVersionV6 {
 			return fmt.Errorf("plugin %q: %w", m.ID, ErrPluginProtocolV6Retired)
 		}
@@ -135,7 +138,7 @@ func ValidateManifest(m PluginManifest) error {
 		if m.ProtocolVersion <= ProtocolVersionV3 {
 			return fmt.Errorf("plugin %q: %w", m.ID, ErrPluginProtocolV3Retired)
 		}
-		return fmt.Errorf("plugin %q has unsupported protocolVersion %d (supported: %d, %d, or %d)", m.ID, m.ProtocolVersion, ProtocolVersionV7, ProtocolVersionV8, ProtocolVersionV9)
+		return fmt.Errorf("plugin %q has unsupported protocolVersion %d (supported: %d, %d, or %d)", m.ID, m.ProtocolVersion, ProtocolVersionV8, ProtocolVersionV9, ProtocolVersionV10)
 	}
 	if err := validateRelativeEntry(m.Entry); err != nil {
 		return fmt.Errorf("plugin %q entry: %w", m.ID, err)

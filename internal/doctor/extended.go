@@ -144,13 +144,19 @@ func checkV9Deprecations(paths config.Paths, opts Options) Check {
 			}
 		}
 	}
-	if opts.DaemonStatus != nil && opts.DaemonStatus.Reachable && opts.DaemonStatus.ProtocolVersion == 6 {
-		notices = append(notices, config.DaemonIPCv6DeprecationNotice())
+	if opts.DaemonStatus != nil && opts.DaemonStatus.Reachable && (opts.DaemonStatus.ProtocolVersion == 6 || opts.DaemonStatus.ProtocolVersion == 9) {
+		if opts.DaemonStatus.ProtocolVersion == 6 {
+			notices = append(notices, config.DaemonIPCv6DeprecationNotice())
+		} else {
+			notices = append(notices, config.DaemonIPCv9DeprecationNotice())
+		}
 	}
 	if strings.TrimSpace(paths.BaseDir) != "" {
 		discovered, err := plugins.DiscoverPlugins(paths.BaseDir)
 		if err != nil {
 			switch {
+			case errors.Is(err, plugins.ErrPluginProtocolV7Retired):
+				notices = append(notices, config.PluginProtocolV7DeprecationNotice())
 			case errors.Is(err, plugins.ErrPluginProtocolV5Retired):
 				notices = append(notices, config.PluginProtocolV5DeprecationNotice())
 			case errors.Is(err, plugins.ErrPluginProtocolV4Retired):

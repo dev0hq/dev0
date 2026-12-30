@@ -30,17 +30,12 @@ func (m *MCPHubV3) tryConsumeSessionRule(tool string, rawArgs json.RawMessage, i
 }
 
 func (m *MCPHubV3) rpcHandler(token string) http.Handler {
-	sessions := m.ensureSessions()
 	return mcpcore.StreamableHTTPHandler(mcpcore.StreamableHTTPConfig{
 		Token:        token,
 		MaxBodyBytes: maxMCPHubHTTPBodyBytes,
-		SessionOps: mcpcore.SessionOps{
-			Create: sessions.create,
-			Touch:  sessions.touch,
-			Delete: sessions.delete,
-		},
-		Replay:  m.ensureReplay(),
-		ResSubs: m.ensureResSubs(),
+		Sessions:     m.ensureSessions(),
+		Replay:       m.ensureReplay(),
+		ResSubs:      m.ensureResSubs(),
 		ProcessFrame: func(ctx context.Context, body []byte, tok, sessID string) (any, bool, int) {
 			resp, notify := m.processRequestForSession(ctx, body, tok, sessID)
 			return resp, notify, http.StatusOK
@@ -50,66 +45,7 @@ func (m *MCPHubV3) rpcHandler(token string) http.Handler {
 }
 
 func (m *MCPHubV3) subscribeCoreNotify(sessionID string) (string, <-chan mcpcore.Notification, func(), error) {
-	subKey, isStateless := m.ensureResSubs().ResolveConnKey(sessionID)
-	attachID := subKey
-	if isStateless {
-		attachID = ""
-	}
-	src, cancelSrc, err := m.subscribeNotifyForSession(attachID)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	if isStateless {
-		// Override the empty sessionID recorded on the underlying sub with the unique stateless key
-		// so resources/subscribe filtering stays isolated per connection.
-		m.mu.Lock()
-		for _, sub := range m.subs {
-			if sub.ch == src {
-				sub.sessionID = subKey
-				break
-			}
-		}
-		m.mu.Unlock()
-	}
-	out := make(chan mcpcore.Notification, mcpHubNotifyQueueSize)
-	done := make(chan struct{})
-	go func() {
-		defer close(out)
-		for {
-			select {
-			case <-done:
-				return
-			case note, ok := <-src:
-				if !ok {
-					return
-				}
-				mapped := mcpcore.Notification{
-					JSONRPC: note.JSONRPC,
-					Method:  note.Method,
-					Params:  note.Params,
-					Seq:     note.seq,
-					EventID: note.eventID,
-					Raw:     note.raw,
-				}
-				select {
-				case out <- mapped:
-				case <-done:
-					return
-				}
-			}
-		}
-	}()
-	return subKey, out, func() {
-		select {
-		case <-done:
-		default:
-			close(done)
-		}
-		cancelSrc()
-		if isStateless {
-			m.ensureResSubs().DeleteSession(subKey)
-		}
-	}, nil
+	return m.subscribeNotifyWithKey(sessionID)
 }
 
 func (m *MCPHubV3) eventsHandler(token string) http.Handler {

@@ -282,7 +282,7 @@ func TestWorktreeTemplateDefaultsTrustedHooksAndPrompt(t *testing.T) {
 	initTestGitRepoForWorktree(t, repoDir)
 
 	manifest := `{
-  "schemaVersion": 7,
+  "schemaVersion": 8,
   "name": "tplapp",
   "worktree": {
     "cloneDb": false,

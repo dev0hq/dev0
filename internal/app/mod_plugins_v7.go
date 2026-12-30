@@ -342,14 +342,14 @@ func (api *PluginsAPI) CallPluginMCPTool(pluginID, toolName string, args map[str
 	return res, nil
 }
 
-// PluginNegotiationResult reports the outcome of an explicit Protocol v9 negotiation handshake.
+// PluginNegotiationResult reports the outcome of an explicit Protocol v10 negotiation handshake.
 type PluginNegotiationResult struct {
 	ID              string   `json:"id"`
 	ProtocolVersion int      `json:"protocolVersion"`
 	Features        []string `json:"features,omitempty"`
 }
 
-// NegotiatePlugin runs `plugin.hello` (Protocol v9 with v8/v7 fallback, rejecting v6 and lower) against a running approved plugin.
+// NegotiatePlugin runs `plugin.hello` (Protocol v10 with v9/v8 fallback, rejecting v7 and lower) against a running approved plugin.
 func (api *PluginsAPI) NegotiatePlugin(id string) (PluginNegotiationResult, error) {
 	deps, sup, err := api.m.state()
 	if err != nil {
@@ -367,7 +367,7 @@ func (api *PluginsAPI) NegotiatePlugin(id string) (PluginNegotiationResult, erro
 	}
 	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), plugins.DefaultRPCTimeout)
 	defer cancel()
-	ver, features, err := sup.NegotiateProtocolV9(ctx, plugin.Manifest.ID)
+	ver, features, err := sup.NegotiateProtocolV10(ctx, plugin.Manifest.ID)
 	if err != nil {
 		return PluginNegotiationResult{}, err
 	}

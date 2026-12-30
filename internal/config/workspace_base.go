@@ -21,8 +21,8 @@ const (
 	WorkspaceSchemaVersionV3 = 3
 	// WorkspaceSchemaVersionV5 is retained solely for deprecation checks (retired in v10.0.0).
 	WorkspaceSchemaVersionV5 = 5
-	// WorkspaceSchemaVersionMin is the minimum supported schema version for .dev0.json manifests in v11.0.x.
-	WorkspaceSchemaVersionMin = 7
+	// WorkspaceSchemaVersionMin is the minimum supported schema version for .dev0.json manifests in v12.0.x.
+	WorkspaceSchemaVersionMin = 8
 	// WorkspaceManifestFilename is the per-project manifest filename checked into repositories.
 	WorkspaceManifestFilename = ".dev0.json"
 	maxWorkspaceManifestBytes = 512 << 10 // 512 KiB
@@ -43,7 +43,7 @@ func errWorkspaceLegacyUnsupported(version int) error {
 	if displayVer <= 0 {
 		displayVer = 1
 	}
-	return fmt.Errorf("workspace manifest v%d is no longer supported in v11.0.x; upgrade via v10.x first", displayVer)
+	return fmt.Errorf("workspace manifest v%d is no longer supported in v12.0.x; upgrade via v11.x first", displayVer)
 }
 
 // WorkspaceRuntimes declares desired local runtime versions for a workspace.

@@ -1,6 +1,6 @@
 # Plugin Authoring Guide
 
-Build out-of-process **Tier B plugins** for `dev0` using **Plugin Protocol v9** (newline-delimited **JSON-RPC 2.0 over stdio** with `MinPluginProtocolVersion = 7`; legacy **`v6` retired in `v11.0.0`**), capability-scoped session tokens (`DEV0_PLUGIN_SESSION_TOKEN`), Linux `PR_SET_NO_NEW_PRIVS` + CPU/RAM sandbox caps, mandatory Ed25519/Cosign or TOFU registry verification + SHA-256 pinning, cancellable flow-controlled `db.query.stream` frames (`db.query.stream.cancel`), and strict schema-driven UI panels (`/schemas/plugin.v9.schema.json`).
+Build out-of-process **Tier B plugins** for `dev0` using **Plugin Protocol v10** (newline-delimited **JSON-RPC 2.0 over stdio** with `MinPluginProtocolVersion = 8`; legacy **`v7` retired in `v12.0.0`**), capability-scoped session tokens (`DEV0_PLUGIN_SESSION_TOKEN`), Linux `PR_SET_NO_NEW_PRIVS` + CPU/RAM sandbox caps, mandatory Ed25519/Cosign or TOFU registry verification + SHA-256 pinning, cancellable flow-controlled `db.query.stream` frames (`db.query.stream.cancel`), and strict schema-driven UI panels (`/schemas/plugin.v10.schema.json`).
 
 ---
 
@@ -56,7 +56,7 @@ Place each plugin inside `%AppData%\dev0\plugins.d\<plugin-id>\plugin.json`:
 ### Validation & Pinning
 
 - `id`: `^[a-z0-9][a-z0-9_-]{0,63}$`.
-- `protocolVersion`: optional (`7`, `8`, or `9`); `MinPluginProtocolVersion = 7` (`v6` retired in `v11.0.0`).
+- `protocolVersion`: optional (`8`, `9`, or `10`); `MinPluginProtocolVersion = 8` (`v7` retired in `v12.0.0`).
 - `entry`: relative path inside the plugin directory (no `..`, no absolute paths, no UNC, no symlinks).
 - `sha256`: constant-time verified against the binary before every start and capability bridge call.
 - **Approval snapshot:** Users explicitly approve `(id, sha256, capabilities)` in SQLite `plugin_approvals`. Updating the binary or adding a capability invalidates approval until re-approved.
@@ -279,7 +279,7 @@ rl.on('line', (line) => {
 
 ## 8. Tier B `db:driver` DuckDB / Analytics Reference Template
 
-Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such as **DuckDB** or **ClickHouse** in an isolated out-of-process Tier B plugin speaking Plugin Protocol v9 (`db:driver`, `db:driver:stream`, and optional `ui:tab`). For local Parquet, CSV, JSONL/NDJSON, and Redis snapshot joins without installing plugins, use built-in pure-Go **Streaming File SQL Analytics** (`modernc.org/sqlite`).
+Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such as **DuckDB** or **ClickHouse** in an isolated out-of-process Tier B plugin speaking Plugin Protocol v10 (`db:driver`, `db:driver:stream`, and optional `ui:tab`). For local Parquet, CSV, JSONL/NDJSON, and Redis snapshot joins without installing plugins, use built-in pure-Go **Streaming File SQL Analytics** (`modernc.org/sqlite`).
 
 ### Manifest (`plugin.json`)
 

@@ -1,6 +1,6 @@
 # Packs & Plugins (`packs.d/` and `plugins.d/`)
 
-`dev0` uses a two-tier extension model (`internal/plugins`, `internal/app/mod_plugins*.go`) so community stacks and extra databases stay out of core with least-privilege isolation. In **`v11.0.0`**, Tier B plugins speak **Plugin Protocol v9** (`MinPluginProtocolVersion = 7`; legacy **`v6` retired**, `ErrPluginProtocolV6Retired`) with short-lived capability-scoped session tokens (`DEV0_PLUGIN_SESSION_TOKEN`), Linux `PR_SET_NO_NEW_PRIVS` + CPU/RAM sandbox caps, `db.query.stream.cancel` + flow-control credits, mandatory Ed25519/Cosign or TOFU-pinned registries (unpinned self-signed fallback removed), bidirectional JSON-RPC 2.0, and cross-OS sandbox enforcement including macOS (`setrlimit` / process-group watchdog) and Windows `CREATE_SUSPENDED` JobObjects. Schema: [`/schemas/plugin.v9.schema.json`](/schemas/plugin.v9.schema.json).
+`dev0` uses a two-tier extension model (`internal/plugins`, `internal/app/mod_plugins*.go`) so community stacks and extra databases stay out of core with least-privilege isolation. In **`v12.0.0`**, Tier B plugins speak **Plugin Protocol v10** (`MinPluginProtocolVersion = 8`; legacy **`v7` retired**, `ErrPluginProtocolV7Retired`) with short-lived capability-scoped session tokens (`DEV0_PLUGIN_SESSION_TOKEN`), Linux `PR_SET_NO_NEW_PRIVS` + CPU/RAM sandbox caps (`DefaultPluginCPUTimeLimitSec = 3600`, `setpriv --no-new-privs --`), `db.query.stream.cancel` + flow-control credits, mandatory Ed25519/Cosign or TOFU-pinned registries (unpinned self-signed fallback removed), bidirectional JSON-RPC 2.0, and cross-OS sandbox enforcement including macOS (`setrlimit` / process-group watchdog) and Windows `CREATE_SUSPENDED` JobObjects. Schema: [`/schemas/plugin.v10.schema.json`](/schemas/plugin.v10.schema.json).
 
 ::: info Core stays lean
 Extra engines such as **MongoDB** stay out-of-core as optional presets (`services.d/mongodb.json`) or external plugins (`dev0-plugin-mongodb`) rather than bloating the core binary.
@@ -21,7 +21,7 @@ Tier A packs contain **zero executable code**. Drop a `*.json` file into `%AppDa
 
 ---
 
-## Tier B — Out-of-Process Plugins (`%AppData%\dev0\plugins.d\`, Protocol v9)
+## Tier B — Out-of-Process Plugins (`%AppData%\dev0\plugins.d\`, Protocol v10)
 
 Tier B plugins run as **isolated child processes** supervised over newline-delimited **stdio JSON-RPC 2.0** (never in-process Go plugins or DLL injection).
 
@@ -54,11 +54,11 @@ Tier B plugins run as **isolated child processes** supervised over newline-delim
 | `log:parser` | Structured log parsing via `log.parse` (max `1000` lines / `16 KiB` per line) — Protocol v5 |
 | `db:driver:stream` | Incremental streaming DB query frames (`db.query.stream.chunk` / `db.query.stream.end`, Safe Mode enforced) — Protocol v6 |
 
-### What's New in Plugin Protocol v9 (`v11.0.0`)
+### What's New in Plugin Protocol v10 (`v12.0.0`)
 
-1. **Negotiated Protocol v9 (`MinPluginProtocolVersion = 7`, v6 retired):** Rejects Protocol `v6` and older (`ErrPluginProtocolV6Retired`) and negotiates `v7`–`v9` (`protocolVersion` enum `[7, 8, 9]` in [`/schemas/plugin.v9.schema.json`](/schemas/plugin.v9.schema.json)).
-2. **Zero-Trust Session Tokens & Mandatory Ed25519/Cosign Registries:** Issues short-lived capability-scoped session tokens (`DEV0_PLUGIN_SESSION_TOKEN`) and verifies remote plugin registries against pinned Ed25519 keys, Cosign/Sigstore bundles, or approved TOFU keys (unpinned self-signed fallback removed).
-3. **Cross-OS Sandbox & Streaming Foundations:** Adds Linux `PR_SET_NO_NEW_PRIVS` and CPU/RAM caps alongside macOS `setrlimit`/process-group watchdog enforcement, POSIX `SYS_PRLIMIT64`, and Windows `CREATE_SUSPENDED` JobObjects, keeping `db.query.stream.{chunk,end,cancel,credit}`, `log:parser`, `ui:tab`, `formatter:sql`/`formatter:redis`, `mcp:tool`, and fail-closed `plugin_approvals` SHA-256 + capability pinning.
+1. **Negotiated Protocol v10 (`MinPluginProtocolVersion = 8`, v7 retired):** Rejects Protocol `v7` and older (`ErrPluginProtocolV7Retired`) and negotiates `v8`–`v10` (`protocolVersion` enum `[8, 9, 10]` in [`/schemas/plugin.v10.schema.json`](/schemas/plugin.v10.schema.json)).
+2. **Zero-Trust Session Token & Registry Audit UI:** Issues short-lived capability-scoped session tokens (`DEV0_PLUGIN_SESSION_TOKEN`) with UI inspection & revocation, and verifies remote plugin registries against pinned Ed25519 keys, Cosign/Sigstore bundles, or approved TOFU keys with pin reset/pinning controls.
+3. **Cross-OS Sandbox & Streaming Foundations:** Clamps Linux `RLIMIT_CPU`/`RLIMIT_AS` irreversibly via `SYS_PRLIMIT64` and `setpriv --no-new-privs --` (`DefaultPluginCPUTimeLimitSec = 3600`) alongside macOS `setrlimit`/process-group watchdog enforcement and Windows `CREATE_SUSPENDED` JobObjects, keeping `db.query.stream.{chunk,end,cancel,credit}`, `log:parser`, `ui:tab`, `formatter:sql`/`formatter:redis`, `mcp:tool`, and fail-closed `plugin_approvals` SHA-256 + capability pinning.
 
 For full wire contracts and starters, see the [Plugin Authoring Guide](/guide/plugin-authoring).
 

@@ -36,12 +36,12 @@ func TestCheckConfigDeprecations(t *testing.T) {
 		}
 	})
 
-	t.Run("v7 canonical config has zero deprecation notices", func(t *testing.T) {
+	t.Run("v11 canonical config has zero deprecation notices", func(t *testing.T) {
 		paths, err := ResolvePaths(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, err := marshalConfigV7(Defaults(paths))
+		raw, err := marshalConfigV11(Defaults(paths))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,11 +50,11 @@ func TestCheckConfigDeprecations(t *testing.T) {
 			t.Fatalf("CheckConfigDeprecations: %v", err)
 		}
 		if len(notices) != 0 {
-			t.Fatalf("expected 0 notices for canonical v7 config, got %+v", notices)
+			t.Fatalf("expected 0 notices for canonical v11 config, got %+v", notices)
 		}
 	})
 
-	t.Run("v7 config with flat mirrors emits deprecation notices", func(t *testing.T) {
+	t.Run("v7 config with flat mirrors emits v7 and mirror deprecation notices", func(t *testing.T) {
 		raw := []byte(`{"schemaVersion":7,"mcpEnabled":true,"webServer":"nginx","network":{"webServer":"nginx"},"proxy":{"engine":"native"}}`)
 		notices, err := CheckConfigDeprecations(raw)
 		if err != nil {
@@ -63,6 +63,9 @@ func TestCheckConfigDeprecations(t *testing.T) {
 		got := make(map[string]string, len(notices))
 		for _, n := range notices {
 			got[n.Code] = n.RemoveIn
+		}
+		if got["CONFIG_SCHEMA_V7_DEPRECATED"] != "v12.0.0" {
+			t.Fatalf("missing CONFIG_SCHEMA_V7_DEPRECATED v12.0.0 in %+v", notices)
 		}
 		if got["CONFIG_FLAT_MCP_ENABLED_DEPRECATED"] != "v9.0.0" {
 			t.Fatalf("missing CONFIG_FLAT_MCP_ENABLED_DEPRECATED v9.0.0 in %+v", notices)
@@ -104,12 +107,20 @@ func TestCheckWorkspaceDeprecations(t *testing.T) {
 		t.Fatalf("unexpected v4 workspace notices: %+v", v4Notices)
 	}
 
-	v7Notices, err := CheckWorkspaceDeprecations([]byte(`{"schemaVersion":7,"name":"modern"}`))
+	v7Notices, err := CheckWorkspaceDeprecations([]byte(`{"schemaVersion":7,"name":"retired-v7"}`))
 	if err != nil {
 		t.Fatalf("CheckWorkspaceDeprecations v7: %v", err)
 	}
-	if len(v7Notices) != 0 {
-		t.Fatalf("expected 0 notices for v7 workspace, got %+v", v7Notices)
+	if len(v7Notices) != 1 || v7Notices[0].Code != "WORKSPACE_SCHEMA_V7_DEPRECATED" || v7Notices[0].RemoveIn != "v12.0.0" {
+		t.Fatalf("unexpected v7 workspace notices: %+v", v7Notices)
+	}
+
+	v8Notices, err := CheckWorkspaceDeprecations([]byte(`{"schemaVersion":8,"name":"supported-v8"}`))
+	if err != nil {
+		t.Fatalf("CheckWorkspaceDeprecations v8: %v", err)
+	}
+	if len(v8Notices) != 0 {
+		t.Fatalf("expected 0 notices for v8 workspace, got %+v", v8Notices)
 	}
 }
 
@@ -214,7 +225,7 @@ func TestValidateFileRejectsV3InV8(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep, err := ValidateFile(paths)
-	if err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v10.x") {
-		t.Fatalf("expected v3 rejected with upgrade via v10.x, got rep=%+v err=%v", rep, err)
+	if err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v11.x") {
+		t.Fatalf("expected v3 rejected with upgrade via v11.x, got rep=%+v err=%v", rep, err)
 	}
 }

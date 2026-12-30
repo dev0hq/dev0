@@ -270,6 +270,64 @@ func V10DeprecationNotices() []DeprecationNotice {
 	}
 }
 
+// ConfigV7DeprecationNotice returns the v12.0.0 removal notice for config.json schemaVersion 7.
+func ConfigV7DeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "CONFIG_SCHEMA_V7_DEPRECATED",
+		Subject:         "config.json (schemaVersion: 7)",
+		DeprecatedSince: "v11.0.0",
+		RemoveIn:        "v12.0.0",
+		Message:         "config.json schemaVersion 7 direct auto-migration shim was removed in v12.0.0.",
+		MigrationHint:   "Open Settings and save (or upgrade via dev0 v11.x once) to auto-migrate config.json to schemaVersion 10+ before upgrading to v12.0.0.",
+	}
+}
+
+// WorkspaceV7DeprecationNotice returns the v12.0.0 removal notice for .dev0.json schemaVersion 7.
+func WorkspaceV7DeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "WORKSPACE_SCHEMA_V7_DEPRECATED",
+		Subject:         ".dev0.json (schemaVersion: 7)",
+		DeprecatedSince: "v11.0.0",
+		RemoveIn:        "v12.0.0",
+		Message:         "Workspace manifest .dev0.json schemaVersion 7 auto-adapt shim was removed in v12.0.0.",
+		MigrationHint:   `Run "dev0 --cli workspace migrate <dir>" in v11.x to upgrade to schemaVersion 10+ before upgrading to v12.0.0.`,
+	}
+}
+
+// DaemonIPCv9DeprecationNotice returns the v12.0.0 removal notice for dev0d IPC Protocol v9.
+func DaemonIPCv9DeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "DAEMON_IPC_V9_DEPRECATED",
+		Subject:         "dev0d IPC Protocol v9",
+		DeprecatedSince: "v11.0.0",
+		RemoveIn:        "v12.0.0",
+		Message:         "dev0d IPC Protocol v9 compatibility was removed in v12.0.0 (MinProtocolVersion is 10).",
+		MigrationHint:   "Restart dev0d from the matching v11.x/v12.0 binary so client and daemon negotiate IPC Protocol v10+ (v11 default).",
+	}
+}
+
+// PluginProtocolV7DeprecationNotice returns the v12.0.0 removal notice for Plugin Protocol v7.
+func PluginProtocolV7DeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "PLUGIN_PROTOCOL_V7_DEPRECATED",
+		Subject:         "Plugin Protocol v7",
+		DeprecatedSince: "v11.0.0",
+		RemoveIn:        "v12.0.0",
+		Message:         "Tier B Plugin Protocol v7 negotiation fallback was removed in v12.0.0 (MinPluginProtocolVersion is 8).",
+		MigrationHint:   "Upgrade or update plugins in plugins.d to declare protocolVersion 8, 9, or 10.",
+	}
+}
+
+// V12DeprecationNotices returns the complete catalog of v12.0.0 retirements.
+func V12DeprecationNotices() []DeprecationNotice {
+	return []DeprecationNotice{
+		ConfigV7DeprecationNotice(),
+		WorkspaceV7DeprecationNotice(),
+		DaemonIPCv9DeprecationNotice(),
+		PluginProtocolV7DeprecationNotice(),
+	}
+}
+
 // CheckConfigDeprecations inspects raw config.json bytes without mutating disk and returns
 // structured deprecation notices for legacy schemas or obsolete flat mirror fields.
 func CheckConfigDeprecations(data []byte) ([]DeprecationNotice, error) {
@@ -285,6 +343,8 @@ func CheckConfigDeprecations(data []byte) ([]DeprecationNotice, error) {
 		notices = append(notices, ConfigV4DeprecationNotice())
 	case 5:
 		notices = append(notices, ConfigV5DeprecationNotice())
+	case 6, 7:
+		notices = append(notices, ConfigV7DeprecationNotice())
 	}
 	if version >= 2 {
 		var raw map[string]json.RawMessage
@@ -312,7 +372,7 @@ func CheckConfigDeprecations(data []byte) ([]DeprecationNotice, error) {
 }
 
 // CheckWorkspaceDeprecations inspects raw .dev0.json bytes without mutating disk and returns
-// structured deprecation notices for legacy v3/v4 workspace manifests.
+// structured deprecation notices for legacy v3-v7 workspace manifests.
 func CheckWorkspaceDeprecations(data []byte) ([]DeprecationNotice, error) {
 	version, err := peekWorkspaceSchemaVersion(data)
 	if err != nil {
@@ -325,6 +385,8 @@ func CheckWorkspaceDeprecations(data []byte) ([]DeprecationNotice, error) {
 		return []DeprecationNotice{WorkspaceV4DeprecationNotice()}, nil
 	case WorkspaceSchemaVersionV5:
 		return []DeprecationNotice{WorkspaceV5DeprecationNotice()}, nil
+	case WorkspaceSchemaVersionV6, WorkspaceSchemaVersionV7:
+		return []DeprecationNotice{WorkspaceV7DeprecationNotice()}, nil
 	default:
 		return nil, nil
 	}

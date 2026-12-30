@@ -298,7 +298,7 @@ func TestExtendedDoctorProtocolSchemaAndSigPolicy(t *testing.T) {
 
 	// Missing config.json -> schema-floor ok.
 	rep := RunWithOptions(cfg, paths, nil, "", Options{
-		DaemonStatus: &DaemonProbeResult{Reachable: true, PID: 10, Version: "11.0.0", ProtocolVersion: 10},
+		DaemonStatus: &DaemonProbeResult{Reachable: true, PID: 10, Version: "12.0.0", ProtocolVersion: 11},
 	})
 	if chk := findCheck(t, rep, "schema-floor"); chk.Status != "ok" {
 		t.Fatalf("expected ok schema-floor when missing, got %+v", chk)
@@ -306,33 +306,33 @@ func TestExtendedDoctorProtocolSchemaAndSigPolicy(t *testing.T) {
 	if chk := findCheck(t, rep, "plugin-sig-policy"); chk.Status != "ok" {
 		t.Fatalf("expected ok plugin-sig-policy, got %+v", chk)
 	}
-	if chk := findCheck(t, rep, "daemon"); chk.Status != "ok" || !strings.Contains(chk.Summary, "IPC v10") {
-		t.Fatalf("expected ok daemon IPC v10, got %+v", chk)
+	if chk := findCheck(t, rep, "daemon"); chk.Status != "ok" || !strings.Contains(chk.Summary, "IPC v11") {
+		t.Fatalf("expected ok daemon IPC v11, got %+v", chk)
 	}
 
-	// Daemon IPC v9 -> warn (below current v10, above min v9).
+	// Daemon IPC v10 -> warn (below current v11, above min v10).
+	rep = RunWithOptions(cfg, paths, nil, "", Options{
+		DaemonStatus: &DaemonProbeResult{Reachable: true, PID: 10, Version: "11.0.0", ProtocolVersion: 10},
+	})
+	if chk := findCheck(t, rep, "daemon"); chk.Status != "warn" {
+		t.Fatalf("expected warn daemon IPC v10, got %+v", chk)
+	}
+
+	// Daemon IPC v9 -> err (below MinProtocolVersion=10).
 	rep = RunWithOptions(cfg, paths, nil, "", Options{
 		DaemonStatus: &DaemonProbeResult{Reachable: true, PID: 10, Version: "10.0.0", ProtocolVersion: 9},
 	})
-	if chk := findCheck(t, rep, "daemon"); chk.Status != "warn" {
-		t.Fatalf("expected warn daemon IPC v9, got %+v", chk)
-	}
-
-	// Daemon IPC v8 -> err (below MinProtocolVersion=9).
-	rep = RunWithOptions(cfg, paths, nil, "", Options{
-		DaemonStatus: &DaemonProbeResult{Reachable: true, PID: 10, Version: "9.0.0", ProtocolVersion: 8},
-	})
 	if chk := findCheck(t, rep, "daemon"); chk.Status != "err" || !strings.Contains(chk.Summary, "below floor") {
-		t.Fatalf("expected err daemon IPC v8 below floor, got %+v", chk)
+		t.Fatalf("expected err daemon IPC v9 below floor, got %+v", chk)
 	}
 
-	// Current v10 config -> schema-floor ok.
+	// Current v11 config -> schema-floor ok.
 	if err := config.Save(paths, cfg); err != nil {
 		t.Fatal(err)
 	}
 	rep = RunWithOptions(cfg, paths, nil, "", Options{DaemonStatus: &DaemonProbeResult{}})
-	if chk := findCheck(t, rep, "schema-floor"); chk.Status != "ok" || !strings.Contains(chk.Summary, "v10") {
-		t.Fatalf("expected ok schema-floor v10, got %+v", chk)
+	if chk := findCheck(t, rep, "schema-floor"); chk.Status != "ok" || !strings.Contains(chk.Summary, "v11") {
+		t.Fatalf("expected ok schema-floor v11, got %+v", chk)
 	}
 
 	// Older migratable v9 config -> warn.

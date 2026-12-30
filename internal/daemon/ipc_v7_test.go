@@ -47,26 +47,26 @@ func (f *fakeMCPDaemonHandler) Notify(method string, _ json.RawMessage) (int, er
 }
 
 func TestIPCv7NegotiationRetiresV5(t *testing.T) {
-	if ProtocolVersion != 10 || MinProtocolVersion != 9 {
+	if ProtocolVersion != 11 || MinProtocolVersion != 10 {
 		t.Fatalf("unexpected protocol constants: ProtocolVersion=%d MinProtocolVersion=%d", ProtocolVersion, MinProtocolVersion)
 	}
-	if v, err := NegotiateProtocolVersion(0); err != nil || v != 10 {
-		t.Fatalf("expected 0->10, got v=%d err=%v", v, err)
+	if v, err := NegotiateProtocolVersion(0); err != nil || v != 11 {
+		t.Fatalf("expected 0->11, got v=%d err=%v", v, err)
+	}
+	if v, err := NegotiateProtocolVersion(11); err != nil || v != 11 {
+		t.Fatalf("expected 11->11, got v=%d err=%v", v, err)
 	}
 	if v, err := NegotiateProtocolVersion(10); err != nil || v != 10 {
 		t.Fatalf("expected 10->10, got v=%d err=%v", v, err)
 	}
-	if v, err := NegotiateProtocolVersion(9); err != nil || v != 9 {
-		t.Fatalf("expected 9->9, got v=%d err=%v", v, err)
-	}
-	for _, old := range []int{8, 7, 6, 5, 4, 3} {
+	for _, old := range []int{9, 8, 7, 6, 5, 4, 3} {
 		_, err := NegotiateProtocolVersion(old)
-		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v10.x") {
-			t.Fatalf("expected explicit upgrade-via-v10.x error for v%d, got %v", old, err)
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v11.x") {
+			t.Fatalf("expected explicit upgrade-via-v11.x error for v%d, got %v", old, err)
 		}
 	}
-	if _, err := NegotiateProtocolVersion(11); err == nil {
-		t.Fatal("expected error for future protocol version 11")
+	if _, err := NegotiateProtocolVersion(12); err == nil {
+		t.Fatal("expected error for future protocol version 12")
 	}
 }
 
@@ -226,7 +226,7 @@ func TestIPCv7HandlersPTYOverlayEnvAndStream(t *testing.T) {
 
 	client := NewClient(ep, DefaultDialTimeout)
 	hello, err := client.Hello(ctx, HelloParams{
-		ClientProtocol:        9,
+		ClientProtocol:        10,
 		RequestedCapabilities: []string{"window.sync.v3", "db.pool.v2", "mcp.hub.v3", "pty"},
 	})
 	if err != nil || len(hello.MatchedCapabilities) != 4 {

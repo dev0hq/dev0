@@ -14,7 +14,7 @@ import (
 )
 
 // CurrentSchemaVersion is the active on-disk schema version for config.json.
-const CurrentSchemaVersion = 10
+const CurrentSchemaVersion = 11
 
 // Update channel values persisted under desktop.updateChannel.
 const (
@@ -309,9 +309,9 @@ func Defaults(p Paths) Config {
 	}
 }
 
-// Load reads config.json layered over defaults. Missing config.json creates a default v10 file.
-// v7, v8, and v9 sectioned files are backed up and atomically migrated to schemaVersion 10 while preserving
-// the user's chosen proxy engine. Legacy files (< v7) are rejected with an upgrade-via-v10.x error.
+// Load reads config.json layered over defaults. Missing config.json creates a default v11 file.
+// v8, v9, and v10 sectioned files are backed up and atomically migrated to schemaVersion 11 while preserving
+// the user's chosen proxy engine. Legacy files (< v8) are rejected with an upgrade-via-v11.x error.
 func Load(p Paths) (Config, error) {
 	if err := p.EnsureDirs(); err != nil {
 		return Config{}, err
@@ -337,18 +337,18 @@ func Load(p Paths) (Config, error) {
 	if version < 0 {
 		return Config{}, fmt.Errorf("invalid config schemaVersion %d", version)
 	}
-	if version < 7 {
+	if version < 8 {
 		return Config{}, errConfigLegacyUnsupported(version)
 	}
 	if version == CurrentSchemaVersion {
-		cfg, err := decodeConfigV10(data, p)
+		cfg, err := decodeConfigV11(data, p)
 		if err != nil {
 			return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 		}
 		return Normalize(cfg, p), nil
 	}
-	// Migrate v7/v8/v9 sectioned JSON losslessly to canonical v10 format, preserving the existing engine choice.
-	cfg, err := migrateConfigToV10(data, version, p)
+	// Migrate v8/v9/v10 sectioned JSON losslessly to canonical v11 format, preserving the existing engine choice.
+	cfg, err := migrateConfigToV11(data, version, p)
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 	}
@@ -472,7 +472,7 @@ func Validate(cfg Config) error {
 			return fmt.Errorf("invalid node version %q for site %q", ver, siteKey)
 		}
 	}
-	return validateConfigV10(cfg)
+	return validateConfigV11(cfg)
 }
 
 // Normalize enforces safe defaults and valid bounds on user-edited config values.
@@ -627,17 +627,17 @@ func Normalize(cfg Config, p Paths) Config {
 	} else {
 		cfg.ServiceBinaries = nil
 	}
-	normalizeConfigV10(&cfg)
+	normalizeConfigV11(&cfg)
 	return cfg
 }
 
-// Save writes config.json in canonical schemaVersion 10 format atomically via temp file, fsync, and rename.
+// Save writes config.json in canonical schemaVersion 11 format atomically via temp file, fsync, and rename.
 func Save(p Paths, cfg Config) error {
 	if err := p.EnsureDirs(); err != nil {
 		return err
 	}
 	cfg = Normalize(cfg, p)
-	data, err := marshalConfigV10(cfg)
+	data, err := marshalConfigV11(cfg)
 	if err != nil {
 		return err
 	}

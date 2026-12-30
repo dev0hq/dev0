@@ -69,7 +69,7 @@ func TestWorkspaceOverlaysAndBundleRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := `{
-  "schemaVersion": 7,
+  "schemaVersion": 8,
   "name": "shop",
   "domain": "shop.test",
   "queriesDir": ".dev0/queries",
@@ -181,7 +181,7 @@ func TestWorkspaceOverlaysAndBundleV7Manifest(t *testing.T) {
 
 	wsDir := t.TempDir()
 	manifestV7 := `{
-  "schemaVersion": 7,
+  "schemaVersion": 8,
   "name": "v7-shop",
   "domain": "v7-shop.test",
   "worktree": {"redisPrefix": "wt:", "promptOnPrClose": true},

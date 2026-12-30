@@ -49,9 +49,7 @@ func (m *DBModule) pinPoolTx(deps Deps, conn store.DBConnection, txID string) {
 	if id == "" || tid == "" {
 		return
 	}
-	m.mu.RLock()
-	broker := m.poolBroker
-	m.mu.RUnlock()
+	broker := m.ensureLocalPoolBroker()
 	entry := m.ensurePoolEntry(broker, conn)
 	if broker != nil {
 		_, _ = broker.PinTx(id, tid)
@@ -102,15 +100,9 @@ func (m *DBModule) rollbackAndUnpinTx(sqlMgr *db.Manager, deps Deps, connID stri
 	}
 }
 
-func (m *DBModule) recordLocalPoolUsage(conn store.DBConnection, deltaQueries uint64) daemon.PoolEntry {
+func (m *DBModule) nextPoolEntry(conn store.DBConnection, deltaQueries uint64) daemon.PoolEntry {
 	id := strings.TrimSpace(conn.ID)
 	if id == "" {
-		return daemon.PoolEntry{}
-	}
-	m.mu.RLock()
-	broker := m.poolBroker
-	m.mu.RUnlock()
-	if broker == nil {
 		return daemon.PoolEntry{}
 	}
 	m.poolMu.Lock()
@@ -121,7 +113,7 @@ func (m *DBModule) recordLocalPoolUsage(conn store.DBConnection, deltaQueries ui
 	count := m.poolCounts[id]
 	m.poolMu.Unlock()
 
-	entry := daemon.PoolEntry{
+	return daemon.PoolEntry{
 		ID:           id,
 		ConnID:       id,
 		Driver:       conn.Engine,
@@ -130,6 +122,18 @@ func (m *DBModule) recordLocalPoolUsage(conn store.DBConnection, deltaQueries ui
 		TotalQueries: count,
 		LastUsedAt:   time.Now().UTC(),
 	}
+}
+
+func (m *DBModule) recordLocalPoolUsage(conn store.DBConnection, deltaQueries uint64) daemon.PoolEntry {
+	id := strings.TrimSpace(conn.ID)
+	if id == "" {
+		return daemon.PoolEntry{}
+	}
+	broker := m.ensureLocalPoolBroker()
+	if broker == nil {
+		return daemon.PoolEntry{}
+	}
+	entry := m.nextPoolEntry(conn, deltaQueries)
 	if _, err := broker.RecordTelemetry(id, deltaQueries, 1, 0, 0); err != nil {
 		_ = broker.Upsert(entry)
 	}
@@ -141,7 +145,19 @@ func (m *DBModule) reportPoolTelemetry(deps Deps, conn store.DBConnection, delta
 	if id == "" {
 		return
 	}
-	entry := m.recordLocalPoolUsage(conn, deltaQueries)
+	var entry daemon.PoolEntry
+	if !m.daemonPoolEnabled(deps) {
+		entry = m.recordLocalPoolUsage(conn, deltaQueries)
+	} else {
+		m.mu.RLock()
+		hasLocal := m.poolBroker != nil
+		m.mu.RUnlock()
+		if hasLocal {
+			entry = m.recordLocalPoolUsage(conn, deltaQueries)
+		} else {
+			entry = m.nextPoolEntry(conn, deltaQueries)
+		}
+	}
 	if entry.ID == "" {
 		return
 	}

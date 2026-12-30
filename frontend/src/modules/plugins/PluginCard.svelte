@@ -124,7 +124,7 @@
       <span class="pl-name truncate">{p.manifest.name}</span>
       <span class="mono muted pl-ver">v{p.manifest.version}</span>
       {#if (p.protocolVersion ?? 0) > 0}
-        <span class="badge {(p.protocolVersion ?? 0) >= 7 ? 'ok' : 'off'} mono">v{p.protocolVersion}</span>
+        <span class="badge {(p.protocolVersion ?? 0) >= 8 ? 'ok' : 'off'} mono">v{p.protocolVersion}</span>
       {/if}
       {#if !p.digestOk}
         <span class="badge err">Digest mismatch</span>
@@ -181,7 +181,7 @@
         <div class="kv-row">
           <span class="kv-label">Protocol</span>
           <span class="mono">
-            {(p.protocolVersion ?? 0) >= 7
+            {(p.protocolVersion ?? 0) >= 8
               ? `v${p.protocolVersion} (zero-trust JSON-RPC 2.0)`
               : `v${p.protocolVersion ?? 0} (legacy)`}
           </span>

@@ -141,7 +141,7 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 			ID:              "v3-demo",
 			Name:            "V3 Demo",
 			Version:         "2.0.0",
-			ProtocolVersion: ProtocolVersionV7,
+			ProtocolVersion: ProtocolVersionV8,
 			Entry:           entryName,
 			SHA256:          hex.EncodeToString(sum[:]),
 			Capabilities:    []string{CapReadSites, CapUIPanel},
@@ -172,14 +172,14 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 	if err != nil {
 		t.Fatalf("Supervisor.Start v4: %v", err)
 	}
-	if st.ProtocolVersion != ProtocolVersionV7 {
-		t.Fatalf("expected protocolVersion=%d, got %d", ProtocolVersionV7, st.ProtocolVersion)
+	if st.ProtocolVersion != ProtocolVersionV8 {
+		t.Fatalf("expected protocolVersion=%d, got %d", ProtocolVersionV8, st.ProtocolVersion)
 	}
 
-	// Negotiate Protocol v7 via plugin.hello.
+	// Negotiate Protocol v8 via plugin.hello.
 	ver, _, err := sup.NegotiateProtocolV7(context.Background(), plugin.Manifest.ID)
-	if err != nil || ver != ProtocolVersionV7 {
-		t.Fatalf("NegotiateProtocolV7 v7: ver=%d err=%v", ver, err)
+	if err != nil || ver != ProtocolVersionV8 {
+		t.Fatalf("NegotiateProtocolV7 v8: ver=%d err=%v", ver, err)
 	}
 
 	// Trigger bidirectional host.query (allowed read:sites + denied read:logs) and streaming ui.panel.update.
@@ -237,8 +237,8 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 			Capabilities: []string{CapReadSites},
 		},
 	}
-	if _, err := sup.Start(context.Background(), v2Plugin); !errors.Is(err, ErrPluginProtocolV6Retired) {
-		t.Fatalf("expected Supervisor.Start to fail closed with ErrPluginProtocolV6Retired, got err=%v", err)
+	if _, err := sup.Start(context.Background(), v2Plugin); !errors.Is(err, ErrPluginProtocolV7Retired) {
+		t.Fatalf("expected Supervisor.Start to fail closed with ErrPluginProtocolV7Retired, got err=%v", err)
 	}
 	if st, ok := sup.Status(v2Plugin.Manifest.ID); ok && st.State == StateRunning {
 		t.Fatalf("expected failed plugin to be stopped and removed, got status=%+v", st)
@@ -294,7 +294,7 @@ func main() {
 		}
 		switch req.Method {
 		case "plugin.hello":
-			write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": 7}})
+			write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": 8}})
 		case "run.bidirectional":
 			// 1. Call host.query for granted scope "sites"
 			write(map[string]any{"jsonrpc": "2.0", "id": 100, "method": "host.query", "params": map[string]any{"scope": "sites"}})

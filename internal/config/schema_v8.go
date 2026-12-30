@@ -17,7 +17,7 @@ func errConfigLegacyUnsupported(version int) error {
 	if displayVer <= 0 {
 		displayVer = 1
 	}
-	return fmt.Errorf("config schemaVersion %d is no longer supported in v11.0.x; upgrade via v10.x first", displayVer)
+	return fmt.Errorf("config schemaVersion %d is no longer supported in v12.0.x; upgrade via v11.x first", displayVer)
 }
 
 type configUISection struct {
@@ -266,11 +266,11 @@ func decodeConfigV8(data []byte, p Paths) (Config, error) {
 }
 
 func validateConfigV8(cfg Config) error {
-	return validateConfigV7(cfg)
+	return validateConfigV6(cfg)
 }
 
 func normalizeConfigV8(cfg *Config) {
-	normalizeConfigV7(cfg)
+	normalizeConfigV6(cfg)
 }
 
 func peekSchemaVersion(data []byte) (int, error) {
@@ -343,7 +343,7 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 		report.Error = err.Error()
 		return report, err
 	}
-	if version < 7 {
+	if version < 8 {
 		err = errConfigLegacyUnsupported(version)
 		report.Error = err.Error()
 		return report, err
@@ -354,16 +354,16 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 	var cfg Config
 	switch version {
 	case CurrentSchemaVersion:
+		cfg, err = decodeConfigV11(data, p)
+	case 10:
+		report.NeedsMigrate = true
 		cfg, err = decodeConfigV10(data, p)
 	case 9:
 		report.NeedsMigrate = true
 		cfg, err = decodeConfigV9(data, p)
-	case 8:
-		report.NeedsMigrate = true
-		cfg, err = decodeConfigV8(data, p)
 	default:
 		report.NeedsMigrate = true
-		cfg, err = decodeConfigV7(data, p)
+		cfg, err = decodeConfigV8(data, p)
 	}
 	if err != nil {
 		report.Error = err.Error()

@@ -83,8 +83,8 @@ Manage a native pure-Go proxy (or Nginx/Caddy/Apache), PHP, MySQL/MariaDB, Postg
 | **Reviews** | Interactive `ForgeV2` PR/MR reviews across GitHub, GitLab, Bitbucket, Gitea, Forgejo, and Azure DevOps: conversation threads, line-anchored inline diff comments, CI check-run diff annotations, 1-click **Launch Worktree Stack** & disposable `git worktree` checkout, SQLite offline inbox cache, opt-in ETag refresh, CLI (`--cli reviews`), and OS keyring tokens. |
 | **Terminal** | Detachable `dev0d` PTY multiplexer (`64 KiB/session` scrollback ring, `dev0 --cli attach <session>`), Windows ConPTY + POSIX controlling PTY, live-preserving horizontal/vertical split panes, per-site PHP/Node/workspace env injection, lazy `@xterm/addon-web-links` & `@xterm/addon-search`, OSC 7/133 titles/markers, and SQLite Runner history. |
 | **Doctor & Mailpit** | Built-in environment diagnostics (stack RAM, cross-OS CA trust, `dev0d`, native proxy, plugin & remote drift with one-click jumps) and Mailpit inbox viewer with built-in zero-binary loopback **SMTP fallback** (attachments, tags, HTML audit, offline MIME/SPF/DKIM diagnostics), StatusBar quick-jump, Headers tab, and one-click OTP/link quick-copy. |
-| **Workspaces & Plugins** | Declarative `.dev0.json` v10 manifests (**Overlays**, per-workspace `activeOverlay`, `queriesDir`, declarative **`worktree`** templates), secret-free SHA-256 verified **`.dev0.bundle`** team bundles, path-free `.dev0.lock` v2 (`LockfileVersionV1` retired), fail-closed `trusted_workspaces` approval, live `workspace up/down/switch` & `Ctrl+K` Global Search v2 (FTS5), and `.dev0.vault` secret bundles; opt-in Tier A `packs.d/` packs and Tier B **Plugin Protocol v9** out-of-process stdio JSON-RPC plugins (streaming `db.query.stream.{chunk,end,cancel,credit}`, capability-scoped session tokens, Linux `PR_SET_NO_NEW_PRIVS`, mandatory Ed25519/Cosign or TOFU-pinned registries, cross-OS sandboxing incl. macOS; `v7`–`v8` fallback, **v6 retired**). |
-| **Remotes, `dev0d` & MCP Hub** | Canonical `Devbox` v5 linked to `SSHHost` (pinning `sshHostFingerprint` + `Env` hash in SHA-256 trust), `systemd`/`supervisord`/`docker-compose`/`pm2` control, live `-f` remote log streaming, loopback tunnels + opt-in non-prod `allowAutoTunnel`; default per-user **`dev0d` daemon** (**IPC v10**, `MinProtocolVersion = 9`, v8 retired, `ownProxy`/`ownTunnels`/`ownScheduler`/`ownPTY`, **`ownDataPlane` & `ownMCP` enabled by default**, live **`DBPoolBroker` v3**, **`WindowSyncHub` v3**, Named Pipe / `0600` Unix socket with peer UID checks, zero TCP listener, `--in-process` fallback); unified Wails-free **`mcpcore` Hub** (`internal/mcpcore/http_handler.go`, `23/23` tools, `6/6` resources, `5/5` prompts, Streamable HTTP `2025-06-18` with `Last-Event-ID`, legacy `/mcp/events` retired, TTL-bounded non-prod session policies, paginated/redacted audit query & export, fail-closed `ErrMCPNoGUIApprover`). |
+| **Workspaces & Plugins** | Declarative `.dev0.json` v11 manifests (**Overlays**, per-workspace `activeOverlay`, `queriesDir`, declarative **`worktree`** templates), secret-free SHA-256 verified **`.dev0.bundle`** team bundles with field-level conflict resolution, path-free `.dev0.lock` v2 (`LockfileVersionV1` retired), fail-closed `trusted_workspaces` approval, live `workspace up/down/switch` & `Ctrl+K` Global Search v2 (FTS5), and `.dev0.vault` secret bundles; opt-in Tier A `packs.d/` packs and Tier B **Plugin Protocol v10** out-of-process stdio JSON-RPC plugins (streaming `db.query.stream.{chunk,end,cancel,credit}`, capability-scoped session tokens, Linux `PR_SET_NO_NEW_PRIVS` + `RLIMIT_CPU`/`RLIMIT_AS`, mandatory Ed25519/Cosign or TOFU-pinned registries, cross-OS sandboxing incl. macOS; `v8`–`v9` fallback, **v7 retired**). |
+| **Remotes, `dev0d` & MCP Hub** | Canonical `Devbox` v5 linked to `SSHHost` (pinning `sshHostFingerprint` + `Env` hash in SHA-256 trust), `systemd`/`supervisord`/`docker-compose`/`pm2` control, live `-f` remote log streaming, loopback tunnels + opt-in non-prod `allowAutoTunnel`; default per-user **`dev0d` daemon** (**IPC v11**, `MinProtocolVersion = 10`, v9 retired, `ownProxy`/`ownTunnels`/`ownScheduler`/`ownPTY`, **`ownDataPlane` & `ownMCP` enabled by default**, live **`DBPoolBroker` v3**, **`WindowSyncHub` v3**, Named Pipe / `0600` Unix socket with peer UID checks, zero TCP listener, `--in-process` fallback); unified Wails-free **`mcpcore` Hub** (`internal/mcpcore/http_handler.go`, `23/23` tools, `6/6` resources, `5/5` prompts, Streamable HTTP `2025-06-18` with `Last-Event-ID`, legacy `/mcp/events` retired, TTL-bounded non-prod session policies, paginated/redacted audit query & export, fail-closed `ErrMCPNoGUIApprover`). |
 
 ## Performance & Comparison
 
@@ -94,21 +94,21 @@ Manage a native pure-Go proxy (or Nginx/Caddy/Apache), PHP, MySQL/MariaDB, Postg
 | --- | --- | --- | --- | --- |
 | **Runtime model** | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | **Desktop shell** | Go + Wails + system WebView2 *(no Chromium bundle)* | Native Windows GUI | Native control panel | Electron + daemon |
-| **Binary / stack footprint** | `44.97 MiB` `dev0.exe` + `24.28 MiB` `dev0d.exe` (stripped `amd64` baseline); downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
+| **Binary / stack footprint** | `45.15 MiB` `dev0.exe` + `24.33 MiB` `dev0d.exe` (stripped `amd64` baseline); downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
 | **Custom services** | Declarative `services.d/*.json` manifests | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | **Auto `.test` + local TLS** | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | **Built-in DB, Redis, SSH & PR tools** | Yes (SQL, Redis, SSH/SFTP, ConPTY, PR/MR inbox) | Relies on external tools (e.g., HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
 | **Least-privilege GUI** | Never runs GUI as Admin | Often needs Admin for hosts/services | Often needs Admin for services/ports | Privileged backend service |
 
-### Measured Footprint (v11.0.0+ Unreleased Binary / v1.0.0 Idle RAM Baseline)
+### Measured Footprint (v12.0.0 Binary / v1.0.0 Idle RAM Baseline)
 
 Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM — using **Private Working Set** (`WorkingSetPrivate`, closest to Windows Task Manager) and **Total Working Set** across each app's full process tree:
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| **`dev0.exe` binary size (stripped)** | `44.97 MiB` | `-2.27 MiB` vs `v11.0.0` (`47.24 MiB`) via gzipped `embed.tar.gz` assets; within `<= 48 MiB` budget |
-| **`dev0d.exe` binary size (stripped)** | `24.28 MiB` | Within `<= 25 MiB` budget (decoupled from `internal/downloader` via `internal/runtimescan`; `IPC v10`, live data plane, unified `mcpcore` Hub `23/23` tools) |
-| **Eager frontend `index.js`** | `73.40 kB` raw / `24.00 kB` gzip | Budget `<= 80 kB / <= 26 kB gz`; `16` services / `689` methods / `3` enums / `379` models, **`84` fuzz targets**, **`318` unit tests (`51` files)**, **`30` E2E specs (`125` tests)**, **`0` Svelte warnings** |
+| **`dev0.exe` binary size (stripped)** | `45.15 MiB` | `-2.09 MiB` vs `v11.0.0` (`47.24 MiB`) via gzipped `embed.tar.gz` assets; within `<= 48 MiB` budget |
+| **`dev0d.exe` binary size (stripped)** | `24.33 MiB` | Within `<= 25 MiB` budget (decoupled from `internal/downloader` via `internal/runtimescan`; `IPC v11`, live data plane, unified `mcpcore` Hub `23/23` tools) |
+| **Eager frontend `index.js`** | `73.39 kB` raw / `24.19 kB` gzip | Budget `<= 80 kB / <= 26 kB gz`; `16` services / `689` methods / `3` enums / `379` models, **`84` fuzz targets**, **`322` unit tests (`52` files)**, **`30` E2E specs (`129` tests)**, **`0` Svelte warnings** |
 | **`dev0` startup (window handle)** | `887 ms` median | 3 runs: `1045 ms`, `887 ms`, `629 ms` (WebView2 first paint follows briefly after) |
 | **`dev0` backend only (idle)** | `10.9 MB` PrivWS | `41.5 MB` Total WS (`dev0.exe` × 1) |
 | **`dev0` WebView2 shell (idle)** | `98.6 MB` PrivWS | `339.6 MB` Total WS (`msedgewebview2.exe` × 6) |
@@ -150,10 +150,10 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 1: Windows Installer *(Recommended)*
 
-1. Download `dev0-v11.0.0-windows-amd64-installer.exe` (or `dev0-v11.0.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
+1. Download `dev0-v12.0.0-windows-amd64-installer.exe` (or `dev0-v12.0.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
 2. *(Optional)* Verify the checksum against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\dev0-v11.0.0-windows-amd64-installer.exe -Algorithm SHA256
+   Get-FileHash .\dev0-v12.0.0-windows-amd64-installer.exe -Algorithm SHA256
    ```
 3. Run the installer. It adds Start Menu and optional Desktop shortcuts.
 
@@ -161,8 +161,8 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 2: Portable Executable & macOS / Linux Artifacts
 
-- **Windows:** Download `dev0-v11.0.0-windows-amd64.exe` (or `dev0-v11.0.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
-- **macOS & Linux:** Release workflows publish macOS `.dmg` & `.tar.gz` (`arm64`/`amd64`), automated Homebrew cask (`dev0hq/homebrew-tap`), and Linux `.AppImage`, `.deb` & `.tar.gz` (`amd64`/`arm64`) bundling both `dev0` and `dev0d` (verified against `SHA256SUMS.txt`, with real POSIX controlling PTY via pure-Go `github.com/creack/pty`).
+- **Windows:** Download `dev0-v12.0.0-windows-amd64.exe` (or `dev0-v12.0.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
+- **macOS & Linux:** Release workflows publish macOS `.dmg` & `.tar.gz` (`arm64`/`amd64`), automated Homebrew cask (`dev0hq/homebrew-tap`), and Linux `.AppImage`, `.deb`, `.rpm` & `.tar.gz` (`amd64`/`arm64`) bundling both `dev0` and `dev0d` (verified against `SHA256SUMS.txt`, with real POSIX controlling PTY via pure-Go `github.com/creack/pty`).
 
 ### Option 3: Scoop / WinGet
 
@@ -279,11 +279,11 @@ Local Root CA trust (**Trust CA** in **Sites**) runs non-elevated via `certutil.
 
 ## Per-Project Config (`.dev0.json`)
 
-Check an optional `.dev0.json` v10 manifest into any project root (see [docs/guide/workspaces.md](docs/guide/workspaces.md); published schema: [`docs/public/schemas/dev0.v10.schema.json`](docs/public/schemas/dev0.v10.schema.json)):
+Check an optional `.dev0.json` v11 manifest into any project root (see [docs/guide/workspaces.md](docs/guide/workspaces.md); published schema: [`docs/public/schemas/dev0.v11.schema.json`](docs/public/schemas/dev0.v11.schema.json)):
 
 ```json
 {
-  "schemaVersion": 10,
+  "schemaVersion": 11,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
@@ -387,8 +387,9 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 ## Documentation
 
 - [Documentation Site (GitHub Pages)](https://dev0hq.github.io/dev0/) — Guides, module walkthrough, CLI reference, benchmarks, and troubleshooting
-- [docs/configuration.md](docs/configuration.md) — `config.json` v10, `.dev0.json` v10, `.dev0.bundle`, `.dev0.lock` v2, and `services.d/*.json` (`service.v3`) schemas
+- [docs/configuration.md](docs/configuration.md) — `config.json` v11, `.dev0.json` v11, `.dev0.bundle`, `.dev0.lock` v2, and `services.d/*.json` (`service.v3`) schemas
 - [docs/guide/database.md](docs/guide/database.md) — HeidiSQL-style Database Workbench (FK lookup, visual `EXPLAIN`, multi-engine Plan Drift & `--cli db plan-check`, streaming Parquet/NDJSON analytics, pure-Go CDC, repo SQL, zero-plaintext `DEV0ENC2` streaming backups, MariaDB/MSSQL, streaming Data Diff v2)
+- [docs/migration/v11-to-v12.md](docs/migration/v11-to-v12.md) — Upgrading from `v11.x` to `v12.0.0` (schema v11, IPC v11, Plugin v10, `mcpcore` consolidation, Waves 1–4 highlights, rollback drill)
 - [docs/migration/v10-to-v11.md](docs/migration/v10-to-v11.md) — Upgrading from `v10.x` to `v11.0.0` (schema v10, IPC v10, Plugin v9, CLI v6, proxy `h2c`/Unix-socket FastCGI, rollback drill)
 - [docs/migration/v9-to-v10.md](docs/migration/v9-to-v10.md) — Upgrading from `v9.x` to `v10.0.0` (schema v9, IPC v9, Plugin v8, CLI v5, unified Streamable HTTP, rollback drill)
 - [docs/migration/v8-to-v9.md](docs/migration/v8-to-v9.md) — Upgrading from `v8.x` to `v9.0.0` (schema v8, IPC v8, Plugin v7, CLI v4, Devbox v5, `DEV0ENC2`-only writes, rollback drill)
@@ -398,7 +399,7 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 - [docs/migration/v4-to-v5.md](docs/migration/v4-to-v5.md) — Upgrading from `v4.x` to `v5.0.0` (zero-loss upgrade, new CLI/MCP tools, rollback)
 - [docs/migration/v3-to-v4.md](docs/migration/v3-to-v4.md) — Upgrading from `v3.x` to `v4.0.0` (breaking changes, auto-migration, `--in-process` fallback, rollback drill)
 - [docs/migration/v2-to-v3.md](docs/migration/v2-to-v3.md) — Upgrading from `v2.5.x` to `v3.0.0`
-- [docs/guide/daemon.md](docs/guide/daemon.md) — Default per-user `dev0d` daemon (IPC v10, `ownDataPlane`/`ownMCP` default on, `WindowSyncHub` v3, `DBPoolBroker` v3, Named Pipe / Unix socket)
+- [docs/guide/daemon.md](docs/guide/daemon.md) — Default per-user `dev0d` daemon (IPC v11, `ownDataPlane`/`ownMCP` default on, `WindowSyncHub` v3, `DBPoolBroker` v3, Named Pipe / Unix socket)
 - [docs/guide/remotes.md](docs/guide/remotes.md) — Remote SSH Devboxes (`Devbox` v5, `systemd`/`supervisord`/`docker-compose`/`pm2`, SHA-256 trust pinning)
 - [docs/guide/native-proxy.md](docs/guide/native-proxy.md) — Pure-Go reverse proxy & PHP FastCGI engine (`"native"` default on fresh installs, `h2c` & Unix-socket FastCGI)
 - [docs/architecture.md](docs/architecture.md) — Module host, DAG boundaries, `<= 800`/`<= 450` LOC ceilings (target `<= 700`/`<= 400`), and **84 fuzz targets**

@@ -1,14 +1,14 @@
-# Declarative Workspaces (`.dev0.json` v10)
+# Declarative Workspaces (`.dev0.json` v11)
 
-Declarative workspaces (`internal/workspace`, `internal/config/workspace_v10.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, per-workspace `activeOverlay`, shared SQL `queriesDir`, and declarative **`worktree`** stack template definitions (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, PR-close teardown metadata) alongside path-free **`.dev0.lock` v2** lockfiles (`LockfileVersionV1` retired in `v8.0.0`), encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval. Schema: [`/schemas/dev0.v10.schema.json`](/schemas/dev0.v10.schema.json).
+Declarative workspaces (`internal/workspace`, `internal/config/workspace_v11.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, per-workspace `activeOverlay`, shared SQL `queriesDir`, and declarative **`worktree`** stack template definitions (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, PR-close teardown metadata) alongside path-free **`.dev0.lock` v2** lockfiles (`LockfileVersionV1` retired in `v8.0.0`), encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles (with field-level conflict resolution UI) — all guarded by fail-closed SHA-256 trust approval. Schema: [`/schemas/dev0.v11.schema.json`](/schemas/dev0.v11.schema.json).
 
-## `.dev0.json` v10 Manifest
+## `.dev0.json` v11 Manifest
 
-`schemaVersion: 10` is the canonical manifest format in `v11.0.0` (existing `v7`, `v8`, and `v9` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v7` including `v6`–`v2` are rejected — upgrade via `v10.x` first):
+`schemaVersion: 11` is the canonical manifest format in `v12.0.0` (existing `v8`, `v9`, and `v10` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v8` including `v7`–`v2` are rejected — upgrade via `v11.x` first):
 
 ```json
 {
-  "schemaVersion": 10,
+  "schemaVersion": 11,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",

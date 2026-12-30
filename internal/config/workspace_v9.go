@@ -212,8 +212,15 @@ func ParseWorkspaceManifestV9(data []byte) (*WorkspaceManifestV9, bool, error) {
 	if version < WorkspaceSchemaVersionMin {
 		return nil, false, errWorkspaceLegacyUnsupported(version)
 	}
+	if version > WorkspaceSchemaVersionV11 {
+		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV11)
+	}
 	if version > WorkspaceSchemaVersionV9 {
-		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV9)
+		v11, _, err := ParseWorkspaceManifestV11(data)
+		if err != nil {
+			return nil, false, err
+		}
+		return v11.ToV10().ToV9(), false, nil
 	}
 	if version == WorkspaceSchemaVersionV9 {
 		var m WorkspaceManifestV9

@@ -89,9 +89,9 @@ type mcpHubState struct {
 	pendingOrder     []string
 	sessionRules     map[string]*MCPToolSessionRule
 	seq              uint64
-	notifySubs       map[uint64]*mcpNotifySub
+	notifySubs       map[uint64]*mcpcore.NotifySub
 	notifySeq        uint64
-	sessions         *mcpHTTPSessionStore
+	sessions         *mcpcore.SessionStore
 	replay           *mcpcore.SSEReplayRing
 	resSubs          *mcpcore.ResourceSubTracker
 	daemonEndpoint   string

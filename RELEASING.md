@@ -8,15 +8,15 @@
 | --- | --- | --- |
 | **Docs & GitHub Pages** (`docs/**`) | Continuous | Auto-deployed on merge to `main` via `.github/workflows/pages.yml` (no tag) |
 | **Security hotfixes** (CVEs, `govulncheck`, advisories) | Immediate (`24–48h`) | Patch `vX.Y.(Z+1)` |
-| **Bug fixes** (`v11.0.x`) | Weekly batch (or immediate for regressions/crashes) | Patch `vX.Y.(Z+1)` |
-| **New features** (`v11.x.0`) | Every `2–4 weeks` once smoke-tested | Minor `vX.(Y+1).0` (`-beta.1` / `-rc.1` first for schema/daemon/TLS changes) |
-| **Breaking changes** (`v11.0.0`+) | Rare, planned | Major `(X+1).0.0` with migration & rollback guide (`docs/migration/`) |
+| **Bug fixes** (`v12.0.x`) | Weekly batch (or immediate for regressions/crashes) | Patch `vX.Y.(Z+1)` |
+| **New features** (`v12.x.0`) | Every `2–4 weeks` once smoke-tested | Minor `vX.(Y+1).0` (`-beta.1` / `-rc.1` first for schema/daemon/TLS changes) |
+| **Breaking changes** (`v12.0.0`+) | Rare, planned | Major `(X+1).0.0` with migration & rollback guide (`docs/migration/`) |
 
-Prerelease tags containing `-` (e.g., `v11.0.0-rc.1`) are automatically marked as GitHub prereleases and skipped by Scoop/WinGet/Homebrew auto-updates.
+Prerelease tags containing `-` (e.g., `v12.0.0-rc.1`) are automatically marked as GitHub prereleases and skipped by Scoop/WinGet/Homebrew auto-updates.
 
 ## Release Checklist
 
-1. **Choose the next version** (e.g., `v11.0.0` or `v11.0.1`).
+1. **Choose the next version** (e.g., `v12.0.0` or `v12.0.1`).
 2. **Bump version strings** before tagging with `node scripts/bump-version.mjs X.Y.Z`:
    - `AppVersion` in `internal/app/app.go`
    - `FALLBACK_APP_VERSION` in `frontend/src/lib/version.ts`

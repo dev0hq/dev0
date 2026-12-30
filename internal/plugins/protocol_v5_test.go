@@ -16,16 +16,16 @@ func TestPluginProtocolV5CapabilitiesAndManifestValidation(t *testing.T) {
 		ID:              "v5-stream",
 		Name:            "V5 Stream Plugin",
 		Version:         "1.0.0",
-		ProtocolVersion: ProtocolVersionV7,
+		ProtocolVersion: ProtocolVersionV8,
 		Entry:           "bin/plugin.exe",
 		SHA256:          strings.Repeat("b", 64),
 		Capabilities:    []string{CapLogParser, CapDBDriverStream},
 	}
 	if err := ValidateManifest(m); err != nil {
-		t.Fatalf("ValidateManifest v6: %v", err)
+		t.Fatalf("ValidateManifest v8: %v", err)
 	}
-	if m.EffectiveProtocolVersion() != ProtocolVersionV7 {
-		t.Fatalf("expected EffectiveProtocolVersion 7, got %d", m.EffectiveProtocolVersion())
+	if m.EffectiveProtocolVersion() != ProtocolVersionV8 {
+		t.Fatalf("expected EffectiveProtocolVersion 8, got %d", m.EffectiveProtocolVersion())
 	}
 
 	// Retired v5, v4, v3 and v2 manifests are rejected cleanly.
@@ -147,8 +147,8 @@ func TestPluginProtocolV5NegotiationLogParserAndDBStream(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Negotiate v9/v8/v7 cleanly.
-	for _, want := range []int{ProtocolVersionV9, ProtocolVersionV8, ProtocolVersionV7} {
+	// Negotiate v10/v9/v8 cleanly.
+	for _, want := range []int{ProtocolVersionV10, ProtocolVersionV9, ProtocolVersionV8} {
 		sup, cleanup := newMock([]string{CapLogParser, CapDBDriverStream}, want, false)
 		got, _, err := sup.NegotiateProtocolV7(ctx, "p5")
 		if err != nil || got != want {
@@ -158,7 +158,14 @@ func TestPluginProtocolV5NegotiationLogParserAndDBStream(t *testing.T) {
 		cleanup()
 	}
 
-	// Reject legacy v5, v4, v3, missing plugin.hello (-32601), and v2.
+	// Reject legacy v7, v5, v4, v3, missing plugin.hello (-32601), and v2.
+	supV7, cleanupV7 := newMock([]string{CapReadSites}, ProtocolVersionV7, false)
+	if _, _, err := supV7.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV7Retired) {
+		cleanupV7()
+		t.Fatalf("expected ErrPluginProtocolV7Retired on protocolVersion=7, got %v", err)
+	}
+	cleanupV7()
+
 	supV5, cleanupV5 := newMock([]string{CapReadSites}, ProtocolVersionV5, false)
 	if _, _, err := supV5.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV5Retired) {
 		cleanupV5()
@@ -181,9 +188,9 @@ func TestPluginProtocolV5NegotiationLogParserAndDBStream(t *testing.T) {
 	cleanupV3()
 
 	supMissing, cleanupMissing := newMock([]string{CapReadSites}, 2, true)
-	if _, _, err := supMissing.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV6Retired) {
+	if _, _, err := supMissing.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV7Retired) {
 		cleanupMissing()
-		t.Fatalf("expected ErrPluginProtocolV6Retired on -32601, got %v", err)
+		t.Fatalf("expected ErrPluginProtocolV7Retired on -32601, got %v", err)
 	}
 	cleanupMissing()
 
@@ -271,11 +278,11 @@ func TestSupervisorStartNegotiatesV5AndPreservesFeatures(t *testing.T) {
 			return
 		}
 		idCopy := req.ID
-		res, _ := json.Marshal(HelloResult{ProtocolVersion: ProtocolVersionV7, Features: []string{"log:parser", "db:driver:stream"}})
+		res, _ := json.Marshal(HelloResult{ProtocolVersion: ProtocolVersionV8, Features: []string{"log:parser", "db:driver:stream"}})
 		_ = enc.Encode(RPCResponse{JSONRPC: "2.0", ID: &idCopy, Result: res})
 	}()
 	ver, features, err := sup.NegotiateProtocolV7(context.Background(), "feat-v5")
-	if err != nil || ver != ProtocolVersionV7 || len(features) != 2 {
+	if err != nil || ver != ProtocolVersionV8 || len(features) != 2 {
 		t.Fatalf("NegotiateProtocolV7: ver=%d features=%v err=%v", ver, features, err)
 	}
 	// Verify status snapshot reflects negotiated version and features without needing cmd.Process.
@@ -283,7 +290,7 @@ func TestSupervisorStartNegotiatesV5AndPreservesFeatures(t *testing.T) {
 	gotVer := mp.protocolVersion
 	gotFeats := append([]string(nil), mp.features...)
 	mp.mu.Unlock()
-	if gotVer != ProtocolVersionV7 || len(gotFeats) != 2 || gotFeats[0] != "log:parser" {
+	if gotVer != ProtocolVersionV8 || len(gotFeats) != 2 || gotFeats[0] != "log:parser" {
 		t.Fatalf("unexpected managedPlugin state: ver=%d features=%v", gotVer, gotFeats)
 	}
 }

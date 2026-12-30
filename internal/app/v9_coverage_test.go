@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/db"
+	"github.com/dev0hq/dev0/internal/mcpcore"
 )
 
 func TestV9TraceTimelineOrderingAndRedaction(t *testing.T) {
@@ -81,23 +82,23 @@ func TestV9TraceTimelineOrderingAndRedaction(t *testing.T) {
 }
 
 func TestV9MCPv4SessionStoreTTLAndEviction(t *testing.T) {
-	st := newMCPHTTPSessionStore(25 * time.Millisecond)
-	id, err := st.create(MCPProtocolVersionV4)
+	st := mcpcore.NewSessionStore(25*time.Millisecond, maxInProcessMCPSessions)
+	id, err := st.Create(MCPProtocolVersionV4)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if !st.touch(id) {
+	if !st.Touch(id) {
 		t.Fatal("expected fresh session to touch")
 	}
-	sub := &mcpNotifySub{sessionID: id, ch: make(chan mcpNotification, 1)}
-	if !st.attachSub(id, 1, sub) {
+	sub := &mcpcore.NotifySub{SessionID: id, Ch: make(chan mcpcore.Notification, 1)}
+	if !st.AttachSub(id, 1, sub) {
 		t.Fatal("expected attachSub to succeed on active session")
 	}
 	deleted := make(chan string, 1)
-	st.setOnDelete(func(sid string) { deleted <- sid })
+	st.SetOnDelete(func(sid string) { deleted <- sid })
 
 	time.Sleep(40 * time.Millisecond)
-	if st.touch(id) {
+	if st.Touch(id) {
 		t.Fatal("expected expired session touch to return false")
 	}
 	select {
@@ -108,7 +109,7 @@ func TestV9MCPv4SessionStoreTTLAndEviction(t *testing.T) {
 	default:
 		t.Fatal("expected onDelete callback when session expired")
 	}
-	if st.attachSub(id, 2, sub) {
+	if st.AttachSub(id, 2, sub) {
 		t.Fatal("expected attachSub to fail on expired session")
 	}
 

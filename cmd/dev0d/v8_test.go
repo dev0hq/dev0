@@ -158,7 +158,7 @@ func TestDaemonConfigReloadTogglesAllOwnershipFlags(t *testing.T) {
 	for _, c := range caps {
 		found[c] = true
 	}
-	for _, want := range []string{"ipc.v8", "streams.credits", "dataplane.v3", "mcp.hub.v4"} {
+	for _, want := range []string{"ipc.v10", "ipc.v11", "streams.credits", "dataplane.v3", "mcp.hub.v4"} {
 		if !found[want] {
 			t.Fatalf("missing capability %q in %v", want, caps)
 		}
