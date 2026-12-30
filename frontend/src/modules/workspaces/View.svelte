@@ -262,7 +262,7 @@
       {#if inspection}
         <span class="mono muted truncate">{inspection.manifest?.name || inspection.path}</span>
       {:else}
-        <span class="muted">.dev0.json v6</span>
+        <span class="muted">.dev0.json v10</span>
       {/if}
     {/snippet}
     {#snippet actions()}

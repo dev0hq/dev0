@@ -52,7 +52,7 @@
       title={errMsg ? 'Could not inspect workspace' : 'Select a workspace'}
       description={errMsg
         ? 'Check the directory path and permissions, then retry.'
-        : 'Pick a local site from the rail or browse to a folder containing .dev0.json v6.'}
+        : 'Pick a local site from the rail or browse to a folder containing .dev0.json v10.'}
       centered={true}
     />
   {:else}

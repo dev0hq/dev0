@@ -102,7 +102,7 @@
 <section class="ov-section" aria-label="Workspace overlays">
   <header class="ov-head">
     <div class="row-gap-sm">
-      <h3 class="ov-title">Overlays (.dev0.json v9)</h3>
+      <h3 class="ov-title">Overlays (.dev0.json v10)</h3>
       {#if activeOverlay}
         <span class="badge ok mono">{activeOverlay.name}</span>
       {/if}
