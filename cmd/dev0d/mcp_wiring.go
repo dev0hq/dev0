@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -666,63 +665,6 @@ func (b *dev0dMCPBackend) ListPrompts() []daemon.MCPPromptSpec {
 
 func (b *dev0dMCPBackend) GetPrompt(name string, args map[string]string) (map[string]any, error) {
 	return mcpcore.RenderPrompt(name, args, store.Redact)
-}
-
-func (b *dev0dMCPBackend) IsProdCall(tool string, rawArgs json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(rawArgs)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return false
-	}
-	var args map[string]any
-	if err := json.Unmarshal(trimmed, &args); err != nil {
-		return true
-	}
-	if v, ok := args["confirmProd"].(bool); ok && v {
-		return true
-	}
-	for k, raw := range args {
-		val, ok := raw.(string)
-		if !ok {
-			continue
-		}
-		s := strings.TrimSpace(val)
-		if s == "" {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(k)) {
-		case "env", "environment", "overlay":
-			if db.IsProdEnv(s) {
-				return true
-			}
-		case "serviceid":
-			if isProdServiceID(s) {
-				return true
-			}
-		case "connid", "sourceconnid", "targetconnid", "dbconnid", "connectionid":
-			if b.isConnIDProd(s) {
-				return true
-			}
-		case "stackid":
-			if b.isStackIDProd(s) {
-				return true
-			}
-		case "remoteid":
-			if b.isRemoteIDProd(s) {
-				return true
-			}
-		}
-	}
-	if strings.EqualFold(strings.TrimSpace(tool), "service_restart") && b.host != nil && b.host.mgr != nil {
-		if sid, ok := args["serviceId"].(string); ok && strings.TrimSpace(sid) != "" {
-			cleanSID := strings.TrimSpace(sid)
-			for _, st := range b.host.mgr.ListStatuses() {
-				if strings.EqualFold(st.ID, cleanSID) && (isProdServiceID(st.ID) || isProdServiceID(st.Name)) {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 func (b *dev0dMCPBackend) Audit(tool, mode, status, summary string) {
