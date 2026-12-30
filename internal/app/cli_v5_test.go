@@ -46,8 +46,8 @@ func TestCLIV5DaemonStop(t *testing.T) {
 		t.Fatalf("expected exit 0, got %d (%s)", code, string(stdout))
 	}
 	var env CLIEnvelope
-	if jErr := json.Unmarshal(stdout, &env); jErr != nil || !env.OK || env.Version != 5 {
-		t.Fatalf("unexpected CLI v5 envelope: %s (err=%v)", string(stdout), jErr)
+	if jErr := json.Unmarshal(stdout, &env); jErr != nil || !env.OK || env.Version != CLIVersion {
+		t.Fatalf("unexpected CLI v6 envelope: %s (err=%v)", string(stdout), jErr)
 	}
 	select {
 	case <-stopped:
@@ -130,7 +130,7 @@ func TestCLIV5DBPlanCheckCIGate(t *testing.T) {
 		t.Fatalf("expected non-zero CI exit code on regression, got 0 (%s)", string(regOut))
 	}
 	var env CLIEnvelope
-	if jErr := json.Unmarshal(regOut, &env); jErr != nil || env.OK || env.Version != 5 {
+	if jErr := json.Unmarshal(regOut, &env); jErr != nil || env.OK || env.Version != CLIVersion {
 		t.Fatalf("unexpected regression envelope: %s (err=%v)", string(regOut), jErr)
 	}
 }

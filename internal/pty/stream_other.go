@@ -98,7 +98,7 @@ func initPOSIXShellCache() {
 			if _, dup := seenPath[clean]; dup {
 				return
 			}
-			st, err := os.Stat(clean)
+			st, err := os.Stat(clean) // #nosec G703 -- clean is normalized from $SHELL or hardcoded system shell paths to check existence.
 			if err != nil || st.IsDir() {
 				return
 			}
@@ -158,7 +158,7 @@ func resolvePOSIXShell(shellID string) string {
 func DefaultShellID() string {
 	initPOSIXShellCache()
 	if envShell := strings.TrimSpace(os.Getenv("SHELL")); envShell != "" && filepath.IsAbs(envShell) {
-		if st, err := os.Stat(envShell); err == nil && !st.IsDir() {
+		if st, err := os.Stat(filepath.Clean(envShell)); err == nil && !st.IsDir() { // #nosec G703 -- $SHELL is validated absolute and cleaned to match cached POSIX shells.
 			base := strings.ToLower(filepath.Base(envShell))
 			for _, opt := range cachedPosixShell {
 				if strings.EqualFold(opt.Path, filepath.Clean(envShell)) || strings.EqualFold(opt.ID, base) {

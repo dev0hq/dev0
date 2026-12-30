@@ -116,8 +116,8 @@ export function validateDaemonIdleTimeout(val: string): string {
   return '';
 }
 
-export const DARK_CANVAS = '#141311';
-export const LIGHT_CANVAS = '#f3f0ea';
+export const DARK_CANVAS = '#151412';
+export const LIGHT_CANVAS = '#f6f4ef';
 export const DEFAULT_DARK_ACCENT = '#e5a93b';
 export const DEFAULT_LIGHT_ACCENT = '#835714';
 

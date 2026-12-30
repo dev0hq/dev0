@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | Runtime model | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | Desktop shell | Go + Wails + system WebView2 | Native Windows GUI | Native control panel | Electron + daemon |
-| Binary / stack footprint | `47.22 MiB` `dev0.exe` + `24.28 MiB` `dev0d.exe` (stripped `v11.0.0` baseline); downloads only needed runtimes | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle | Large installer + VM disk + idle daemon RAM |
+| Binary / stack footprint | `44.97 MiB` `dev0.exe` + `24.28 MiB` `dev0d.exe` (stripped baseline); downloads only needed runtimes | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle | Large installer + VM disk + idle daemon RAM |
 | Custom services | Declarative `services.d/*.json` | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | Auto `.test` + local TLS | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | Built-in DB, Redis, SSH & PR tools | Yes | External tools (HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
@@ -16,11 +16,11 @@
 
 ## Measured `v11.0.0` Engineering Footprint
 
-| Metric | Measured (`amd64`, `v11.0.0`) | Notes |
+| Metric | Measured (`amd64`) | Notes |
 | --- | --- | --- |
-| `dev0.exe` binary size (stripped) | `47.22 MiB` | `-trimpath -tags production -ldflags "-s -w -H windowsgui"`; within `<= 48 MiB` budget (`v10.0.0`: `46.21 MiB`) |
-| `dev0d.exe` binary size (stripped) | `24.28 MiB` | `-trimpath -ldflags "-s -w"`; within `<= 25 MiB` budget (`IPC v10`, live data plane, unified `mcpcore` Hub `23/23` tools) |
-| Eager `index.js` chunk | `73.39 kB` raw / `24.18 kB` gz | Within `<= 80 kB / <= 26 kB` gz CI budget |
+| `dev0.exe` binary size (stripped) | `44.97 MiB` | `-trimpath -tags production -ldflags "-s -w -H windowsgui"`; `-2.27 MiB` vs `v11.0.0` (`47.24 MiB`) via gzipped `embed.tar.gz` assets (`<= 48 MiB` budget) |
+| `dev0d.exe` binary size (stripped) | `24.28 MiB` | `-trimpath -ldflags "-s -w"`; within `<= 25 MiB` budget (decoupled from `internal/downloader` via `internal/runtimescan`; `IPC v10`, live data plane, unified `mcpcore` Hub `23/23` tools) |
+| Eager `index.js` chunk | `73.40 kB` raw / `24.00 kB` gz | Within `<= 80 kB / <= 26 kB` gz CI budget |
 | Weekly Go fuzz targets | `84` | `6×14` sharded matrix + PR `5s` touched-package smoke |
 | Frontend & E2E suites | `318` unit tests (`51` files) · `30` E2E specs (`125` tests) | Parallel `fullyParallel` + `2×` CI matrix shards; `svelte-check --fail-on-warnings`: **`0` errors, `0` warnings** |
 | Generated Wails v3 surface | `16` services / `689` methods / `3` enums / `379` models | `frontend/bindings/` |

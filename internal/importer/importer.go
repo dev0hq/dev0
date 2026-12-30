@@ -156,25 +156,25 @@ func inspectStackDir(root, kind string) DetectedStack {
 		}
 		return ""
 	}
-	if p := globFirst(`bin\nginx\*\nginx.exe`); p != "" {
+	if p := globFirst(filepath.FromSlash("bin/nginx/*/nginx.exe")); p != "" {
 		st.Services["nginx"] = p
 	}
-	if p := globFirst(`bin\apache\*\bin\httpd.exe`, `apache\bin\httpd.exe`); p != "" {
+	if p := globFirst(filepath.FromSlash("bin/apache/*/bin/httpd.exe"), filepath.FromSlash("apache/bin/httpd.exe")); p != "" {
 		st.Services["apache"] = p
 	}
-	if p := globFirst(`bin\mysql\*\bin\mysqld.exe`, `mysql\bin\mysqld.exe`); p != "" {
+	if p := globFirst(filepath.FromSlash("bin/mysql/*/bin/mysqld.exe"), filepath.FromSlash("mysql/bin/mysqld.exe")); p != "" {
 		st.Services["mysql"] = p
 	}
-	if p := globFirst(`bin\redis\*\redis-server.exe`); p != "" {
+	if p := globFirst(filepath.FromSlash("bin/redis/*/redis-server.exe")); p != "" {
 		st.Services["redis"] = p
 	}
-	if matches, err := filepath.Glob(filepath.Join(root, `bin\php\*\php-cgi.exe`)); err == nil {
+	if matches, err := filepath.Glob(filepath.Join(root, filepath.FromSlash("bin/php/*/php-cgi.exe"))); err == nil {
 		for _, m := range matches {
 			st.PHPVersions = append(st.PHPVersions, filepath.Base(filepath.Dir(m)))
 			st.Services["php"] = m
 		}
 	}
-	if p := globFirst(`php\php-cgi.exe`); p != "" && st.Services["php"] == "" {
+	if p := globFirst(filepath.FromSlash("php/php-cgi.exe")); p != "" && st.Services["php"] == "" {
 		st.PHPVersions = append(st.PHPVersions, "xampp-php")
 		st.Services["php"] = p
 	}

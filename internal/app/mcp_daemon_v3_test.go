@@ -168,6 +168,7 @@ func TestMCPDaemonHubFailClosedAndSSENotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { a.host.CloseAll() })
+	a.inProcess = false
 	a.mcpHub().daemonEndpoint = ep
 
 	// Start via App API which routes transparently to dev0d IPC mcp.hub.start when ownMCP=true.

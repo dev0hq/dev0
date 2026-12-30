@@ -98,7 +98,7 @@ func TestCLIShouldSuppressEnvelopeOnInteractiveTTY(t *testing.T) {
 }
 
 func TestCLIFormatResponse(t *testing.T) {
-	t.Run("v5 success", func(t *testing.T) {
+	t.Run("v6 success", func(t *testing.T) {
 		stdout, stderr, code := FormatCLIResponse("status", map[string]any{"running": 2}, nil)
 		if code != 0 || stderr != "" {
 			t.Fatalf("code=%d stderr=%q, want 0 and empty", code, stderr)
@@ -107,7 +107,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		if err := json.Unmarshal(stdout, &env); err != nil {
 			t.Fatalf("invalid json: %v (%s)", err, stdout)
 		}
-		if !env.OK || env.Version != 5 || env.Command != "status" || env.Error != "" {
+		if !env.OK || env.Version != CLIVersion || env.Command != "status" || env.Error != "" {
 			t.Fatalf("unexpected envelope: %+v", env)
 		}
 		data, ok := env.Data.(map[string]any)
@@ -116,7 +116,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		}
 	})
 
-	t.Run("v5 preserves empty slice data", func(t *testing.T) {
+	t.Run("v6 preserves empty slice data", func(t *testing.T) {
 		stdout, _, code := FormatCLIResponse("list", []string{}, nil)
 		if code != 0 {
 			t.Fatalf("code=%d, want 0", code)
@@ -126,7 +126,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		}
 	})
 
-	t.Run("v5 error includes report data", func(t *testing.T) {
+	t.Run("v6 error includes report data", func(t *testing.T) {
 		report := CLIConfigValidationReport{Valid: false, Path: `C:\dev0\config.json`, SchemaVersion: 99, Error: "unsupported"}
 		stdout, stderr, code := FormatCLIResponse("config", report, errors.New("unsupported"))
 		if code != 1 || stderr != "" {
@@ -136,7 +136,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		if err := json.Unmarshal(stdout, &env); err != nil {
 			t.Fatalf("invalid json: %v", err)
 		}
-		if env.OK || env.Version != 5 || env.Command != "config" || env.Error != "unsupported" {
+		if env.OK || env.Version != CLIVersion || env.Command != "config" || env.Error != "unsupported" {
 			t.Fatalf("unexpected envelope: %+v", env)
 		}
 		data, ok := env.Data.(map[string]any)
@@ -145,7 +145,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		}
 	})
 
-	t.Run("v5 marshal error returns envelope", func(t *testing.T) {
+	t.Run("v6 marshal error returns envelope", func(t *testing.T) {
 		stdout, stderr, code := FormatCLIResponse("bad", make(chan int), nil)
 		if code != 1 || stderr != "" {
 			t.Fatalf("code=%d stderr=%q, want 1 and empty", code, stderr)
@@ -154,7 +154,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		if err := json.Unmarshal(stdout, &env); err != nil {
 			t.Fatalf("invalid fallback json: %v", err)
 		}
-		if env.OK || env.Version != 5 || !strings.Contains(env.Error, "marshal cli response") {
+		if env.OK || env.Version != CLIVersion || !strings.Contains(env.Error, "marshal cli response") {
 			t.Fatalf("unexpected fallback envelope: %+v", env)
 		}
 	})

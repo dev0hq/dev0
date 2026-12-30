@@ -19,7 +19,7 @@ func verifyUnixPeerUID(conn net.Conn) error {
 	}
 	raw, err := uc.SyscallConn()
 	if err != nil {
-		return fmt.Errorf("%w: inspect unix peer fd: %v", ErrUnauthorizedPeer, err)
+		return fmt.Errorf("%w: inspect unix peer fd: %w", ErrUnauthorizedPeer, err)
 	}
 	var (
 		cred    *unix.Ucred
@@ -28,10 +28,10 @@ func verifyUnixPeerUID(conn net.Conn) error {
 	if err := raw.Control(func(fd uintptr) {
 		cred, sockErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	}); err != nil {
-		return fmt.Errorf("%w: unix peer control: %v", ErrUnauthorizedPeer, err)
+		return fmt.Errorf("%w: unix peer control: %w", ErrUnauthorizedPeer, err)
 	}
 	if sockErr != nil {
-		return fmt.Errorf("%w: SO_PEERCRED failed: %v", ErrUnauthorizedPeer, sockErr)
+		return fmt.Errorf("%w: SO_PEERCRED failed: %w", ErrUnauthorizedPeer, sockErr)
 	}
 	if cred == nil || int(cred.Uid) != os.Getuid() {
 		uid := -1

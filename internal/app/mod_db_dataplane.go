@@ -15,7 +15,7 @@ type daemonQueryCancel struct {
 }
 
 func (m *DBModule) daemonDataPlaneEndpoint(deps Deps) (string, bool) {
-	if deps.Config == nil || !DaemonOwnDataPlane(deps.Config().Daemon) {
+	if deps.InProcess || deps.Config == nil || !DaemonOwnDataPlane(deps.Config().Daemon) {
 		return "", false
 	}
 	return m.brokerEndpoint(), true

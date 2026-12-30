@@ -23,7 +23,7 @@ const (
 func DefaultEndpoint() (string, error) {
 	uid := os.Getuid()
 	if xdg := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); xdg != "" && filepath.IsAbs(xdg) {
-		if info, err := os.Lstat(xdg); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+		if info, err := os.Lstat(filepath.Clean(xdg)); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 { // #nosec G703 -- XDG_RUNTIME_DIR is a standard OS env var checked for abs path, real dir, owner UID, and 0700 perms.
 			if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) == uid && info.Mode().Perm()&0o077 == 0 {
 				cand := filepath.Join(xdg, "dev0", "dev0d.sock")
 				if len(cand) <= unixMaxSocketPathLen {
@@ -178,7 +178,7 @@ func ensurePrivateDir(dir string) error {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
 		return fmt.Errorf("%w: socket directory owned by uid %d (want %d)", ErrUnauthorizedPeer, st.Uid, os.Getuid())
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- dir is a real directory requiring execute bit (0700) for per-user Unix socket access.
 		return err
 	}
 	return nil

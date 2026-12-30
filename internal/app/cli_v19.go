@@ -36,6 +36,9 @@ func (a *App) coreCLICommands() []CLICommand {
 		{Name: CLIAnalyticsCommandName, Summary: "Run local CSV/JSONL/Parquet file analytics: analytics <inspect|query|export-ndjson|export-parquet> [...]"},
 		{Name: CLISchemaCommandName, Summary: "List or export dev0 JSON schemas: schema <list|export> [--name <schema>] [--out <dir>] [--dir <schemasDir>]"},
 		{Name: CLIPluginCommandName, Summary: "Manage, inspect, or negotiate plugins (alias: plugins): plugin <list|packs|verify|start|stop|approve|revoke|uninstall|negotiate> [...]"},
+		{Name: "protocol-floor", Summary: "Print active CLI, IPC, plugin, config, and workspace protocol/schema floor versions"},
+		{Name: "schema-validate", Summary: "Validate a config.json or .dev0.json file against current schema floors: schema-validate --path <file> [--kind auto|config|workspace]"},
+		{Name: "plugin-verify-sig", Summary: "Verify a plugin registry feed signature (Ed25519 or Cosign): plugin-verify-sig --feed <file> [--mode any|ed25519|cosign] [...]"},
 		{Name: "diag", Summary: "Write a secret-redacted diagnostic .zip bundle: diag [outPath]"},
 	}
 }
@@ -130,6 +133,8 @@ func (a *App) runCoreCLI(name string, args []string) (any, bool, error) {
 	case CLIPluginCommandName, "plugins":
 		res, err := a.runCLIPlugin(args)
 		return res, true, err
+	case "protocol-floor", "schema-validate", "plugin-verify-sig":
+		return a.RunCLIV6Command(name, args)
 	case "diag":
 		outPath := ""
 		if len(args) > 0 {

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"embed"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -61,9 +61,6 @@ func isWithinDir(baseDir, candidate string) (string, bool) {
 	}
 	return candReal, true
 }
-
-//go:embed all:frontend/dist
-var assets embed.FS
 
 //go:embed build/windows/icon.ico
 var appIcon []byte
@@ -217,13 +214,18 @@ func main() {
 		app.ReportFatalStartupError("Failed to initialize single-instance key", err)
 		os.Exit(1)
 	}
+	assetFS, err := loadEmbeddedAssets(assetsArchive)
+	if err != nil {
+		app.ReportFatalStartupError("Failed to load embedded UI assets", err)
+		os.Exit(1)
+	}
 	wailsApp := application.New(application.Options{
 		Name:        "dev0",
 		Description: "Local stack, SSH & database workbench",
 		Icon:        appIcon,
 		Logger:      app.NewWailsLogger(func() *app.App { return appSvc }),
 		Assets: application.AssetOptions{
-			Handler:    application.AssetFileServerFS(assets),
+			Handler:    application.AssetFileServerFS(assetFS),
 			Middleware: securityHeadersMiddleware,
 		},
 		SingleInstance: &application.SingleInstanceOptions{

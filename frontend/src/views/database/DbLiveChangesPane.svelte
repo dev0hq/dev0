@@ -209,28 +209,28 @@
       class="ui-input mono cdc-in"
       type="text"
       bind:value={targetTable}
-      placeholder="table name"
+      placeholder="table"
       aria-label="CDC table name"
     />
     <input
       class="ui-input mono cdc-in"
       type="text"
       bind:value={streamKey}
-      placeholder="redis stream (opt)"
+      placeholder="redis stream"
       aria-label="CDC Redis stream key"
     />
     <input
       class="ui-input mono cdc-sm"
       type="text"
       bind:value={pkColumn}
-      placeholder="pk col"
+      placeholder="pk"
       aria-label="CDC primary key column"
     />
     <input
       class="ui-input mono cdc-sm"
       type="text"
       bind:value={cursorColumn}
-      placeholder="cursor (opt)"
+      placeholder="cursor"
       aria-label="CDC cursor column"
     />
     <input
@@ -334,27 +334,38 @@
     font-weight: 600;
     color: var(--text);
     margin-right: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   :global(.cdc-conn) {
-    width: 170px;
+    width: 148px;
+    flex-shrink: 0;
   }
   .cdc-in {
-    width: 132px;
+    flex: 1 1 108px;
+    min-width: 96px;
     height: var(--input-h-sm);
+    padding: 0 7px;
   }
   .cdc-sm {
-    width: 92px;
+    flex: 0 1 88px;
+    min-width: 76px;
     height: var(--input-h-sm);
+    padding: 0 7px;
   }
   .cdc-ms {
-    width: 68px;
+    width: 66px;
+    flex-shrink: 0;
     height: var(--input-h-sm);
+    padding: 0 7px;
   }
   .cdc-chk {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     font-size: 0.7143rem;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .cdc-meta {
     display: flex;

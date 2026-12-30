@@ -94,21 +94,21 @@ Manage a native pure-Go proxy (or Nginx/Caddy/Apache), PHP, MySQL/MariaDB, Postg
 | --- | --- | --- | --- | --- |
 | **Runtime model** | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | **Desktop shell** | Go + Wails + system WebView2 *(no Chromium bundle)* | Native Windows GUI | Native control panel | Electron + daemon |
-| **Binary / stack footprint** | `47.22 MiB` `dev0.exe` + `24.28 MiB` `dev0d.exe` (stripped `amd64` `v11.0.0` baseline); downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
+| **Binary / stack footprint** | `44.97 MiB` `dev0.exe` + `24.28 MiB` `dev0d.exe` (stripped `amd64` baseline); downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
 | **Custom services** | Declarative `services.d/*.json` manifests | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | **Auto `.test` + local TLS** | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | **Built-in DB, Redis, SSH & PR tools** | Yes (SQL, Redis, SSH/SFTP, ConPTY, PR/MR inbox) | Relies on external tools (e.g., HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
 | **Least-privilege GUI** | Never runs GUI as Admin | Often needs Admin for hosts/services | Often needs Admin for services/ports | Privileged backend service |
 
-### Measured Footprint (v11.0.0 Binary / v1.0.0 Idle RAM Baseline)
+### Measured Footprint (v11.0.0+ Unreleased Binary / v1.0.0 Idle RAM Baseline)
 
 Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM — using **Private Working Set** (`WorkingSetPrivate`, closest to Windows Task Manager) and **Total Working Set** across each app's full process tree:
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| **`dev0.exe` binary size (stripped, `v11.0.0`)** | `47.22 MiB` | Within `<= 48 MiB` budget (`v10.0.0` ref: `46.21 MiB`) |
-| **`dev0d.exe` binary size (stripped, `v11.0.0`)** | `24.28 MiB` | Within `<= 25 MiB` budget (`IPC v10`, live data plane, unified `mcpcore` Hub `23/23` tools) |
-| **Eager frontend `index.js` (`v11.0.0`)** | `73.39 kB` raw / `24.18 kB` gzip | Budget `<= 80 kB / <= 26 kB gz`; `16` services / `689` methods / `3` enums / `379` models, **`84` fuzz targets**, **`318` unit tests (`51` files)**, **`30` E2E specs (`125` tests)**, **`0` Svelte warnings** |
+| **`dev0.exe` binary size (stripped)** | `44.97 MiB` | `-2.27 MiB` vs `v11.0.0` (`47.24 MiB`) via gzipped `embed.tar.gz` assets; within `<= 48 MiB` budget |
+| **`dev0d.exe` binary size (stripped)** | `24.28 MiB` | Within `<= 25 MiB` budget (decoupled from `internal/downloader` via `internal/runtimescan`; `IPC v10`, live data plane, unified `mcpcore` Hub `23/23` tools) |
+| **Eager frontend `index.js`** | `73.40 kB` raw / `24.00 kB` gzip | Budget `<= 80 kB / <= 26 kB gz`; `16` services / `689` methods / `3` enums / `379` models, **`84` fuzz targets**, **`318` unit tests (`51` files)**, **`30` E2E specs (`125` tests)**, **`0` Svelte warnings** |
 | **`dev0` startup (window handle)** | `887 ms` median | 3 runs: `1045 ms`, `887 ms`, `629 ms` (WebView2 first paint follows briefly after) |
 | **`dev0` backend only (idle)** | `10.9 MB` PrivWS | `41.5 MB` Total WS (`dev0.exe` × 1) |
 | **`dev0` WebView2 shell (idle)** | `98.6 MB` PrivWS | `339.6 MB` Total WS (`msedgewebview2.exe` × 6) |

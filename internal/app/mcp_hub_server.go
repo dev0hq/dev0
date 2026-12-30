@@ -16,7 +16,7 @@ import (
 )
 
 func (a *App) useDaemonMCP() bool {
-	return a != nil && DaemonOwnMCP(a.getConfig().Daemon)
+	return a != nil && !a.inProcess && DaemonOwnMCP(a.getConfig().Daemon)
 }
 
 func (a *App) daemonMCPEndpoint() (string, error) {

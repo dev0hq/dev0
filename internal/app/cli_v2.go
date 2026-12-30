@@ -7,7 +7,7 @@ import (
 )
 
 // CLIVersion is the structured JSON envelope version emitted by --cli.
-const CLIVersion = 5
+const CLIVersion = 6
 
 // CLIEnvelope wraps every --cli JSON response in a uniform status contract.
 type CLIEnvelope struct {
@@ -89,7 +89,7 @@ const CLIAnalyticsCommandName = "analytics"
 // CLISchemaCommandName is the top-level `--cli schema` subcommand name.
 const CLISchemaCommandName = "schema"
 
-// FormatCLIResponse formats a CLI command result using the v5 JSON envelope.
+// FormatCLIResponse formats a CLI command result using the v6 JSON envelope.
 func FormatCLIResponse(command string, res any, err error) (stdout []byte, stderr string, exitCode int) {
 	env := CLIEnvelope{
 		OK:      err == nil,

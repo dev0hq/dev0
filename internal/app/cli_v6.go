@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,38 +11,14 @@ import (
 	"github.com/dev0hq/dev0/internal/plugins"
 )
 
-// CLIVersionV6 is the structured JSON envelope version introduced for v11.0.0 CLI commands.
-//
-// INTEGRATOR SEAM (internal/app/cli_v2.go, internal/app/app.go): bump CLIVersion to CLIVersionV6
-// and wire DispatchCLIV6 subcommands when cutting the coordinated v11.0.0 CLI switchover.
-const CLIVersionV6 = 6
+// CLIVersionV6 aliases CLIVersion (v6 structured JSON envelope).
+const CLIVersionV6 = CLIVersion
 
 const maxCLIRegistryBytes = 4 << 20 // 4 MiB
 
-// FormatCLIV6Response formats a CLI v6 command result using the v6 JSON envelope.
+// FormatCLIV6Response formats a CLI v6 command result using the unified v6 JSON envelope.
 func FormatCLIV6Response(command string, res any, err error) (stdout []byte, stderr string, exitCode int) {
-	env := CLIEnvelope{
-		OK:      err == nil,
-		Version: CLIVersionV6,
-		Command: command,
-		Data:    res,
-	}
-	if err != nil {
-		env.Error = err.Error()
-		exitCode = 1
-	}
-	data, mErr := json.MarshalIndent(env, "", "  ")
-	if mErr != nil {
-		fallback := CLIEnvelope{
-			OK:      false,
-			Version: CLIVersionV6,
-			Command: command,
-			Error:   fmt.Sprintf("marshal cli v6 response: %v", mErr),
-		}
-		data, _ = json.MarshalIndent(fallback, "", "  ")
-		return append(data, '\n'), "", 1
-	}
-	return append(data, '\n'), "", exitCode
+	return FormatCLIResponse(command, res, err)
 }
 
 // CLIV6ProtocolFloor summarizes the active v11.0.0 protocol and schema floor versions.

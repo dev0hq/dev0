@@ -263,6 +263,7 @@
               value={ctrl.workspaceTab}
               onValueChange={ctrl.handleWorkspaceTabChange}
               hasActive={Boolean(ctrl.conn.active)}
+              activeConnId={ctrl.conn.active?.id ?? ''}
               activeDatabase={ctrl.conn.activeDatabase}
               activeTable={ctrl.conn.activeTable}
               objectCount={ctrl.conn.objects.length}
@@ -272,6 +273,7 @@
               sqlLogCount={ctrl.activityLog.count}
               sqlLogOpen={ctrl.sqlLogOpen}
               onToggleSqlLog={ctrl.toggleSqlLog}
+              {onLog}
             />
 
             <DbWorkspaceHost bind:this={workspaceHostRef} {ctrl} bind:queryResultTab onOpenDdl={openDdlView} {onLog} />

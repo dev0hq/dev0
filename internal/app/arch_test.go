@@ -737,6 +737,18 @@ func TestArchVersionParity(t *testing.T) {
 		fileVer,
 		"assemblyIdentity version",
 	)
+	checkMatch(
+		"cmd/dev0d/main.go",
+		`var\s+version\s*=\s*"([^"]+)"`,
+		appVer+"-dev",
+		"dev0d version",
+	)
+	checkMatch(
+		"internal/daemon/server.go",
+		`cfg\.Version\s*=\s*"([^"]+)"`,
+		appVer+"-dev",
+		"daemon ServerConfig default version",
+	)
 }
 
 func extractStructJSONTags(t *testing.T, path string, structName string) map[string]bool {

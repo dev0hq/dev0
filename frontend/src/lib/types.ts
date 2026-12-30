@@ -81,7 +81,8 @@ export type {
   Report as DoctorReport,
 } from '../../bindings/github.com/dev0hq/dev0/internal/doctor/models';
 
-export type { DetectedBinary, ReleaseAsset } from '../../bindings/github.com/dev0hq/dev0/internal/downloader/models';
+export type { ReleaseAsset } from '../../bindings/github.com/dev0hq/dev0/internal/downloader/models';
+export type { DetectedBinary } from '../../bindings/github.com/dev0hq/dev0/internal/runtimescan/models';
 export type { EditorInfo } from '../../bindings/github.com/dev0hq/dev0/internal/editors/models';
 
 export type {
@@ -214,7 +215,7 @@ import type {
   WatcherSpec,
   WindowSyncConfig,
 } from '../../bindings/github.com/dev0hq/dev0/internal/config/models';
-import type { DetectedBinary } from '../../bindings/github.com/dev0hq/dev0/internal/downloader/models';
+import type { DetectedBinary } from '../../bindings/github.com/dev0hq/dev0/internal/runtimescan/models';
 import type { Status as GitStatus } from '../../bindings/github.com/dev0hq/dev0/internal/gitlocal/models';
 import type { PHPExtension } from '../../bindings/github.com/dev0hq/dev0/internal/phpmgr/models';
 import type { WatcherStatus } from '../../bindings/github.com/dev0hq/dev0/internal/services/models';
