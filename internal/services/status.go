@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
-	"github.com/dev0hq/dev0/internal/downloader"
 	"github.com/dev0hq/dev0/internal/ports"
+	"github.com/dev0hq/dev0/internal/runtimescan"
 	"github.com/dev0hq/dev0/internal/winproc"
 )
 
@@ -20,7 +20,7 @@ func cloneServiceStatuses(in []ServiceStatus) []ServiceStatus {
 			out[i].Ports = append([]int(nil), out[i].Ports...)
 		}
 		if len(out[i].Candidates) > 0 {
-			out[i].Candidates = append([]downloader.DetectedBinary(nil), out[i].Candidates...)
+			out[i].Candidates = append([]runtimescan.DetectedBinary(nil), out[i].Candidates...)
 		}
 		if len(out[i].DependsOn) > 0 {
 			out[i].DependsOn = append([]string(nil), out[i].DependsOn...)
@@ -225,7 +225,7 @@ func (m *Manager) computeStatuses() []ServiceStatus {
 
 func (m *Manager) serviceMetaLocked(mf config.ServiceManifest) (ServiceStatus, *procEntry) {
 	proc := m.procs[mf.ID]
-	cands := append([]downloader.DetectedBinary(nil), m.candidates[mf.ID]...)
+	cands := append([]runtimescan.DetectedBinary(nil), m.candidates[mf.ID]...)
 	ovrPort := m.portOvrs[mf.ID]
 	ovrBin := m.binOvrs[mf.ID]
 	errMsg := m.lastErr[mf.ID]

@@ -56,3 +56,11 @@ updateFile('build/windows/installer/dev0.nsi', (s) =>
 updateFile('build/windows/wails.exe.manifest', (s) =>
   s.replace(/(version=")\d+\.\d+\.\d+\.\d+(")/, `$1${fileVersion}$2`),
 );
+
+updateFile('cmd/dev0d/main.go', (s) =>
+  s.replace(/^(var version = ")[^"]+(")/m, `$1${rawVersion}-dev$2`),
+);
+
+updateFile('internal/daemon/server.go', (s) =>
+  s.replace(/^(\t\tcfg\.Version = ")[^"]+(")/m, `$1${rawVersion}-dev$2`),
+);

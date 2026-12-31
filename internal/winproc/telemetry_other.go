@@ -100,9 +100,9 @@ func collectLinuxMetrics(procs map[int]int) JobMetrics {
 		}
 	}
 
-	pageSize := uint64(os.Getpagesize())
-	if pageSize == 0 {
-		pageSize = defaultPageSize
+	pageSize := uint64(defaultPageSize)
+	if ps := os.Getpagesize(); ps > 0 {
+		pageSize = uint64(ps)
 	}
 
 	var out JobMetrics

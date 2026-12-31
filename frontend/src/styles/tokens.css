@@ -290,6 +290,13 @@ a:hover {
   border-color: var(--accent-hover);
 }
 
+.btn-primary:disabled {
+  opacity: 1;
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--muted);
+}
+
 .btn-ghost {
   background: transparent;
   border-color: transparent;

@@ -102,6 +102,11 @@ func isLinuxCATrusted(commonName string) (bool, error) {
 }
 
 func dirContainsTrustedCACert(dir, commonName string) bool {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
 	found := false
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || found {
@@ -115,7 +120,11 @@ func dirContainsTrustedCACert(dir, commonName string) bool {
 		if err != nil || info.Size() > maxCertReadBytes {
 			return nil
 		}
-		raw, err := os.ReadFile(path)
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return nil
+		}
+		raw, err := root.ReadFile(rel)
 		if err != nil {
 			return nil
 		}

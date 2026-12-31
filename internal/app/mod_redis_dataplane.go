@@ -21,7 +21,7 @@ type daemonRedisMonitor struct {
 }
 
 func (m *RedisModule) daemonDataPlaneEndpoint(deps Deps) (string, bool) {
-	if deps.Config == nil || !DaemonOwnDataPlane(deps.Config().Daemon) {
+	if deps.InProcess || deps.Config == nil || !DaemonOwnDataPlane(deps.Config().Daemon) {
 		return "", false
 	}
 	m.mu.RLock()

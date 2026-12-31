@@ -8,38 +8,38 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
-	"github.com/dev0hq/dev0/internal/downloader"
+	"github.com/dev0hq/dev0/internal/runtimescan"
 	"github.com/dev0hq/dev0/internal/winproc"
 )
 
 // ServiceStatus describes the live state of one managed service manifest.
 type ServiceStatus struct {
-	ID             string                      `json:"id"`
-	Name           string                      `json:"name"`
-	Category       string                      `json:"category"`
-	Version        string                      `json:"version"`
-	Source         string                      `json:"source"`
-	BinaryPath     string                      `json:"binaryPath"`
-	Ports          []int                       `json:"ports"`
-	ActivePort     int                         `json:"activePort"`
-	Status         string                      `json:"status"` // running, stopped, conflict, missing, error
-	PID            int                         `json:"pid"`
-	StartedAt      string                      `json:"startedAt,omitempty"`
-	LastError      string                      `json:"lastError,omitempty"`
-	BuiltIn        bool                        `json:"builtIn"`
-	Enabled        bool                        `json:"enabled"`
-	HealthProbe    string                      `json:"healthProbe,omitempty"`
-	Healthy        *bool                       `json:"healthy,omitempty"`
-	ProbeLatencyMs int64                       `json:"probeLatencyMs,omitempty"`
-	DependsOn      []string                    `json:"dependsOn,omitempty"`
-	RestartPolicy  string                      `json:"restartPolicy,omitempty"`
-	AutoStart      *bool                       `json:"autoStart,omitempty"`
-	DownloadURL    string                      `json:"downloadUrl,omitempty"`
-	MemoryMB       float64                     `json:"memoryMb,omitempty"`
-	CPUPercent     float64                     `json:"cpuPercent,omitempty"`
-	ProcessCount   int                         `json:"processCount,omitempty"`
-	MemoryHistory  []float64                   `json:"memoryHistory,omitempty"`
-	Candidates     []downloader.DetectedBinary `json:"candidates"`
+	ID             string                       `json:"id"`
+	Name           string                       `json:"name"`
+	Category       string                       `json:"category"`
+	Version        string                       `json:"version"`
+	Source         string                       `json:"source"`
+	BinaryPath     string                       `json:"binaryPath"`
+	Ports          []int                        `json:"ports"`
+	ActivePort     int                          `json:"activePort"`
+	Status         string                       `json:"status"` // running, stopped, conflict, missing, error
+	PID            int                          `json:"pid"`
+	StartedAt      string                       `json:"startedAt,omitempty"`
+	LastError      string                       `json:"lastError,omitempty"`
+	BuiltIn        bool                         `json:"builtIn"`
+	Enabled        bool                         `json:"enabled"`
+	HealthProbe    string                       `json:"healthProbe,omitempty"`
+	Healthy        *bool                        `json:"healthy,omitempty"`
+	ProbeLatencyMs int64                        `json:"probeLatencyMs,omitempty"`
+	DependsOn      []string                     `json:"dependsOn,omitempty"`
+	RestartPolicy  string                       `json:"restartPolicy,omitempty"`
+	AutoStart      *bool                        `json:"autoStart,omitempty"`
+	DownloadURL    string                       `json:"downloadUrl,omitempty"`
+	MemoryMB       float64                      `json:"memoryMb,omitempty"`
+	CPUPercent     float64                      `json:"cpuPercent,omitempty"`
+	ProcessCount   int                          `json:"processCount,omitempty"`
+	MemoryHistory  []float64                    `json:"memoryHistory,omitempty"`
+	Candidates     []runtimescan.DetectedBinary `json:"candidates"`
 }
 
 // WatcherStatus describes a per-site background command (queue:work, vite dev, air, etc.).
@@ -117,7 +117,7 @@ type Manager struct {
 	paths          config.Paths
 	bindAddr       string
 	manifests      []config.ServiceManifest
-	scanner        *downloader.Scanner
+	scanner        *runtimescan.Scanner
 	job            *winproc.JobObject
 	procs          map[string]*procEntry
 	phpPools       map[string]*procEntry
@@ -128,7 +128,7 @@ type Manager struct {
 	lastErr        map[string]string
 	stopGen        map[string]uint64
 	restarts       map[string]int
-	candidates     map[string][]downloader.DetectedBinary
+	candidates     map[string][]runtimescan.DetectedBinary
 	logRotateMaxMB int
 	logRotateKeep  int
 	onLog          LogSink
@@ -157,7 +157,7 @@ func NewManager(paths config.Paths, bindAddr string, manifests []config.ServiceM
 		paths:          paths,
 		bindAddr:       bindAddr,
 		manifests:      manifests,
-		scanner:        downloader.NewScanner(paths.RuntimesDir),
+		scanner:        runtimescan.NewScanner(paths.RuntimesDir),
 		job:            job,
 		procs:          make(map[string]*procEntry),
 		phpPools:       make(map[string]*procEntry),
@@ -168,7 +168,7 @@ func NewManager(paths config.Paths, bindAddr string, manifests []config.ServiceM
 		lastErr:        make(map[string]string),
 		stopGen:        make(map[string]uint64),
 		restarts:       make(map[string]int),
-		candidates:     make(map[string][]downloader.DetectedBinary),
+		candidates:     make(map[string][]runtimescan.DetectedBinary),
 		logRotateMaxMB: defaultLogRotateMB,
 		logRotateKeep:  defaultLogRotateKeep,
 		onLog:          onLog,
@@ -221,7 +221,7 @@ func (m *Manager) UpdateManifests(manifests []config.ServiceManifest) {
 }
 
 // ScanRuntimes refreshes detected binaries across all manifests.
-func (m *Manager) ScanRuntimes() map[string][]downloader.DetectedBinary {
+func (m *Manager) ScanRuntimes() map[string][]runtimescan.DetectedBinary {
 	m.mu.RLock()
 	manifests := append([]config.ServiceManifest(nil), m.manifests...)
 	m.mu.RUnlock()

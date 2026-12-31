@@ -33,16 +33,24 @@
 
   const accentRaw = $derived((draft.accentOverride ?? '').trim());
   const accentValidHex = $derived(/^#[0-9a-fA-F]{6}$/.test(accentRaw));
+  const resolvedLight = $derived(
+    draft.theme === 'light' ||
+      (draft.theme === 'system' &&
+        typeof window !== 'undefined' &&
+        (document.documentElement.dataset.resolvedTheme === 'light' ||
+          (document.documentElement.dataset.resolvedTheme !== 'dark' &&
+            Boolean(window.matchMedia?.('(prefers-color-scheme: light)').matches)))),
+  );
   const effectiveAccentHex = $derived(
-    accentValidHex ? accentRaw : draft.theme === 'light' ? DEFAULT_LIGHT_ACCENT : DEFAULT_DARK_ACCENT,
+    accentValidHex ? accentRaw : resolvedLight ? DEFAULT_LIGHT_ACCENT : DEFAULT_DARK_ACCENT,
   );
   const accentContrast = $derived.by(() => {
     const hex = effectiveAccentHex;
-    const darkRatio = contrastRatio(hex, DARK_CANVAS);
-    const lightRatio = contrastRatio(hex, LIGHT_CANVAS);
+    const darkRatio = contrastRatio(accentValidHex ? hex : DEFAULT_DARK_ACCENT, DARK_CANVAS);
+    const lightRatio = contrastRatio(accentValidHex ? hex : DEFAULT_LIGHT_ACCENT, LIGHT_CANVAS);
     const ink = accentInkFor(hex);
     const inkRatio = contrastRatio(hex, ink);
-    const activeRatio = draft.theme === 'light' ? lightRatio : darkRatio;
+    const activeRatio = resolvedLight ? lightRatio : darkRatio;
     const wcagFail = Boolean(accentRaw) && (activeRatio < 4.5 || inkRatio < 4.5);
     return { hex, darkRatio, lightRatio, ink, inkRatio, activeRatio, wcagFail };
   });
@@ -152,8 +160,8 @@
             <span>
               WCAG AA contrast warning: custom accent {accentContrast.hex} is below 4.5:1 ({accentContrast.activeRatio.toFixed(
                 1,
-              )}:1 on {draft.theme === 'light' ? 'light' : 'dark'} canvas, {accentContrast.inkRatio.toFixed(1)}:1 button
-              ink). Pick a higher-contrast color or reset to default.
+              )}:1 on {resolvedLight ? 'light' : 'dark'} canvas, {accentContrast.inkRatio.toFixed(1)}:1 button ink).
+              Pick a higher-contrast color or reset to default.
             </span>
           </div>
         {/if}

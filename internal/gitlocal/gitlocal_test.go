@@ -47,7 +47,9 @@ func TestInspectAndListBranchesOnTempRepo(t *testing.T) {
 	dir := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		full := append([]string{"-c", "commit.gpgsign=false", "-c", "core.hooksPath=", "-c", "core.fsmonitor=false", "-C", dir}, args...)
+		cmd := exec.Command("git", full...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v failed: %s (%v)", args, out, err)
 		}
@@ -139,7 +141,9 @@ func TestWriteOpsAndWorktreesOnTempRepo(t *testing.T) {
 	bareDir := t.TempDir()
 	runAt := func(dir string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		full := append([]string{"-c", "commit.gpgsign=false", "-c", "core.hooksPath=", "-c", "core.fsmonitor=false", "-C", dir}, args...)
+		cmd := exec.Command("git", full...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("git -C %s %v failed: %s (%v)", dir, args, out, err)

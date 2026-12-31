@@ -20,7 +20,7 @@ const (
 	maxGitMetaBytes   = 256 << 10 // 256 KiB
 	maxGitDiffBytes   = 1 << 20   // 1 MiB
 	cmdWaitDelay      = 2 * time.Second
-	gitInspectTimeout = 2500 * time.Millisecond
+	gitInspectTimeout = 5 * time.Second
 	gitLocalTimeout   = 10 * time.Second
 	gitPullTimeout    = 45 * time.Second
 	gitCacheTTL       = 15 * time.Second
@@ -424,7 +424,10 @@ func Diff(dir string) (string, error) {
 		statusArgs = append(statusArgs, "--no-optional-locks")
 		statusArgs = append(statusArgs, readOnlyGitConfigArgs...)
 		statusArgs = append(statusArgs, "-C", cleanDir, "status", "-s")
-		out, truncated, _ = runGit(gitLocalTimeout, maxGitDiffBytes, statusArgs...)
+		out, truncated, err = runGit(gitLocalTimeout, maxGitDiffBytes, statusArgs...)
+		if err != nil {
+			return formatOutput(out, truncated, "[diff truncated at 1 MiB]"), err
+		}
 	}
 	return formatOutput(out, truncated, "[diff truncated at 1 MiB]"), nil
 }

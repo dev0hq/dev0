@@ -72,3 +72,62 @@ func TestCLIV6ProtocolFloorAndHelpers(t *testing.T) {
 		t.Fatalf("expected verified=true, got %+v", sigRes)
 	}
 }
+
+func TestCLIV6RegisteredAndDispatched(t *testing.T) {
+	a, _ := newTestApp(t)
+	if CLIVersion != 6 || CLIVersionV6 != 6 {
+		t.Fatalf("CLIVersion=%d CLIVersionV6=%d, want 6", CLIVersion, CLIVersionV6)
+	}
+	registered := make(map[string]bool)
+	for _, cmd := range a.CLICommands() {
+		registered[cmd.Name] = true
+	}
+	for _, name := range []string{"protocol-floor", "schema-validate", "plugin-verify-sig"} {
+		if !registered[name] {
+			t.Fatalf("expected %q registered in App.CLICommands()", name)
+		}
+	}
+	res, found, err := a.RunCLI("protocol-floor", nil)
+	if !found || err != nil {
+		t.Fatalf("RunCLI protocol-floor failed: found=%v err=%v", found, err)
+	}
+	if _, ok := res.(CLIV6ProtocolFloor); !ok {
+		t.Fatalf("unexpected RunCLI protocol-floor result: %T", res)
+	}
+}
+
+func TestInProcessBypassesDaemonRouting(t *testing.T) {
+	a, _ := newTestApp(t)
+	cfg := a.getConfig()
+	cfg.Daemon.Enabled = true
+	cfg.Daemon.OwnMCP = true
+	cfg.Daemon.OwnDataPlane = true
+	a.cfgMu.Lock()
+	a.cfg = cfg
+	a.cfgMu.Unlock()
+
+	if !a.useDaemonMCP() {
+		t.Fatal("expected useDaemonMCP()=true when inProcess=false")
+	}
+	a.inProcess = true
+	if a.useDaemonMCP() {
+		t.Fatal("expected useDaemonMCP()=false when inProcess=true")
+	}
+
+	deps := Deps{Config: a.getConfig, InProcess: false}
+	dbMod := &DBModule{}
+	redisMod := &RedisModule{}
+	if _, ok := dbMod.daemonDataPlaneEndpoint(deps); !ok {
+		t.Fatal("expected DB daemonDataPlaneEndpoint()=true when InProcess=false")
+	}
+	if _, ok := redisMod.daemonDataPlaneEndpoint(deps); !ok {
+		t.Fatal("expected Redis daemonDataPlaneEndpoint()=true when InProcess=false")
+	}
+	deps.InProcess = true
+	if _, ok := dbMod.daemonDataPlaneEndpoint(deps); ok {
+		t.Fatal("expected DB daemonDataPlaneEndpoint()=false when InProcess=true")
+	}
+	if _, ok := redisMod.daemonDataPlaneEndpoint(deps); ok {
+		t.Fatal("expected Redis daemonDataPlaneEndpoint()=false when InProcess=true")
+	}
+}

@@ -6,46 +6,6 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
- * DetectedBinary represents a discovered runtime executable on disk.
- */
-export class DetectedBinary {
-    "serviceId": string;
-
-    /**
-     * managed, laragon, scoop, choco, path, system
-     */
-    "source": string;
-    "path": string;
-    "version": string;
-
-    /** Creates a new DetectedBinary instance. */
-    constructor($$source: Partial<DetectedBinary> = {}) {
-        if (!("serviceId" in $$source)) {
-            this["serviceId"] = "";
-        }
-        if (!("source" in $$source)) {
-            this["source"] = "";
-        }
-        if (!("path" in $$source)) {
-            this["path"] = "";
-        }
-        if (!("version" in $$source)) {
-            this["version"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new DetectedBinary instance from a string or object.
-     */
-    static createFrom($$source: any = {}): DetectedBinary {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new DetectedBinary($$parsedSource as Partial<DetectedBinary>);
-    }
-}
-
-/**
  * ReleaseAsset describes a verified downloadable archive or binary.
  */
 export class ReleaseAsset {

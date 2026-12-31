@@ -1,6 +1,10 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -159,5 +163,80 @@ func TestIsWithinDir(t *testing.T) {
 		if _, ok := isWithinDir(baseDir, viaJunction); ok {
 			t.Fatalf("expected NTFS junction escape path %q to be rejected", viaJunction)
 		}
+	}
+}
+
+func makeTestTarGz(t *testing.T, files map[string]string, extraType byte, extraName string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gw)
+	for name, body := range files {
+		hdr := &tar.Header{
+			Name:     name,
+			Mode:     0o644,
+			Size:     int64(len(body)),
+			Typeflag: tar.TypeReg,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if extraName != "" {
+		hdr := &tar.Header{Name: extraName, Mode: 0o644, Typeflag: extraType}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestLoadEmbeddedAssets(t *testing.T) {
+	arch := makeTestTarGz(t, map[string]string{
+		"index.html":          "<!doctype html><title>dev0</title>",
+		"assets/app-12345.js": "console.log('ok')",
+	}, 0, "")
+	fsys, err := loadEmbeddedAssets(arch)
+	if err != nil {
+		t.Fatalf("loadEmbeddedAssets: %v", err)
+	}
+	got, err := fs.ReadFile(fsys, "index.html")
+	if err != nil || string(got) != "<!doctype html><title>dev0</title>" {
+		t.Fatalf("unexpected index.html: %q err=%v", got, err)
+	}
+	entries, err := fs.ReadDir(fsys, "assets")
+	if err != nil || len(entries) != 1 || entries[0].Name() != "app-12345.js" {
+		t.Fatalf("unexpected assets dir entries: %+v err=%v", entries, err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.FS(fsys)))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/assets/app-12345.js")
+	if err != nil {
+		t.Fatalf("http.Get: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for embedded asset, got %d", resp.StatusCode)
+	}
+
+	if _, err := loadEmbeddedAssets([]byte("not-gzip")); err == nil {
+		t.Fatal("expected error for corrupt gzip")
+	}
+	badPath := makeTestTarGz(t, map[string]string{"../escape.txt": "x"}, 0, "")
+	if _, err := loadEmbeddedAssets(badPath); err == nil {
+		t.Fatal("expected error for traversal path")
+	}
+	badType := makeTestTarGz(t, nil, tar.TypeSymlink, "link")
+	if _, err := loadEmbeddedAssets(badType); err == nil {
+		t.Fatal("expected error for symlink entry")
 	}
 }

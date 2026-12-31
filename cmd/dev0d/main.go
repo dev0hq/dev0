@@ -26,7 +26,7 @@ import (
 )
 
 // version is stamped at release time via -ldflags "-X main.version=...".
-var version = "10.0.0-dev"
+var version = "11.0.0-dev"
 
 type daemonRuntimeHost struct {
 	mgr          *services.Manager

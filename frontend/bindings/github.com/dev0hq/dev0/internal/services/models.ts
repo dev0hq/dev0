@@ -7,7 +7,7 @@ import { Create as $Create } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as downloader$0 from "../downloader/models.js";
+import * as runtimescan$0 from "../runtimescan/models.js";
 
 /**
  * PHPPoolStatus reports the live state of a concurrent per-version PHP-CGI pool.
@@ -209,7 +209,7 @@ export class ServiceStatus {
     "cpuPercent"?: number;
     "processCount"?: number;
     "memoryHistory"?: number[];
-    "candidates": downloader$0.DetectedBinary[];
+    "candidates": runtimescan$0.DetectedBinary[];
 
     /** Creates a new ServiceStatus instance. */
     constructor($$source: Partial<ServiceStatus> = {}) {
@@ -346,5 +346,5 @@ export class WatcherStatus {
 const $$createType0 = $Create.Array($Create.Any);
 const $$createType1 = $Create.Array($Create.Any);
 const $$createType2 = $Create.Array($Create.Any);
-const $$createType3 = downloader$0.DetectedBinary.createFrom;
+const $$createType3 = runtimescan$0.DetectedBinary.createFrom;
 const $$createType4 = $Create.Array($$createType3);
