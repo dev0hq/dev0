@@ -528,6 +528,7 @@ jobs:
             build-essential \
             desktop-file-utils \
             pkg-config \
+            rpm \
             libgtk-4-dev \
             libwebkitgtk-6.0-dev
 
@@ -545,7 +546,7 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      - name: Build Linux binary, .deb, .AppImage, and archive (${{ matrix.arch }})
+      - name: Build Linux binary, .deb, .rpm, .AppImage, and archive (${{ matrix.arch }})
         env:
           TAG: ${{ github.ref_name }}
           TARGET_ARCH: ${{ matrix.arch }}
@@ -632,6 +633,9 @@ jobs:
 
           desktop-file-validate packaging/linux/dev0.desktop
           bash packaging/linux/package-deb.sh "$TAG" "$TARGET_ARCH" build/bin/dev0 build/bin/dev0d "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.deb"
+          bash packaging/linux/package-rpm.sh "$TAG" "$TARGET_ARCH" build/bin/dev0 build/bin/dev0d "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.rpm"
+          rpm -qp --info "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.rpm"
+          rpm -qpl "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.rpm"
 
           tool_dir="$(mktemp -d)"
           trap 'rm -rf "$tool_dir"' EXIT
@@ -697,10 +701,12 @@ jobs:
             "dev0-${TAG}-linux-amd64.tar.gz"
             "dev0d-${TAG}-linux-amd64.tar.gz"
             "dev0-${TAG}-linux-amd64.deb"
+            "dev0-${TAG}-linux-amd64.rpm"
             "dev0-${TAG}-linux-amd64.AppImage"
             "dev0-${TAG}-linux-arm64.tar.gz"
             "dev0d-${TAG}-linux-arm64.tar.gz"
             "dev0-${TAG}-linux-arm64.deb"
+            "dev0-${TAG}-linux-arm64.rpm"
             "dev0-${TAG}-linux-arm64.AppImage"
           )
           for artifact in "${expected[@]}"; do

@@ -18,6 +18,8 @@ const (
 	DefaultPluginMemoryCapBytes uint64 = 256 << 20
 	// DefaultPluginMaxProcesses limits concurrent child processes inside a plugin sandbox.
 	DefaultPluginMaxProcesses uint32 = 8
+	// DefaultPluginCPUTimeLimitSec bounds per-process CPU time for supervised Tier B plugins.
+	DefaultPluginCPUTimeLimitSec uint64 = 3600
 )
 
 // SandboxLimits configures OS-level memory, CPU, and process caps for supervised Tier B plugins.
@@ -33,6 +35,7 @@ func DefaultSandboxLimits() SandboxLimits {
 	return SandboxLimits{
 		MemoryLimitBytes: DefaultPluginMemoryCapBytes,
 		MaxProcesses:     DefaultPluginMaxProcesses,
+		CPUTimeLimitSec:  DefaultPluginCPUTimeLimitSec,
 	}
 }
 
@@ -51,6 +54,9 @@ func NewSandbox(limits SandboxLimits) (*Sandbox, error) {
 	}
 	if limits.MaxProcesses == 0 {
 		limits.MaxProcesses = DefaultPluginMaxProcesses
+	}
+	if limits.CPUTimeLimitSec == 0 {
+		limits.CPUTimeLimitSec = DefaultPluginCPUTimeLimitSec
 	}
 	h, err := windows.CreateJobObject(nil, nil)
 	if err != nil {

@@ -24,17 +24,18 @@ if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
 fi
 
 if [ "$(uname -s)" = "Linux" ] && command -v apt-get >/dev/null 2>&1; then
-  if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists gtk4 webkitgtk-6.0 2>/dev/null; then
-    echo "==> Installing Linux Wails v3 GTK4 / WebKitGTK 6.0 headers..."
+  if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists gtk4 webkitgtk-6.0 2>/dev/null || ! command -v rpmbuild >/dev/null 2>&1; then
+    echo "==> Installing Linux Wails v3 GTK4 / WebKitGTK 6.0 headers and rpm..."
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       build-essential \
       desktop-file-utils \
       pkg-config \
+      rpm \
       libgtk-4-dev \
       libwebkitgtk-6.0-dev
   else
-    echo "==> Linux Wails v3 GTK4 / WebKitGTK 6.0 headers already present."
+    echo "==> Linux Wails v3 GTK4 / WebKitGTK 6.0 headers and rpm already present."
   fi
 fi
 
