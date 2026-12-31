@@ -19,5 +19,6 @@ export {
     RegistryEntry,
     RegistryEntryStatus,
     RegistryInstallResult,
-    ScaffoldTemplate
+    ScaffoldTemplate,
+    SessionTokenInfo
 } from "./models.js";

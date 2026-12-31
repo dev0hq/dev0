@@ -18,6 +18,8 @@
     type RegistryBookmark,
     type RegistryEntry,
     type RegistryEntryStatus,
+    type RegistrySignatureMode,
+    type RegistryTrustSummary,
   } from './api';
 
   let { ctx }: { ctx: ShellContext } = $props();
@@ -27,10 +29,15 @@
   let packs = $state.raw<PluginPack[]>([]);
   let packErrors = $state.raw<PackLoadError[]>([]);
   let registryEntries = $state.raw<RegistryEntryStatus[]>([]);
+  let registryTrust = $state.raw<RegistryTrustSummary | null>(null);
   let bookmarks = $state.raw<RegistryBookmark[]>([]);
   let officialPreset = $state<RegistryBookmark | null>(null);
   let registryUrl = $state('');
   let registryPinnedKey = $state('');
+  let registryVerifyMode = $state<RegistrySignatureMode>('any');
+  let registryCosignPem = $state('');
+  let registryCosignBundleUrl = $state('');
+  let registryCosignBundleJson = $state('');
   let registryLoading = $state(false);
   let installingId = $state('');
   let loading = $state(false);
@@ -39,6 +46,7 @@
   let loadErr = $state('');
   let approveTarget = $state<PluginInfo | null>(null);
   let revokeTarget = $state<PluginInfo | null>(null);
+  let resetPinTarget = $state<RegistryBookmark | null>(null);
   let uninstallTarget = $state<{ kind: 'plugin' | 'pack'; id: string; name: string } | null>(null);
   let panelPlugin = $state<PluginInfo | null>(null);
   let panelSchema = $state.raw<PluginPanelSchema | null>(null);
@@ -178,16 +186,38 @@
     registryUrl = url;
     registryLoading = true;
     errMsg = '';
+    registryTrust = null;
     try {
-      const key = registryPinnedKey.trim();
-      registryEntries = key
-        ? await pluginsApi.checkSignedRegistryUpdates(url, key)
-        : await pluginsApi.checkRegistryUpdates(url);
+      const res = await pluginsApi.checkRegistryUpdatesVerified({
+        indexUrl: url,
+        mode: registryVerifyMode,
+        pinnedEd25519Key: registryPinnedKey.trim() || undefined,
+        cosignPublicKeyPem: registryCosignPem.trim() || undefined,
+        cosignBundleUrl: registryCosignBundleUrl.trim() || undefined,
+        cosignBundleJson: registryCosignBundleJson.trim() || undefined,
+      });
+      registryEntries = res.entries ?? [];
+      registryTrust = res.trust ?? null;
     } catch (err) {
       errMsg = String(err);
       ctx.pushLog('plugins', 'err', errMsg);
     } finally {
       registryLoading = false;
+    }
+  }
+
+  async function confirmResetPin() {
+    const tgt = resetPinTarget;
+    resetPinTarget = null;
+    if (!tgt) return;
+    errMsg = '';
+    try {
+      await pluginsApi.clearRegistryBookmarkPin(tgt.id);
+      bookmarks = await pluginsApi.listRegistryBookmarks();
+      ctx.pushLog('plugins', 'ok', `Reset TOFU pin for registry "${tgt.name}"`);
+    } catch (err) {
+      errMsg = String(err);
+      ctx.pushLog('plugins', 'err', errMsg);
     }
   }
 
@@ -308,6 +338,10 @@
         onPanelAction={(method, id) => void triggerPanelAction(method, id)}
         onApprove={(p) => (approveTarget = p)}
         onRevoke={(p) => (revokeTarget = p)}
+        onRevokeSessionToken={(p) =>
+          void runPluginOp(p.manifest.id, `Revoked session token for "${p.manifest.name}"`, () =>
+            pluginsApi.revokePluginSessionToken(p.manifest.id),
+          )}
         onStart={(p) =>
           void runPluginOp(p.manifest.id, `Started plugin "${p.manifest.name}"`, () =>
             pluginsApi.startPlugin(p.manifest.id),
@@ -332,6 +366,11 @@
       <RegistryTab
         bind:indexUrl={registryUrl}
         bind:pinnedKey={registryPinnedKey}
+        bind:verifyMode={registryVerifyMode}
+        bind:cosignPem={registryCosignPem}
+        bind:cosignBundleUrl={registryCosignBundleUrl}
+        bind:cosignBundleJson={registryCosignBundleJson}
+        trustSummary={registryTrust}
         entries={registryEntries}
         {bookmarks}
         {officialPreset}
@@ -341,6 +380,7 @@
         onSelectPreset={(url) => void loadRegistry(url)}
         onSaveBookmark={(name, url) => void saveBookmark(name, url)}
         onDeleteBookmark={(id) => void deleteBookmark(id)}
+        onRequestResetPin={(bm) => (resetPinTarget = bm)}
         onInstall={(entry) => void installOrUpdateEntry(entry, false)}
         onUpdate={(entry) => void installOrUpdateEntry(entry, true)}
       />
@@ -363,12 +403,15 @@
   {approveTarget}
   {revokeTarget}
   {uninstallTarget}
+  {resetPinTarget}
   onCancelApprove={() => (approveTarget = null)}
   onConfirmApprove={confirmApprove}
   onCancelRevoke={() => (revokeTarget = null)}
   onConfirmRevoke={confirmRevoke}
   onCancelUninstall={() => (uninstallTarget = null)}
   onConfirmUninstall={confirmUninstall}
+  onCancelResetPin={() => (resetPinTarget = null)}
+  onConfirmResetPin={() => void confirmResetPin()}
 />
 
 <style>

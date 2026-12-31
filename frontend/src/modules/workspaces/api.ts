@@ -14,10 +14,26 @@ export type BundleExportResult = BaseBundleExportResult & {
   workspaceQueries?: number;
 };
 
+export type BundleConflictPolicy = 'overwrite' | 'skip' | 'keep_both';
+export type VaultConflictPolicy = 'overwrite' | 'keep_local' | 'merge';
+
+export interface BundleImportOptions {
+  conflictPolicy?: BundleConflictPolicy;
+  skipIds?: string[];
+  onlyIds?: string[];
+}
+
+export interface VaultUnsealOptions {
+  conflictPolicy?: VaultConflictPolicy;
+  keepRemoved?: boolean;
+  selectedKeys?: string[];
+}
+
 export type BundleImportResult = BaseBundleImportResult & {
   created?: number;
   updated?: number;
   unchanged?: number;
+  skipped?: number;
 };
 
 export type { WorkspaceOverlayInfo, WorkspaceOverlayResult };
@@ -76,7 +92,8 @@ export interface BundleDiffItem {
   section: string;
   id: string;
   label: string;
-  action: 'create' | 'update' | 'unchanged' | string;
+  action: 'create' | 'update' | 'unchanged' | 'info' | 'drift' | string;
+  changes?: string[];
 }
 
 export interface BundleDiffPreview {
@@ -168,37 +185,25 @@ export const workspacesApi = {
     invoke<WorkspaceVaultResult>('WorkspacesAPI', 'UnsealWorkspaceVault', () =>
       wailsWorkspaces.UnsealWorkspaceVault(projectDir, passphrase),
     ),
+  unsealWorkspaceVaultWithOptions: (projectDir: string, passphrase: string, opts: VaultUnsealOptions) =>
+    invoke<WorkspaceVaultResult>('WorkspacesAPI', 'UnsealWorkspaceVaultWithOptions', () =>
+      wailsWorkspaces.UnsealWorkspaceVaultWithOptions(projectDir, passphrase, opts),
+    ),
   deleteWorkspaceVaultKey: (projectDir: string, key: string) =>
     invoke<WorkspaceVaultStatus>('WorkspacesAPI', 'DeleteWorkspaceVaultKey', () =>
-      (
-        wailsWorkspaces as unknown as {
-          DeleteWorkspaceVaultKey: (d: string, k: string) => Promise<WorkspaceVaultStatus>;
-        }
-      ).DeleteWorkspaceVaultKey(projectDir, key),
+      wailsWorkspaces.DeleteWorkspaceVaultKey(projectDir, key),
     ),
   lockWorkspaceVault: (projectDir: string) =>
     invoke<WorkspaceVaultStatus>('WorkspacesAPI', 'LockWorkspaceVault', () =>
-      (
-        wailsWorkspaces as unknown as {
-          LockWorkspaceVault: (d: string) => Promise<WorkspaceVaultStatus>;
-        }
-      ).LockWorkspaceVault(projectDir),
+      wailsWorkspaces.LockWorkspaceVault(projectDir),
     ),
   rotateWorkspaceVaultPassphrase: (projectDir: string, oldPassphrase: string, newPassphrase: string) =>
     invoke<WorkspaceVaultResult>('WorkspacesAPI', 'RotateWorkspaceVaultPassphrase', () =>
-      (
-        wailsWorkspaces as unknown as {
-          RotateWorkspaceVaultPassphrase: (d: string, o: string, n: string) => Promise<WorkspaceVaultResult>;
-        }
-      ).RotateWorkspaceVaultPassphrase(projectDir, oldPassphrase, newPassphrase),
+      wailsWorkspaces.RotateWorkspaceVaultPassphrase(projectDir, oldPassphrase, newPassphrase),
     ),
   diffWorkspaceVault: (projectDir: string, passphrase: string) =>
     invoke<WorkspaceVaultDiff>('WorkspacesAPI', 'DiffWorkspaceVault', () =>
-      (
-        wailsWorkspaces as unknown as {
-          DiffWorkspaceVault: (d: string, p: string) => Promise<WorkspaceVaultDiff>;
-        }
-      ).DiffWorkspaceVault(projectDir, passphrase),
+      wailsWorkspaces.DiffWorkspaceVault(projectDir, passphrase),
     ),
   getDaemonStatus: () =>
     invoke<DaemonBridgeStatus>(
@@ -226,14 +231,14 @@ export const workspacesApi = {
     ),
   previewDev0Bundle: (inPath: string, expectedSHA256: string) =>
     invoke<BundleDiffPreview>('WorkspacesAPI', 'PreviewDev0Bundle', () =>
-      (
-        wailsWorkspaces as unknown as {
-          PreviewDev0Bundle: (p: string, s: string) => Promise<BundleDiffPreview>;
-        }
-      ).PreviewDev0Bundle(inPath, expectedSHA256),
+      wailsWorkspaces.PreviewDev0Bundle(inPath, expectedSHA256),
     ),
   importDev0Bundle: (inPath: string, expectedSHA256: string) =>
     invoke<BundleImportResult>('WorkspacesAPI', 'ImportDev0Bundle', () =>
       wailsWorkspaces.ImportDev0Bundle(inPath, expectedSHA256),
+    ),
+  importDev0BundleWithOptions: (inPath: string, expectedSHA256: string, opts: BundleImportOptions) =>
+    invoke<BundleImportResult>('WorkspacesAPI', 'ImportDev0BundleWithOptions', () =>
+      wailsWorkspaces.ImportDev0BundleWithOptions(inPath, expectedSHA256, opts),
     ),
 };

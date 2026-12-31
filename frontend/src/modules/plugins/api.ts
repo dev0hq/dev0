@@ -20,8 +20,12 @@ export interface PluginPanelUpdateEvent {
   schema: PluginPanelSchema;
 }
 
+export type SessionTokenInfo = wplugins.SessionTokenInfo;
+
 export type PluginInfo = wapp.PluginInfo & {
   protocolVersion?: number;
+  features?: string[];
+  sessionToken?: SessionTokenInfo;
 };
 export type PluginApproval = wapp.PluginApproval;
 export type PluginStatus = wplugins.PluginStatus;
@@ -29,6 +33,30 @@ export type PluginTabInfo = wapp.PluginTabInfo;
 export type PluginMCPToolInfo = wapp.PluginMCPToolInfo;
 export type DBQueryStreamChunk = wplugins.DBQueryStreamChunk;
 export type PluginDBStreamResult = wapp.PluginDBStreamResult;
+
+export type RegistrySignatureMode = 'any' | 'ed25519' | 'cosign';
+
+export interface VerifiedRegistryCheckRequest {
+  indexUrl: string;
+  mode?: RegistrySignatureMode;
+  pinnedEd25519Key?: string;
+  cosignBundleJson?: string;
+  cosignBundleUrl?: string;
+  cosignPublicKeyPem?: string;
+}
+
+export interface RegistryTrustSummary {
+  mode: string;
+  keyFingerprint?: string;
+  tofuFirstSeen?: boolean;
+  cosignRekorIndex?: number;
+  verifiedAt: string;
+}
+
+export interface VerifiedRegistryUpdatesResult {
+  trust: RegistryTrustSummary;
+  entries: RegistryEntryStatus[];
+}
 
 export interface RegistryEntry {
   id: string;
@@ -207,16 +235,39 @@ export const pluginsApi = {
     invoke<RegistryEntryStatus[]>(
       'PluginsAPI',
       'CheckSignedRegistryUpdates',
-      () => {
-        const api = wailsPlugins as unknown as {
-          CheckSignedRegistryUpdates?: (u: string, k: string) => Promise<RegistryEntryStatus[]>;
-        };
-        if (api.CheckSignedRegistryUpdates) {
-          return api.CheckSignedRegistryUpdates(indexURL, pinnedPublicKey);
-        }
-        return wailsPlugins.CheckRegistryUpdates(indexURL) as unknown as Promise<RegistryEntryStatus[]>;
-      },
+      () =>
+        wailsPlugins.CheckSignedRegistryUpdates(indexURL, pinnedPublicKey) as unknown as Promise<RegistryEntryStatus[]>,
       () => [],
+    ),
+  checkRegistryUpdatesVerified: ({
+    indexUrl,
+    mode = 'any',
+    pinnedEd25519Key = '',
+    cosignBundleJson = '',
+    cosignBundleUrl = '',
+    cosignPublicKeyPem = '',
+  }: VerifiedRegistryCheckRequest) =>
+    invoke<VerifiedRegistryUpdatesResult>(
+      'PluginsAPI',
+      'CheckRegistryUpdatesVerified',
+      () =>
+        wailsPlugins.CheckRegistryUpdatesVerified({
+          indexUrl,
+          mode,
+          pinnedEd25519Key,
+          cosignBundleJson,
+          cosignBundleUrl,
+          cosignPublicKeyPem,
+        }) as unknown as Promise<VerifiedRegistryUpdatesResult>,
+      () => ({ trust: { mode: 'ed25519-tofu', verifiedAt: '' }, entries: [] }),
+    ),
+  revokePluginSessionToken: (id: string) =>
+    invoke<void>('PluginsAPI', 'RevokePluginSessionToken', () => wailsPlugins.RevokePluginSessionToken(id)),
+  clearRegistryBookmarkPin: (id: string) =>
+    invoke<void>('PluginsAPI', 'ClearRegistryBookmarkPin', () => wailsPlugins.ClearRegistryBookmarkPin(id)),
+  pinRegistryBookmarkKey: (id: string, pubkey: string) =>
+    invoke<RegistryBookmark>('PluginsAPI', 'PinRegistryBookmarkKey', () =>
+      wailsPlugins.PinRegistryBookmarkKey(id, pubkey),
     ),
   updateFromRegistry: (entry: RegistryEntry) =>
     invoke<RegistryInstallResult>(

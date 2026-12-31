@@ -193,6 +193,10 @@
             onCompleted('rotate', res);
             clearSecretsAndClose();
           }}
+          onApplied={(res) => {
+            onCompleted('unseal', res);
+            clearSecretsAndClose();
+          }}
         />
       {/await}
     {:else}

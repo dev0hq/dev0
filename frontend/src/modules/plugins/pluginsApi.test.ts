@@ -29,6 +29,11 @@ export const UninstallPlugin = record('UninstallPlugin');
 export const UninstallPack = record('UninstallPack');
 export const SetPluginAutoStart = record('SetPluginAutoStart');
 export const CheckRegistryUpdates = record('CheckRegistryUpdates');
+export const CheckSignedRegistryUpdates = record('CheckSignedRegistryUpdates');
+export const CheckRegistryUpdatesVerified = record('CheckRegistryUpdatesVerified');
+export const RevokePluginSessionToken = record('RevokePluginSessionToken');
+export const ClearRegistryBookmarkPin = record('ClearRegistryBookmarkPin');
+export const PinRegistryBookmarkKey = record('PinRegistryBookmarkKey');
 export const UpdateFromRegistry = record('UpdateFromRegistry');
 export const OfficialRegistryPreset = record('OfficialRegistryPreset');
 export const ListRegistryBookmarks = record('ListRegistryBookmarks');
@@ -141,11 +146,41 @@ test('pluginsApi applies streamDBQueryViaPlugin and callPluginMCPTool default ar
       name: 'CallPluginMCPTool',
       args: ['p1', 'query', { q: 1 }, 'read-only'],
     });
-    // Falls back to CheckRegistryUpdates when CheckSignedRegistryUpdates binding is absent.
     assert.deepEqual(calls[2], {
-      name: 'CheckRegistryUpdates',
-      args: ['https://example.test/i.json'],
+      name: 'CheckSignedRegistryUpdates',
+      args: ['https://example.test/i.json', 'ed25519:abc'],
     });
+  } finally {
+    delete (globalThis as Record<string, unknown>).window;
+  }
+});
+
+test('pluginsApi wires trust audit, verified registry check, and pin rotation RPCs', async () => {
+  calls.length = 0;
+  (globalThis as Record<string, unknown>).window = { wails: { invoke: () => {} } };
+  try {
+    await pluginsApi.checkRegistryUpdatesVerified({ indexUrl: 'https://example.test/i.json', mode: 'cosign' });
+    await pluginsApi.revokePluginSessionToken('p1');
+    await pluginsApi.clearRegistryBookmarkPin('bm-1');
+    await pluginsApi.pinRegistryBookmarkKey('bm-1', 'abcd');
+    assert.deepEqual(calls, [
+      {
+        name: 'CheckRegistryUpdatesVerified',
+        args: [
+          {
+            indexUrl: 'https://example.test/i.json',
+            mode: 'cosign',
+            pinnedEd25519Key: '',
+            cosignBundleJson: '',
+            cosignBundleUrl: '',
+            cosignPublicKeyPem: '',
+          },
+        ],
+      },
+      { name: 'RevokePluginSessionToken', args: ['p1'] },
+      { name: 'ClearRegistryBookmarkPin', args: ['bm-1'] },
+      { name: 'PinRegistryBookmarkKey', args: ['bm-1', 'abcd'] },
+    ]);
   } finally {
     delete (globalThis as Record<string, unknown>).window;
   }

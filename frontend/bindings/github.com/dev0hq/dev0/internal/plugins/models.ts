@@ -490,6 +490,7 @@ export class PluginStatus {
     "version": string;
     "protocolVersion"?: number;
     "features"?: string[];
+    "sessionToken"?: SessionTokenInfo | null;
     "state": PluginState;
     "pid"?: number;
     "startedAt"?: string;
@@ -520,13 +521,17 @@ export class PluginStatus {
      */
     static createFrom($$source: any = {}): PluginStatus {
         const $$createField4_0 = $$createType0;
-        const $$createField8_0 = $$createType0;
+        const $$createField5_0 = $$createType24;
+        const $$createField9_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("features" in $$parsedSource) {
             $$parsedSource["features"] = $$createField4_0($$parsedSource["features"]);
         }
+        if ("sessionToken" in $$parsedSource) {
+            $$parsedSource["sessionToken"] = $$createField5_0($$parsedSource["sessionToken"]);
+        }
         if ("capabilities" in $$parsedSource) {
-            $$parsedSource["capabilities"] = $$createField8_0($$parsedSource["capabilities"]);
+            $$parsedSource["capabilities"] = $$createField9_0($$parsedSource["capabilities"]);
         }
         return new PluginStatus($$parsedSource as Partial<PluginStatus>);
     }
@@ -618,7 +623,7 @@ export class RegistryEntryStatus {
      * Creates a new RegistryEntryStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): RegistryEntryStatus {
-        const $$createField0_0 = $$createType23;
+        const $$createField0_0 = $$createType25;
         const $$createField6_0 = $$createType0;
         const $$createField7_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -717,6 +722,52 @@ export class ScaffoldTemplate {
     }
 }
 
+/**
+ * SessionTokenInfo exposes non-secret metadata about a plugin's active or revoked session token.
+ * Raw token strings and nonces are intentionally excluded.
+ */
+export class SessionTokenInfo {
+    "tokenId": string;
+    "issuedAt": string;
+    "expiresAt": string;
+    "capabilities"?: string[];
+    "revoked": boolean;
+    "ttlSeconds": number;
+
+    /** Creates a new SessionTokenInfo instance. */
+    constructor($$source: Partial<SessionTokenInfo> = {}) {
+        if (!("tokenId" in $$source)) {
+            this["tokenId"] = "";
+        }
+        if (!("issuedAt" in $$source)) {
+            this["issuedAt"] = "";
+        }
+        if (!("expiresAt" in $$source)) {
+            this["expiresAt"] = "";
+        }
+        if (!("revoked" in $$source)) {
+            this["revoked"] = false;
+        }
+        if (!("ttlSeconds" in $$source)) {
+            this["ttlSeconds"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionTokenInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SessionTokenInfo {
+        const $$createField3_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("capabilities" in $$parsedSource) {
+            $$parsedSource["capabilities"] = $$createField3_0($$parsedSource["capabilities"]);
+        }
+        return new SessionTokenInfo($$parsedSource as Partial<SessionTokenInfo>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
 const $$createType1 = $Create.Array($Create.Any);
@@ -741,4 +792,6 @@ const $$createType19 = PanelTable.createFrom;
 const $$createType20 = $Create.Array($$createType19);
 const $$createType21 = PanelAction.createFrom;
 const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = RegistryEntry.createFrom;
+const $$createType23 = SessionTokenInfo.createFrom;
+const $$createType24 = $Create.Nullable($$createType23);
+const $$createType25 = RegistryEntry.createFrom;

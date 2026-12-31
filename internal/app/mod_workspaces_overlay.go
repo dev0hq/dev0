@@ -87,6 +87,13 @@ type BundleExportResult struct {
 	HTTPCollections  int    `json:"httpCollections"`
 }
 
+// BundleImportOptions controls conflict resolution and selective item import for .dev0.bundle files.
+type BundleImportOptions struct {
+	ConflictPolicy string   `json:"conflictPolicy,omitempty"` // overwrite | skip | keep_both
+	SkipIDs        []string `json:"skipIds,omitempty"`
+	OnlyIDs        []string `json:"onlyIds,omitempty"`
+}
+
 // BundleImportResult describes the outcome of a verified .dev0.bundle import.
 type BundleImportResult struct {
 	Name            string `json:"name"`
@@ -99,14 +106,16 @@ type BundleImportResult struct {
 	Created         int    `json:"created"`
 	Updated         int    `json:"updated"`
 	Unchanged       int    `json:"unchanged"`
+	Skipped         int    `json:"skipped"`
 }
 
 // BundleDiffItem describes one planned bundle upsert entry during dry-run preview.
 type BundleDiffItem struct {
-	Section string `json:"section"` // db | redis | ssh | query | http
-	ID      string `json:"id"`
-	Label   string `json:"label"`
-	Action  string `json:"action"` // create | update | unchanged
+	Section string   `json:"section"` // db | redis | ssh | query | http | workspace | workspace-query
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Action  string   `json:"action"` // create | update | unchanged | info | drift
+	Changes []string `json:"changes,omitempty"`
 }
 
 // BundleDiffPreview summarizes the read-only dry-run diff for importing a verified .dev0.bundle.

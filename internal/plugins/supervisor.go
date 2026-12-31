@@ -34,17 +34,18 @@ const (
 
 // PluginStatus captures live status and redacted stderr diagnostics for a plugin.
 type PluginStatus struct {
-	ID              string      `json:"id"`
-	Name            string      `json:"name"`
-	Version         string      `json:"version"`
-	ProtocolVersion int         `json:"protocolVersion,omitempty"`
-	Features        []string    `json:"features,omitempty"`
-	State           PluginState `json:"state"`
-	PID             int         `json:"pid,omitempty"`
-	StartedAt       string      `json:"startedAt,omitempty"`
-	Capabilities    []string    `json:"capabilities,omitempty"`
-	LastStderr      string      `json:"lastStderr,omitempty"`
-	LastError       string      `json:"lastError,omitempty"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Version         string            `json:"version"`
+	ProtocolVersion int               `json:"protocolVersion,omitempty"`
+	Features        []string          `json:"features,omitempty"`
+	SessionToken    *SessionTokenInfo `json:"sessionToken,omitempty"`
+	State           PluginState       `json:"state"`
+	PID             int               `json:"pid,omitempty"`
+	StartedAt       string            `json:"startedAt,omitempty"`
+	Capabilities    []string          `json:"capabilities,omitempty"`
+	LastStderr      string            `json:"lastStderr,omitempty"`
+	LastError       string            `json:"lastError,omitempty"`
 }
 
 // TabUpdateHandler receives validated streaming `ui.tab.update` notifications from a v4+ plugin.
@@ -72,13 +73,15 @@ type managedPlugin struct {
 	startedAt string
 	done      chan struct{}
 
-	mu              sync.Mutex
-	state           PluginState
-	protocolVersion int
-	features        []string
-	latestPanel     *PluginPanelSchema
-	latestTab       *PluginTabSpec
-	lastError       string
+	mu                  sync.Mutex
+	state               PluginState
+	protocolVersion     int
+	features            []string
+	sessionToken        *SessionToken
+	sessionTokenRevoked bool
+	latestPanel         *PluginPanelSchema
+	latestTab           *PluginTabSpec
+	lastError           string
 
 	streamSeq atomic.Int64
 	streamMu  sync.Mutex
@@ -123,6 +126,24 @@ func (s *Supervisor) VerifySessionToken(encodedToken, expectedPluginID, required
 		return SessionToken{}, ErrSessionTokenInvalid
 	}
 	return s.tokens.Verify(encodedToken, expectedPluginID, requiredCap)
+}
+
+// RevokePluginTokens immediately invalidates all active session tokens issued to plugin id.
+func (s *Supervisor) RevokePluginTokens(id string) bool {
+	if s == nil || strings.TrimSpace(id) == "" {
+		return false
+	}
+	if s.tokens != nil {
+		s.tokens.RevokePlugin(id)
+	}
+	if mp, ok := s.get(id); ok {
+		mp.mu.Lock()
+		had := mp.sessionToken != nil && !mp.sessionTokenRevoked
+		mp.sessionTokenRevoked = true
+		mp.mu.Unlock()
+		return had
+	}
+	return false
 }
 
 // Start verifies the plugin binary SHA-256 digest and launches it inside a hidden Windows Job Object.
@@ -182,8 +203,11 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 		fmt.Sprintf("DEV0_PLUGIN_MAX_PROCESSES=%d", sandbox.Limits().MaxProcesses),
 		fmt.Sprintf("DEV0_PLUGIN_CPU_TIME_LIMIT_SEC=%d", sandbox.Limits().CPUTimeLimitSec),
 	)
+	var issuedClaims *SessionToken
 	if s.tokens != nil {
-		if tok, _, tErr := s.tokens.Issue(plugin.Manifest.ID, plugin.Manifest.Capabilities, DefaultSessionTokenTTL); tErr == nil {
+		if tok, claims, tErr := s.tokens.Issue(plugin.Manifest.ID, plugin.Manifest.Capabilities, DefaultSessionTokenTTL); tErr == nil {
+			c := claims
+			issuedClaims = &c
 			cmd.Env = append(cmd.Env, EnvPluginSessionToken+"="+tok)
 		}
 	}
@@ -231,6 +255,7 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 		done:            make(chan struct{}),
 		state:           StateRunning,
 		protocolVersion: plugin.Manifest.EffectiveProtocolVersion(),
+		sessionToken:    issuedClaims,
 	}
 	client.SetHandlers(
 		func(callCtx context.Context, req RPCRequest) (any, *RPCError) {
@@ -389,6 +414,7 @@ func (s *Supervisor) waitProcess(mp *managedPlugin) {
 	mp.streamMu.Unlock()
 
 	mp.mu.Lock()
+	mp.sessionTokenRevoked = true
 	if err != nil {
 		mp.state = StateErrored
 		mp.lastError = s.cfg.Redact(err.Error())
@@ -440,6 +466,9 @@ func (s *Supervisor) stopManaged(mp *managedPlugin) error {
 	if s.tokens != nil {
 		s.tokens.RevokePlugin(mp.plugin.Manifest.ID)
 	}
+	mp.mu.Lock()
+	mp.sessionTokenRevoked = true
+	mp.mu.Unlock()
 	_ = mp.client.Close()
 	_ = winproc.SendGracefulStop(mp.cmd)
 
@@ -498,7 +527,25 @@ func (s *Supervisor) snapshot(mp *managedPlugin) PluginStatus {
 	lastErr := mp.lastError
 	protoVer := mp.protocolVersion
 	features := append([]string(nil), mp.features...)
+	tokenClaims := mp.sessionToken
+	tokenRevoked := mp.sessionTokenRevoked
 	mp.mu.Unlock()
+	var tokenInfo *SessionTokenInfo
+	if tokenClaims != nil {
+		nowUnix := time.Now().UTC().Unix()
+		ttl := max(tokenClaims.ExpiresAt-nowUnix, 0)
+		if tokenRevoked {
+			ttl = 0
+		}
+		tokenInfo = &SessionTokenInfo{
+			TokenID:      tokenClaims.TokenID,
+			IssuedAt:     time.Unix(tokenClaims.IssuedAt, 0).UTC().Format(time.RFC3339),
+			ExpiresAt:    time.Unix(tokenClaims.ExpiresAt, 0).UTC().Format(time.RFC3339),
+			Capabilities: append([]string(nil), tokenClaims.Capabilities...),
+			Revoked:      tokenRevoked,
+			TTLSeconds:   ttl,
+		}
+	}
 	pid := 0
 	if state == StateRunning && mp.cmd.Process != nil {
 		pid = mp.cmd.Process.Pid
@@ -510,6 +557,7 @@ func (s *Supervisor) snapshot(mp *managedPlugin) PluginStatus {
 		Version:         mp.plugin.Manifest.Version,
 		ProtocolVersion: protoVer,
 		Features:        features,
+		SessionToken:    tokenInfo,
 		State:           state,
 		PID:             pid,
 		StartedAt:       mp.startedAt,

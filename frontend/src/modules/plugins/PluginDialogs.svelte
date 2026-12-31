@@ -12,24 +12,30 @@
     approveTarget: PluginInfo | null;
     revokeTarget: PluginInfo | null;
     uninstallTarget: UninstallTarget | null;
+    resetPinTarget?: { id: string; name: string; publicKey?: string } | null;
     onCancelApprove: () => void;
     onConfirmApprove: () => void;
     onCancelRevoke: () => void;
     onConfirmRevoke: () => void;
     onCancelUninstall: () => void;
     onConfirmUninstall: () => void;
+    onCancelResetPin?: () => void;
+    onConfirmResetPin?: () => void;
   }
 
   let {
     approveTarget,
     revokeTarget,
     uninstallTarget,
+    resetPinTarget = null,
     onCancelApprove,
     onConfirmApprove,
     onCancelRevoke,
     onConfirmRevoke,
     onCancelUninstall,
     onConfirmUninstall,
+    onCancelResetPin,
+    onConfirmResetPin,
   }: Props = $props();
 
   const approveAddedCaps = $derived.by(() => {
@@ -125,6 +131,23 @@
   {#snippet actions()}
     <UiButton onclick={onCancelUninstall}>Cancel</UiButton>
     <UiButton variant="danger" onclick={onConfirmUninstall}>Uninstall</UiButton>
+  {/snippet}
+</UiAlertDialog>
+
+<UiAlertDialog
+  open={resetPinTarget !== null}
+  title={`Reset TOFU pin for "${resetPinTarget?.name ?? ''}"?`}
+  description="Clears the pinned Ed25519 key so the next signed load can accept a rotated key. Only reset pins after verifying key rotation out-of-band."
+  onClose={() => onCancelResetPin?.()}
+>
+  {#snippet body()}
+    {#if resetPinTarget?.publicKey}
+      <div class="pl-dialog-meta mono">Current pinned key: {resetPinTarget.publicKey}</div>
+    {/if}
+  {/snippet}
+  {#snippet actions()}
+    <UiButton onclick={() => onCancelResetPin?.()}>Cancel</UiButton>
+    <UiButton variant="danger" onclick={() => onConfirmResetPin?.()}>Reset pin</UiButton>
   {/snippet}
 </UiAlertDialog>
 

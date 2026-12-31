@@ -143,9 +143,37 @@ func (api *WorkspacesAPI) SealWorkspaceVault(projectDir, passphrase string, secr
 	}, nil
 }
 
+// VaultUnsealOptions controls conflict handling when applying .dev0.vault secrets to the OS keyring.
+type VaultUnsealOptions struct {
+	ConflictPolicy string   `json:"conflictPolicy,omitempty"` // overwrite | keep_local | merge
+	KeepRemoved    bool     `json:"keepRemoved,omitempty"`
+	SelectedKeys   []string `json:"selectedKeys,omitempty"`
+}
+
+func normalizeVaultConflictPolicy(raw string) (string, error) {
+	switch p := strings.ToLower(strings.TrimSpace(raw)); p {
+	case "", "overwrite":
+		return "overwrite", nil
+	case "keep_local", "merge":
+		return p, nil
+	default:
+		return "", fmt.Errorf("unsupported vault conflict policy %q (expected overwrite, keep_local, or merge)", raw)
+	}
+}
+
 // UnsealWorkspaceVault decrypts <projectDir>/.dev0.vault with passphrase and imports the decrypted
 // secret values directly into the OS keyring (never returning plaintext values or writing config/SQLite).
 func (api *WorkspacesAPI) UnsealWorkspaceVault(projectDir, passphrase string) (WorkspaceVaultResult, error) {
+	return api.UnsealWorkspaceVaultWithOptions(projectDir, passphrase, VaultUnsealOptions{ConflictPolicy: "overwrite"})
+}
+
+// UnsealWorkspaceVaultWithOptions decrypts <projectDir>/.dev0.vault and reconciles keys with the
+// OS keyring according to opts (overwrite | keep_local | merge, keepRemoved, selectedKeys).
+func (api *WorkspacesAPI) UnsealWorkspaceVaultWithOptions(projectDir, passphrase string, opts VaultUnsealOptions) (WorkspaceVaultResult, error) {
+	policy, err := normalizeVaultConflictPolicy(opts.ConflictPolicy)
+	if err != nil {
+		return WorkspaceVaultResult{}, err
+	}
 	deps, err := api.m.state()
 	if err != nil {
 		return WorkspaceVaultResult{}, err
@@ -173,47 +201,95 @@ func (api *WorkspacesAPI) UnsealWorkspaceVault(projectDir, passphrase string) (W
 		}
 	}()
 
-	keys := make([]string, 0, len(secrets))
-	for k := range secrets {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	if err := storeWorkspaceVaultInKeyring(deps, canon, keys, secrets); err != nil {
+	selectedSet := makeIDFilterSet(opts.SelectedKeys)
+	finalKeys, err := applyWorkspaceVaultToKeyring(deps, canon, secrets, policy, opts.KeepRemoved, selectedSet)
+	if err != nil {
 		return WorkspaceVaultResult{}, fmt.Errorf("store unsealed secrets in OS keyring: %w", err)
 	}
 
 	if deps.Log != nil {
-		deps.Log("workspaces", "ok", fmt.Sprintf("unsealed %d secret(s) from %s into OS keyring", len(keys), config.WorkspaceVaultFilename))
+		deps.Log("workspaces", "ok", fmt.Sprintf("unsealed %s into OS keyring (%d key(s), policy=%s)", config.WorkspaceVaultFilename, len(finalKeys), policy))
 	}
 	return WorkspaceVaultResult{
 		Path:         canon,
 		VaultPath:    vaultPath,
-		SecretCount:  len(keys),
-		Keys:         keys,
+		SecretCount:  len(finalKeys),
+		Keys:         finalKeys,
 		StoredInRing: true,
 	}, nil
 }
 
-func storeWorkspaceVaultInKeyring(deps Deps, canon string, keys []string, secrets map[string]string) error {
+func applyWorkspaceVaultToKeyring(
+	deps Deps,
+	canon string,
+	secrets map[string]string,
+	policy string,
+	keepRemoved bool,
+	selectedSet map[string]bool,
+) ([]string, error) {
 	prev := readVaultKeyIndex(deps, canon)
-	keep := make(map[string]bool, len(keys))
-	for _, k := range keys {
-		keep[k] = true
+	prevSet := make(map[string]bool, len(prev))
+	for _, k := range prev {
+		prevSet[k] = true
+	}
+
+	vaultKeys := make([]string, 0, len(secrets))
+	for k := range secrets {
+		vaultKeys = append(vaultKeys, k)
+	}
+	sort.Strings(vaultKeys)
+
+	finalSet := make(map[string]bool, len(prev)+len(vaultKeys))
+	for _, k := range vaultKeys {
+		if selectedSet != nil && !selectedSet[k] {
+			continue
+		}
+		if policy == "keep_local" && prevSet[k] {
+			if _, rErr := deps.Secrets.Get(workspaceVaultSecretRef(canon, k)); rErr == nil {
+				finalSet[k] = true
+				continue
+			}
+		}
 		if err := deps.Secrets.Set(workspaceVaultSecretRef(canon, k), secrets[k]); err != nil {
-			return err
+			return nil, err
 		}
+		finalSet[k] = true
 	}
+
+	preserveMissing := keepRemoved || policy == "merge" || policy == "keep_local" || selectedSet != nil
 	for _, oldKey := range prev {
-		if !keep[oldKey] {
-			_ = deps.Secrets.Delete(workspaceVaultSecretRef(canon, oldKey))
+		if finalSet[oldKey] {
+			continue
 		}
+		if preserveMissing {
+			finalSet[oldKey] = true
+			continue
+		}
+		_ = deps.Secrets.Delete(workspaceVaultSecretRef(canon, oldKey))
 	}
-	encodedKeys, err := json.Marshal(keys)
+
+	finalKeys := make([]string, 0, len(finalSet))
+	for k := range finalSet {
+		finalKeys = append(finalKeys, k)
+	}
+	sort.Strings(finalKeys)
+	encodedKeys, err := json.Marshal(finalKeys)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return deps.Secrets.Set(workspaceVaultKeysRef(canon), string(encodedKeys))
+	if err := deps.Secrets.Set(workspaceVaultKeysRef(canon), string(encodedKeys)); err != nil {
+		return nil, err
+	}
+	return finalKeys, nil
+}
+
+func storeWorkspaceVaultInKeyring(deps Deps, canon string, keys []string, secrets map[string]string) error {
+	filtered := make(map[string]string, len(keys))
+	for _, k := range keys {
+		filtered[k] = secrets[k]
+	}
+	_, err := applyWorkspaceVaultToKeyring(deps, canon, filtered, "overwrite", false, nil)
+	return err
 }
 
 func readVaultKeyIndex(deps Deps, canon string) []string {

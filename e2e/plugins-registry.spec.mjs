@@ -108,4 +108,137 @@ test.describe('Plugins & Registry E2E', () => {
     await expect(page.locator('footer.statusbar')).toBeVisible();
     await expect(page.locator('.fatal')).toHaveCount(0);
   });
+
+  test('displays plugin trust audit drawer and revokes active session token', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const shellIds = readBindingCallIds('shellapi.ts');
+    const pluginIds = readBindingCallIds('pluginsapi.ts');
+    const revokedIds = [];
+    const handlers = new Map();
+    const bind = (map, name, val) => {
+      const id = map.get(name);
+      if (id !== undefined) handlers.set(id, val);
+    };
+    bind(shellIds, 'GetEnv', {});
+    bind(pluginIds, 'ListPlugins', [
+      {
+        manifest: {
+          id: 'duckdb-local',
+          name: 'DuckDB Stream',
+          version: '1.2.0',
+          sha256: 'c'.repeat(64),
+          capabilities: ['db:driver', 'db:driver:stream'],
+        },
+        approved: true,
+        approvedAt: '2026-12-30T10:00:00Z',
+        digestOk: true,
+        running: true,
+        pid: 4242,
+        protocolVersion: 9,
+        features: ['db:driver:stream', 'session-token'],
+        sessionToken: {
+          tokenId: 'abcdef01-example-0000-0000-003210',
+          issuedAt: '2026-12-30T18:00:00Z',
+          expiresAt: '2026-12-30T18:05:00Z',
+          capabilities: ['db:driver', 'db:driver:stream'],
+          revoked: false,
+          ttlSeconds: 245,
+        },
+      },
+    ]);
+    bind(pluginIds, 'ListPacksDetailed', { packs: [], errors: [] });
+    bind(pluginIds, 'ListRegistryBookmarks', []);
+    bind(pluginIds, 'OfficialRegistryPreset', {
+      id: 'official-dev0',
+      name: 'Official dev0 Registry',
+      url: 'https://dev0hq.github.io/plugin-registry/index.json',
+      official: true,
+    });
+    bind(pluginIds, 'RevokePluginSessionToken', (args) => {
+      revokedIds.push(args[0]);
+      return null;
+    });
+
+    await installMockWailsRuntime(page, handlers, {
+      passthroughIds: new Set([shellIds.get('Bootstrap')].filter((v) => v !== undefined)),
+      enableModules: ['plugins'],
+    });
+    await waitForAppBoot(page);
+
+    await railButtonLocator(page, 'Plugins').click();
+    await expect(page.getByText('v9').first()).toBeVisible();
+    await page.getByRole('button', { name: /DuckDB Stream.*v9/ }).click();
+    await expect(page.getByText('SHA-256 verified')).toBeVisible();
+    await expect(page.getByText(/abcdef01…3210/)).toBeVisible();
+    await page.getByRole('button', { name: 'Revoke token' }).click();
+    expect(revokedIds).toEqual(['duckdb-local']);
+  });
+
+  test('verifies registry trust summary and resets TOFU bookmark pin with confirmation', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const shellIds = readBindingCallIds('shellapi.ts');
+    const pluginIds = readBindingCallIds('pluginsapi.ts');
+    const calls = [];
+    const handlers = new Map();
+    const bind = (map, name, val) => {
+      const id = map.get(name);
+      if (id !== undefined) handlers.set(id, val);
+    };
+    bind(shellIds, 'GetEnv', {});
+    bind(pluginIds, 'ListPlugins', []);
+    bind(pluginIds, 'ListPacksDetailed', { packs: [], errors: [] });
+    bind(pluginIds, 'ListRegistryBookmarks', [
+      {
+        id: 'bm-team',
+        name: 'Team Registry',
+        url: 'https://team.example.test/index.json',
+        publicKey: 'd'.repeat(64),
+      },
+    ]);
+    bind(pluginIds, 'OfficialRegistryPreset', {
+      id: 'official-dev0',
+      name: 'Official dev0 Registry',
+      url: 'https://dev0hq.github.io/plugin-registry/index.json',
+      official: true,
+    });
+    bind(pluginIds, 'CheckRegistryUpdatesVerified', (args) => {
+      calls.push({ name: 'CheckRegistryUpdatesVerified', req: args[0] });
+      return {
+        trust: {
+          mode: 'ed25519-tofu',
+          keyFingerprint: 'sha256:0123456789abcdef',
+          tofuFirstSeen: true,
+          cosignRekorIndex: 777,
+          verifiedAt: '2026-12-30T18:10:00Z',
+        },
+        entries: [],
+      };
+    });
+    bind(pluginIds, 'ClearRegistryBookmarkPin', (args) => {
+      calls.push({ name: 'ClearRegistryBookmarkPin', id: args[0] });
+      return null;
+    });
+
+    await installMockWailsRuntime(page, handlers, {
+      passthroughIds: new Set([shellIds.get('Bootstrap')].filter((v) => v !== undefined)),
+      enableModules: ['plugins'],
+    });
+    await waitForAppBoot(page);
+
+    await railButtonLocator(page, 'Plugins').click();
+    await page.getByRole('tablist', { name: 'Plugins, packs, and registry tabs' }).getByRole('tab', { name: /Registry/ }).click();
+    await page.getByLabel('Signature verification mode').click();
+    await page.getByRole('option', { name: 'Ed25519 only' }).click();
+    await page.getByRole('button', { name: 'Team Registry', exact: true }).click();
+
+    await expect(page.getByText('ed25519-tofu')).toBeVisible();
+    await expect(page.getByText('TOFU first-seen')).toBeVisible();
+    await expect(page.getByText('sha256:0123456789abcdef')).toBeVisible();
+    expect(calls[0]).toMatchObject({ name: 'CheckRegistryUpdatesVerified', req: { mode: 'ed25519' } });
+
+    await page.getByRole('button', { name: 'Reset TOFU pin for Team Registry' }).click();
+    await expect(page.getByText(/Reset TOFU pin for "Team Registry"/)).toBeVisible();
+    await page.getByRole('button', { name: 'Reset pin' }).click();
+    expect(calls[1]).toEqual({ name: 'ClearRegistryBookmarkPin', id: 'bm-team' });
+  });
 });

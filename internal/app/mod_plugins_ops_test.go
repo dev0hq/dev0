@@ -2,16 +2,22 @@ package app
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dev0hq/dev0/internal/plugins"
@@ -273,5 +279,168 @@ func TestPluginsRegistryTOFUPinningPersistence(t *testing.T) {
 	}
 	if bms, err := mod.api.ListRegistryBookmarks(); err != nil || len(bms) != 0 {
 		t.Fatalf("expected bookmark removed after delete, got %+v err=%v", bms, err)
+	}
+}
+
+func TestPluginsSessionTokenAuditAndRevoke(t *testing.T) {
+	mod, baseDir := setupPluginsTestModule(t)
+	writeTestPluginBinary(t, baseDir, "tok-plug", []string{plugins.CapUIPanel})
+	if _, err := mod.api.ApprovePlugin("tok-plug"); err != nil {
+		t.Fatalf("ApprovePlugin: %v", err)
+	}
+	st, err := mod.api.StartPlugin("tok-plug")
+	if err != nil {
+		t.Fatalf("StartPlugin: %v", err)
+	}
+	t.Cleanup(func() { _ = mod.api.StopPlugin("tok-plug") })
+	if st.SessionToken == nil || st.SessionToken.TokenID == "" || st.SessionToken.Revoked || st.SessionToken.TTLSeconds <= 0 {
+		t.Fatalf("expected active non-secret sessionToken on StartPlugin status, got %+v", st.SessionToken)
+	}
+
+	list, err := mod.api.ListPlugins()
+	if err != nil || len(list) != 1 || list[0].SessionToken == nil || list[0].SessionToken.Revoked {
+		t.Fatalf("expected active sessionToken in ListPlugins, got %+v err=%v", list, err)
+	}
+	if len(list[0].SessionToken.Capabilities) != 1 || list[0].SessionToken.Capabilities[0] != plugins.CapUIPanel {
+		t.Fatalf("unexpected token caps: %+v", list[0].SessionToken.Capabilities)
+	}
+	// Ensure JSON representation never exposes raw token prefix or nonce.
+	raw, _ := json.Marshal(list[0].SessionToken)
+	if strings.Contains(string(raw), "d0pt1.") || strings.Contains(string(raw), "nonce") {
+		t.Fatalf("sessionToken JSON leaked sensitive field: %s", string(raw))
+	}
+
+	if err := mod.api.RevokePluginSessionToken("tok-plug"); err != nil {
+		t.Fatalf("RevokePluginSessionToken: %v", err)
+	}
+	listAfter, err := mod.api.ListPlugins()
+	if err != nil || len(listAfter) != 1 || listAfter[0].SessionToken == nil || !listAfter[0].SessionToken.Revoked || listAfter[0].SessionToken.TTLSeconds != 0 {
+		t.Fatalf("expected revoked sessionToken with TTL=0 after revoke, got %+v err=%v", listAfter, err)
+	}
+}
+
+func TestPluginsCheckRegistryUpdatesVerifiedAndPins(t *testing.T) {
+	mod, _ := setupPluginsTestModule(t)
+	prevKey := plugins.OfficialRegistryPublicKey
+	plugins.OfficialRegistryPublicKey = ""
+	t.Cleanup(func() { plugins.OfficialRegistryPublicKey = prevKey })
+
+	edPub, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecDER, err := x509.MarshalPKIXPublicKey(&ecPriv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: ecDER}))
+
+	signedIdx, err := plugins.SignRegistryIndex(plugins.RegistryIndex{
+		SchemaVersion: 1,
+		Name:          "Verified Feed",
+		Entries: []plugins.RegistryEntry{
+			{
+				ID:          "demo-pack",
+				Name:        "Demo Pack",
+				Kind:        plugins.RegistryKindPack,
+				Version:     "1.0.0",
+				DownloadURL: "https://example.test/demo-pack.json",
+				SHA256:      strings.Repeat("a", 64),
+			},
+		},
+	}, edPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedBytes, _ := json.Marshal(signedIdx)
+	unsignedBytes := []byte(`{"schemaVersion":1,"name":"Unsigned","entries":[]}`)
+
+	digest := sha256.Sum256(signedBytes)
+	sigDER, err := ecdsa.SignASN1(rand.Reader, ecPriv, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	cosignBundleBytes, _ := json.Marshal(plugins.CosignBundle{
+		MediaType:     "application/vnd.dev.sigstore.bundle+json",
+		Signature:     base64.StdEncoding.EncodeToString(sigDER),
+		PublicKey:     ecPEM,
+		RekorLogIndex: 42019,
+	})
+
+	mode := "signed"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bundle.json" {
+			_, _ = w.Write(cosignBundleBytes)
+			return
+		}
+		if mode == "unsigned" {
+			_, _ = w.Write(unsignedBytes)
+			return
+		}
+		_, _ = w.Write(signedBytes)
+	}))
+	defer srv.Close()
+	regURL := srv.URL + "/index.json"
+
+	// 1. Unsigned feed fails closed.
+	mode = "unsigned"
+	if _, err := mod.api.CheckRegistryUpdatesVerified(VerifiedRegistryCheckRequest{IndexURL: regURL, Mode: "any"}); err == nil {
+		t.Fatal("expected unsigned feed rejected")
+	}
+
+	// 2. TOFU first-seen sets TOFUFirstSeen=true, repeat sets TOFUFirstSeen=false.
+	mode = "signed"
+	r1, err := mod.api.CheckRegistryUpdatesVerified(VerifiedRegistryCheckRequest{IndexURL: regURL, Mode: "any"})
+	if err != nil || r1.Trust.Mode != "ed25519-tofu" || !r1.Trust.TOFUFirstSeen || !strings.HasPrefix(r1.Trust.KeyFingerprint, "sha256:") || len(r1.Entries) != 1 {
+		t.Fatalf("first TOFU check got=%+v err=%v", r1, err)
+	}
+	r2, err := mod.api.CheckRegistryUpdatesVerified(VerifiedRegistryCheckRequest{IndexURL: regURL, Mode: "ed25519"})
+	if err != nil || r2.Trust.Mode != "ed25519-tofu" || r2.Trust.TOFUFirstSeen {
+		t.Fatalf("repeat TOFU check got=%+v err=%v", r2, err)
+	}
+
+	// 3. Explicit Ed25519 pin succeeds.
+	rPin, err := mod.api.CheckRegistryUpdatesVerified(VerifiedRegistryCheckRequest{
+		IndexURL:         regURL,
+		Mode:             "ed25519",
+		PinnedEd25519Key: hex.EncodeToString(edPub),
+	})
+	if err != nil || rPin.Trust.Mode != "ed25519-pinned" || rPin.Trust.KeyFingerprint != r1.Trust.KeyFingerprint {
+		t.Fatalf("explicit ed25519 check got=%+v err=%v", rPin, err)
+	}
+
+	// 4. Cosign mode verifies ECDSA P-256 bundle and reports RekorLogIndex.
+	rCosign, err := mod.api.CheckRegistryUpdatesVerified(VerifiedRegistryCheckRequest{
+		IndexURL:           regURL,
+		Mode:               "cosign",
+		CosignBundleURL:    srv.URL + "/bundle.json",
+		CosignPublicKeyPEM: ecPEM,
+	})
+	if err != nil || rCosign.Trust.Mode != "cosign" || rCosign.Trust.CosignRekorIndex != 42019 || !strings.HasPrefix(rCosign.Trust.KeyFingerprint, "sha256:") {
+		t.Fatalf("cosign check got=%+v err=%v", rCosign, err)
+	}
+
+	// 5. ClearRegistryBookmarkPin & PinRegistryBookmarkKey.
+	bms, err := mod.api.ListRegistryBookmarks()
+	if err != nil || len(bms) != 1 || bms[0].PublicKey == "" {
+		t.Fatalf("expected pinned bookmark, got %+v err=%v", bms, err)
+	}
+	if err := mod.api.ClearRegistryBookmarkPin(bms[0].ID); err != nil {
+		t.Fatalf("ClearRegistryBookmarkPin: %v", err)
+	}
+	bmsCleared, _ := mod.api.ListRegistryBookmarks()
+	if bmsCleared[0].PublicKey != "" {
+		t.Fatalf("expected cleared public key, got %q", bmsCleared[0].PublicKey)
+	}
+	if _, err := mod.api.PinRegistryBookmarkKey(bms[0].ID, "not-a-key"); err == nil {
+		t.Fatal("expected invalid pin key rejected")
+	}
+	pinnedBM, err := mod.api.PinRegistryBookmarkKey(bms[0].ID, hex.EncodeToString(edPub))
+	if err != nil || pinnedBM.PublicKey != hex.EncodeToString(edPub) {
+		t.Fatalf("PinRegistryBookmarkKey got=%+v err=%v", pinnedBM, err)
 	}
 }
