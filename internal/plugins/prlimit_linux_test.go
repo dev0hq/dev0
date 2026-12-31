@@ -178,20 +178,24 @@ func TestLinuxSandboxHelperProcess(t *testing.T) {
 }
 
 func TestLinuxCooperativeApplySelfRLimitFromEnv(t *testing.T) {
+	const wantMemLimit uint64 = 512 << 20
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestLinuxSandboxHelperProcess$")
 	cmd.Env = append(os.Environ(),
+		"GOMAXPROCS=1",
 		"DEV0_PLUGIN=1",
 		"DEV0_SANDBOX_HELPER=self",
-		"DEV0_PLUGIN_MEMORY_LIMIT_BYTES=134217728",
+		fmt.Sprintf("DEV0_PLUGIN_MEMORY_LIMIT_BYTES=%d", wantMemLimit),
 		"DEV0_PLUGIN_CPU_TIME_LIMIT_SEC=30",
 	)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("helper failed: %v (out=%s)", err, string(out))
+		t.Fatalf("helper failed: %v (out=%s stderr=%s)", err, string(out), stderr.String())
 	}
 	var got struct {
 		NoNewPrivs int    `json:"noNewPrivs"`
@@ -203,7 +207,7 @@ func TestLinuxCooperativeApplySelfRLimitFromEnv(t *testing.T) {
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("decode helper output %q: %v", string(out), err)
 	}
-	if got.NoNewPrivs != 1 || got.DataCur > 128<<20 || got.DataMax > 128<<20 || got.CPUCur > 30 || got.CPUMax > 30 {
+	if got.NoNewPrivs != 1 || got.DataCur == 0 || got.DataCur > wantMemLimit || got.DataMax == 0 || got.DataMax > wantMemLimit || got.CPUCur > 30 || got.CPUMax > 30 {
 		t.Fatalf("unexpected self-rlimit result: %+v", got)
 	}
 }
