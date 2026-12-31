@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/store"
@@ -139,5 +140,20 @@ func TestDBCDCSessionCapAndRedisHook(t *testing.T) {
 		PollIntervalMs: 5000,
 	}); err != nil {
 		t.Fatalf("expected replacing existing session at cap to succeed, got %v", err)
+	}
+	// Wait for initial PollOnce on every session so background database/sql openers finish before TempDir cleanup.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		allPolled := true
+		for _, s := range m.api.ListDBCDCSessions() {
+			if s.LastPollAtMs == 0 {
+				allPolled = false
+				break
+			}
+		}
+		if allPolled {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

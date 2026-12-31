@@ -283,3 +283,73 @@ func TestExtendedDoctorV9DeprecationsCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestExtendedDoctorProtocolSchemaAndSigPolicy(t *testing.T) {
+	baseDir := t.TempDir()
+	paths, err := config.ResolvePaths(baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := paths.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults(paths)
+	cfg.Daemon.Enabled = true
+
+	// Missing config.json -> schema-floor ok.
+	rep := RunWithOptions(cfg, paths, nil, "", Options{
+		DaemonStatus: &DaemonProbeResult{Reachable: true, PID: 10, Version: "11.0.0", ProtocolVersion: 10},
+	})
+	if chk := findCheck(t, rep, "schema-floor"); chk.Status != "ok" {
+		t.Fatalf("expected ok schema-floor when missing, got %+v", chk)
+	}
+	if chk := findCheck(t, rep, "plugin-sig-policy"); chk.Status != "ok" {
+		t.Fatalf("expected ok plugin-sig-policy, got %+v", chk)
+	}
+	if chk := findCheck(t, rep, "daemon"); chk.Status != "ok" || !strings.Contains(chk.Summary, "IPC v10") {
+		t.Fatalf("expected ok daemon IPC v10, got %+v", chk)
+	}
+
+	// Daemon IPC v9 -> warn (below current v10, above min v9).
+	rep = RunWithOptions(cfg, paths, nil, "", Options{
+		DaemonStatus: &DaemonProbeResult{Reachable: true, PID: 10, Version: "10.0.0", ProtocolVersion: 9},
+	})
+	if chk := findCheck(t, rep, "daemon"); chk.Status != "warn" {
+		t.Fatalf("expected warn daemon IPC v9, got %+v", chk)
+	}
+
+	// Daemon IPC v8 -> err (below MinProtocolVersion=9).
+	rep = RunWithOptions(cfg, paths, nil, "", Options{
+		DaemonStatus: &DaemonProbeResult{Reachable: true, PID: 10, Version: "9.0.0", ProtocolVersion: 8},
+	})
+	if chk := findCheck(t, rep, "daemon"); chk.Status != "err" || !strings.Contains(chk.Summary, "below floor") {
+		t.Fatalf("expected err daemon IPC v8 below floor, got %+v", chk)
+	}
+
+	// Current v10 config -> schema-floor ok.
+	if err := config.Save(paths, cfg); err != nil {
+		t.Fatal(err)
+	}
+	rep = RunWithOptions(cfg, paths, nil, "", Options{DaemonStatus: &DaemonProbeResult{}})
+	if chk := findCheck(t, rep, "schema-floor"); chk.Status != "ok" || !strings.Contains(chk.Summary, "v10") {
+		t.Fatalf("expected ok schema-floor v10, got %+v", chk)
+	}
+
+	// Older migratable v9 config -> warn.
+	if err := os.WriteFile(paths.ConfigFile, []byte(`{"schemaVersion":9,"proxy":{"engine":"native"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep = RunWithOptions(cfg, paths, nil, "", Options{DaemonStatus: &DaemonProbeResult{}})
+	if chk := findCheck(t, rep, "schema-floor"); chk.Status != "warn" || !strings.Contains(chk.Summary, "migration available") {
+		t.Fatalf("expected warn schema-floor v9, got %+v", chk)
+	}
+
+	// Retired v6 config -> err.
+	if err := os.WriteFile(paths.ConfigFile, []byte(`{"schemaVersion":6}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep = RunWithOptions(cfg, paths, nil, "", Options{DaemonStatus: &DaemonProbeResult{}})
+	if chk := findCheck(t, rep, "schema-floor"); chk.Status != "err" {
+		t.Fatalf("expected err schema-floor v6, got %+v", chk)
+	}
+}

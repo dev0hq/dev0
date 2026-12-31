@@ -439,6 +439,11 @@ func parseCLIAnalyticsRequest(args []string) (db.FileAnalyticsRequest, string, e
 			outPath = strings.TrimSpace(args[i])
 		case strings.HasPrefix(arg, "--out="):
 			outPath = strings.TrimSpace(strings.TrimPrefix(arg, "--out="))
+		case arg == "--mode" && i+1 < len(args):
+			i++
+			req.Mode = strings.TrimSpace(args[i])
+		case strings.HasPrefix(arg, "--mode="):
+			req.Mode = strings.TrimSpace(strings.TrimPrefix(arg, "--mode="))
 		default:
 			return req, "", fmt.Errorf("unknown analytics flag %q", arg)
 		}

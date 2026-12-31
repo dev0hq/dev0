@@ -19,15 +19,17 @@ import (
 )
 
 const (
-	// MaxAnalyticsFileBytes caps each input file loaded into the in-memory SQLite engine (64 MiB).
+	// MaxAnalyticsFileBytes caps each input file loaded into the in-memory SQLite ingest engine (64 MiB).
 	MaxAnalyticsFileBytes = 64 << 20
-	maxAnalyticsSources   = 8
-	maxAnalyticsColumns   = 128
-	maxAnalyticsRows      = 250000
-	maxAnalyticsResult    = 2000
-	maxAnalyticsLineBytes = 4 << 20
-	defaultAnalyticsSec   = 10
-	maxAnalyticsSec       = 30
+	// MaxAnalyticsVtabFileBytes caps each input file streamed via zero-copy dev0_file_vtab (1 GiB).
+	MaxAnalyticsVtabFileBytes = 1 << 30
+	maxAnalyticsSources       = 8
+	maxAnalyticsColumns       = 128
+	maxAnalyticsRows          = 250000
+	maxAnalyticsResult        = 2000
+	maxAnalyticsLineBytes     = 4 << 20
+	defaultAnalyticsSec       = 10
+	maxAnalyticsSec           = 30
 )
 
 var validAnalyticsTableRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
@@ -62,19 +64,33 @@ type FileAnalyticsRequest struct {
 	SQL        string                `json:"sql"`
 	MaxRows    int                   `json:"maxRows,omitempty"`
 	TimeoutSec int                   `json:"timeoutSec,omitempty"`
+	Mode       string                `json:"mode,omitempty"` // "" / auto | vtab | ingest
 }
 
-// FileAnalyticsResult holds tabular rows, schema summaries, and timing from an ad-hoc file analytics query.
+// FileAnalyticsResult holds tabular rows, schema summaries, timing, and engine telemetry from an ad-hoc file analytics query.
 type FileAnalyticsResult struct {
-	Columns    []string                 `json:"columns"`
-	Rows       [][]any                  `json:"rows"`
-	RowCount   int                      `json:"rowCount"`
-	Truncated  bool                     `json:"truncated,omitempty"`
-	DurationMs int64                    `json:"durationMs"`
-	Sources    []AnalyticsSourceSummary `json:"sources"`
+	Columns     []string                 `json:"columns"`
+	Rows        [][]any                  `json:"rows"`
+	RowCount    int                      `json:"rowCount"`
+	Truncated   bool                     `json:"truncated,omitempty"`
+	DurationMs  int64                    `json:"durationMs"`
+	EngineMode  string                   `json:"engineMode,omitempty"` // vtab | ingest | spill
+	ZeroCopy    bool                     `json:"zeroCopy,omitempty"`
+	Spilled     bool                     `json:"spilled,omitempty"`
+	RowsScanned int64                    `json:"rowsScanned,omitempty"`
+	BytesRead   int64                    `json:"bytesRead,omitempty"`
+	Sources     []AnalyticsSourceSummary `json:"sources"`
 }
 
 func validateAnalyticsFilePath(raw string) (string, os.FileInfo, error) {
+	return validateAnalyticsFilePathWithLimit(raw, MaxAnalyticsFileBytes)
+}
+
+func validateAnalyticsVtabFilePath(raw string) (string, os.FileInfo, error) {
+	return validateAnalyticsFilePathWithLimit(raw, MaxAnalyticsVtabFileBytes)
+}
+
+func validateAnalyticsFilePathWithLimit(raw string, maxBytes int64) (string, os.FileInfo, error) {
 	p := strings.TrimSpace(raw)
 	if p == "" {
 		return "", nil, fmt.Errorf("analytics file path is required")
@@ -108,8 +124,8 @@ func validateAnalyticsFilePath(raw string) (string, os.FileInfo, error) {
 	if !linfo.Mode().IsRegular() {
 		return "", nil, fmt.Errorf("analytics source must be a regular file")
 	}
-	if linfo.Size() > MaxAnalyticsFileBytes {
-		return "", nil, fmt.Errorf("analytics file exceeds %d MiB cap", MaxAnalyticsFileBytes>>20)
+	if maxBytes > 0 && linfo.Size() > maxBytes {
+		return "", nil, fmt.Errorf("analytics file exceeds %d MiB cap", maxBytes>>20)
 	}
 	return abs, linfo, nil
 }
@@ -290,7 +306,7 @@ func inspectCSVStream(ctx context.Context, path string, maxRows int) ([]string, 
 // InspectAnalyticsFile validates a local CSV/JSONL/Redis-snapshot/Parquet file and reports its inferred schema
 // without loading rows into heap memory.
 func InspectAnalyticsFile(path, format string) (AnalyticsSourceSummary, error) {
-	abs, info, err := validateAnalyticsFilePath(path)
+	abs, info, err := validateAnalyticsVtabFilePath(path)
 	if err != nil {
 		return AnalyticsSourceSummary{}, err
 	}
@@ -333,11 +349,22 @@ func InspectAnalyticsFile(path, format string) (AnalyticsSourceSummary, error) {
 	}, nil
 }
 
-// RunFileAnalyticsQuery mounts validated local CSV/JSONL/Redis-snapshot/Parquet files via bounded
-// streaming batches into an isolated pure-Go in-memory SQLite instance and executes a read-only SQL query
-// (zero CGO, zero Docker). Cancellation triggers modernc.org/sqlite's native sqlite3_interrupt handler
-// plus explicit batch-boundary context checks.
+// RunFileAnalyticsQuery runs a read-only SQL query over validated local CSV/JSONL/Redis-snapshot/Parquet files.
+// By default ("", "auto", "vtab") it uses the zero-copy streaming dev0_file_vtab virtual table module.
+// Passing Mode: "ingest" selects the bounded batch-ingest/spill SQLite path.
 func RunFileAnalyticsQuery(parentCtx context.Context, req FileAnalyticsRequest) (FileAnalyticsResult, error) {
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	switch mode {
+	case "", "auto", "vtab":
+		return RunFileAnalyticsVtabQuery(parentCtx, req)
+	case "ingest":
+		return runFileAnalyticsIngestQuery(parentCtx, req)
+	default:
+		return FileAnalyticsResult{}, fmt.Errorf("unsupported analytics mode %q (use auto, vtab, or ingest)", req.Mode)
+	}
+}
+
+func runFileAnalyticsIngestQuery(parentCtx context.Context, req FileAnalyticsRequest) (FileAnalyticsResult, error) {
 	maxRows := req.MaxRows
 	if maxRows <= 0 || maxRows > maxAnalyticsResult {
 		maxRows = maxAnalyticsResult
@@ -347,7 +374,7 @@ func RunFileAnalyticsQuery(parentCtx context.Context, req FileAnalyticsRequest) 
 		resultRows = make([][]any, 0)
 		truncated  bool
 	)
-	summaries, outCols, err := runAnalyticsQueryRows(parentCtx, req, func(_ []string, row []any) error {
+	summaries, outCols, spilled, err := runAnalyticsQueryRowsWithSpill(parentCtx, req, AnalyticsSpillThresholdBytes, func(_ []string, row []any) error {
 		if len(resultRows) >= maxRows {
 			truncated = true
 			return errAnalyticsStop
@@ -361,12 +388,26 @@ func RunFileAnalyticsQuery(parentCtx context.Context, req FileAnalyticsRequest) 
 	if outCols == nil {
 		outCols = []string{}
 	}
+	var rowsScanned, bytesRead int64
+	for _, s := range summaries {
+		rowsScanned += int64(s.RowCount)
+		bytesRead += s.SizeBytes
+	}
+	engineMode := "ingest"
+	if spilled {
+		engineMode = "spill"
+	}
 	return FileAnalyticsResult{
-		Columns:    outCols,
-		Rows:       resultRows,
-		RowCount:   len(resultRows),
-		Truncated:  truncated,
-		DurationMs: time.Since(start).Milliseconds(),
-		Sources:    summaries,
+		Columns:     outCols,
+		Rows:        resultRows,
+		RowCount:    len(resultRows),
+		Truncated:   truncated,
+		DurationMs:  time.Since(start).Milliseconds(),
+		EngineMode:  engineMode,
+		ZeroCopy:    false,
+		Spilled:     spilled,
+		RowsScanned: rowsScanned,
+		BytesRead:   bytesRead,
+		Sources:     summaries,
 	}, nil
 }

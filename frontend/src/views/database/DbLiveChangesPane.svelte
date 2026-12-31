@@ -1,7 +1,17 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { Events } from '@wailsio/runtime';
+  import { onDestroy, onMount } from 'svelte';
   import { UiButton, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { isDesktop } from '../../lib/invoke';
   import { databaseApi, type CDCEvent, type CDCStatus } from '../../modules/database/api';
+  import {
+    cdcModeLabel,
+    cdcTransportLabel,
+    formatCDCRow,
+    mergeCDCEvents,
+    opBadgeClass,
+    type CDCLiveEvent,
+  } from './cdcHelpers';
 
   interface Props {
     connId?: string;
@@ -28,6 +38,7 @@
   let busy = $state(false);
   let errMsg = $state('');
   let timer: ReturnType<typeof setInterval> | null = null;
+  let offCDCEvent: (() => void) | null = null;
 
   const effectiveConnId = $derived(connId || selectedConnId);
 
@@ -60,6 +71,25 @@
     }
   }
 
+  onMount(() => {
+    if (isDesktop('DBAPI')) {
+      offCDCEvent = Events.On('db:cdc-event', (ev) => {
+        const payload = ev.data as CDCLiveEvent | null;
+        if (!payload?.id || !sessionId) return;
+        if (payload.sessionId && payload.sessionId !== sessionId) return;
+        if (payload.seq > lastSeq) lastSeq = payload.seq;
+        events = mergeCDCEvents(events, [payload], 300);
+        if (status) {
+          status = {
+            ...status,
+            eventCount: status.eventCount + 1,
+            mode: payload.mode || status.mode,
+          };
+        }
+      });
+    }
+  });
+
   $effect(() => {
     void refreshMeta();
   });
@@ -87,6 +117,8 @@
   });
 
   onDestroy(() => {
+    offCDCEvent?.();
+    offCDCEvent = null;
     clearTimer();
     if (sessionId) {
       const sid = sessionId;
@@ -100,8 +132,8 @@
     try {
       const next = await databaseApi.listDBCDCEvents(sid, lastSeq, 200);
       if (next && next.length > 0) {
-        lastSeq = next[next.length - 1].seq;
-        events = [...next.slice().reverse(), ...events].slice(0, 300);
+        lastSeq = Math.max(lastSeq, next[next.length - 1].seq);
+        events = mergeCDCEvents(events, next, 300);
       }
     } catch (err) {
       errMsg = String(err);
@@ -129,9 +161,13 @@
       lastSeq = 0;
       events = [];
       clearTimer();
-      timer = setInterval(() => void refreshEvents(sessionId), Math.max(500, interval));
+      if (st.viaDaemon && isDesktop('DBAPI')) {
+        void refreshEvents(st.sessionId);
+      } else {
+        timer = setInterval(() => void refreshEvents(sessionId), Math.max(500, interval));
+      }
       activeSessions = await databaseApi.listDBCDCSessions().catch(() => [st]);
-      onLog?.('db', 'ok', `Started live CDC on ${st.table} (${st.source})`);
+      onLog?.('db', 'ok', `Started live CDC on ${st.table} (${cdcTransportLabel(st)} · ${cdcModeLabel(st)})`);
     } catch (err) {
       errMsg = String(err);
     } finally {
@@ -147,8 +183,8 @@
       const res = await databaseApi.pollDBCDCSession(sessionId);
       status = res.status;
       if (res.events && res.events.length > 0) {
-        lastSeq = res.events[res.events.length - 1].seq;
-        events = [...res.events.slice().reverse(), ...events].slice(0, 300);
+        lastSeq = Math.max(lastSeq, res.events[res.events.length - 1].seq);
+        events = mergeCDCEvents(events, res.events, 300);
       }
     } catch (err) {
       errMsg = String(err);
@@ -176,19 +212,6 @@
       activeSessions = await databaseApi.listDBCDCSessions().catch(() => []);
       busy = false;
     }
-  }
-
-  function formatRow(row?: Record<string, unknown>): string {
-    if (!row) return '—';
-    const text = JSON.stringify(row);
-    return text.length > 180 ? `${text.slice(0, 180)}…` : text;
-  }
-
-  function opBadgeClass(op: string): string {
-    if (op === 'insert') return 'badge mono ok';
-    if (op === 'delete') return 'badge mono err';
-    if (op === 'update') return 'badge mono warn';
-    return 'badge mono';
   }
 </script>
 
@@ -264,6 +287,8 @@
   {#if status || activeSessions.length > 0}
     <div class="cdc-meta mono muted">
       {#if status}
+        <span class={status.viaDaemon ? 'badge mono ok' : 'badge mono'}>{cdcTransportLabel(status)}</span>
+        <span class="badge mono" title={status.fallbackReason || status.source}>{cdcModeLabel(status)}</span>
         <span>{status.running ? 'watching' : 'stopped'} · {status.source} · {status.eventCount} event(s)</span>
         {#if status.lastCursor}<span>cursor: {status.lastCursor}</span>{/if}
         {#if status.droppedCount > 0}<span>dropped: {status.droppedCount}</span>{/if}
@@ -301,7 +326,7 @@
               <td>{ev.seq}</td>
               <td><span class={opBadgeClass(ev.op)}>{ev.op}</span></td>
               <td>{ev.pk || '—'}</td>
-              <td class="cdc-payload">{formatRow(ev.row || ev.before)}</td>
+              <td class="cdc-payload">{formatCDCRow(ev.row || ev.before)}</td>
             </tr>
           {/each}
         </tbody>

@@ -53,10 +53,37 @@ func (m *SettingsModule) CLICommands() []CLICommand {
 	return []CLICommand{
 		{
 			Name:    "doctor",
-			Summary: "Run stack diagnostics and report JSON findings",
-			Run: func(_ []string) (any, error) {
+			Summary: "Run stack diagnostics and report JSON findings (--fail-on-err, --strict)",
+			Run: func(args []string) (any, error) {
+				var failOnErr, strict bool
+				for _, raw := range args {
+					switch strings.TrimSpace(raw) {
+					case "--fail-on-err":
+						failOnErr = true
+					case "--strict":
+						strict = true
+					default:
+						return nil, fmt.Errorf("unknown doctor flag %q (supported: --fail-on-err, --strict)", raw)
+					}
+				}
 				deps := m.state()
-				return (&RuntimeAPI{deps: func() Deps { return deps }}).RunDoctor(), nil
+				rep := (&RuntimeAPI{deps: func() Deps { return deps }}).RunDoctor()
+				var errCount, warnCount int
+				for _, c := range rep.Checks {
+					switch c.Status {
+					case "err":
+						errCount++
+					case "warn":
+						warnCount++
+					}
+				}
+				if failOnErr && errCount > 0 {
+					return rep, fmt.Errorf("doctor reported %d error check(s)", errCount)
+				}
+				if strict && (errCount > 0 || warnCount > 0) {
+					return rep, fmt.Errorf("doctor strict check failed: %d error(s), %d warning(s)", errCount, warnCount)
+				}
+				return rep, nil
 			},
 		},
 		{

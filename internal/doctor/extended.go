@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -58,11 +59,73 @@ type RemoteTrustRecord struct {
 func runExtendedChecks(cfg config.Config, paths config.Paths, opts Options) []Check {
 	return []Check{
 		checkDaemonConnectivity(cfg, opts),
+		checkSchemaFloor(paths),
+		checkPluginSigPolicy(paths),
 		checkNativeProxyHealth(cfg, opts),
 		checkPluginsDrift(paths, opts),
 		checkTrustedRemotesDrift(opts),
 		checkV9Deprecations(paths, opts),
 	}
+}
+
+func checkSchemaFloor(paths config.Paths) Check {
+	base := Check{
+		ID:            "schema-floor",
+		Title:         "Config schema floor",
+		ActionView:    "settings",
+		ActionSection: "general",
+		ActionLabel:   "Open General & Daemon",
+	}
+	if strings.TrimSpace(paths.ConfigFile) == "" {
+		base.Status = "ok"
+		base.Summary = fmt.Sprintf("Default schema v%d", config.CurrentSchemaVersion)
+		return base
+	}
+	if _, err := os.Stat(paths.ConfigFile); errors.Is(err, os.ErrNotExist) {
+		base.Status = "ok"
+		base.Summary = fmt.Sprintf("Default schema v%d (config.json not written yet)", config.CurrentSchemaVersion)
+		return base
+	}
+	rep, err := config.ValidateFile(paths)
+	if err != nil {
+		base.Status = "err"
+		base.Summary = "Config schema validation failed"
+		base.Detail = err.Error()
+		return base
+	}
+	if rep.NeedsMigrate {
+		base.Status = "warn"
+		base.Summary = fmt.Sprintf("config.json v%d (current v%d, migration available)", rep.SchemaVersion, config.CurrentSchemaVersion)
+		return base
+	}
+	base.Status = "ok"
+	base.Summary = fmt.Sprintf("config.json v%d (current v%d)", rep.SchemaVersion, config.CurrentSchemaVersion)
+	return base
+}
+
+func checkPluginSigPolicy(paths config.Paths) Check {
+	base := Check{
+		ID:          "plugin-sig-policy",
+		Title:       "Plugin signature policy",
+		ActionView:  "plugins",
+		ActionLabel: "Open Plugins",
+	}
+	floorNote := fmt.Sprintf("Ed25519 / Cosign / TOFU SHA-256 enforced · plugin protocol v%d..v%d", plugins.MinPluginProtocolVersion, plugins.PluginProtocolVersion)
+	if strings.TrimSpace(paths.BaseDir) != "" {
+		discovered, err := plugins.DiscoverPlugins(paths.BaseDir)
+		if err != nil {
+			base.Status = "err"
+			base.Summary = "Plugin manifest violates protocol or integrity floor"
+			base.Detail = err.Error()
+			return base
+		}
+		base.Status = "ok"
+		base.Summary = fmt.Sprintf("%s (%d installed)", floorNote, len(discovered))
+		return base
+	}
+	base.Status = "ok"
+	base.Summary = floorNote
+	return base
 }
 
 func checkV9Deprecations(paths config.Paths, opts Options) Check {
@@ -133,13 +196,27 @@ func checkDaemonConnectivity(cfg config.Config, opts Options) Check {
 	}
 	if cfg.Daemon.Enabled {
 		if probe != nil && probe.Reachable {
-			base.Status = "ok"
+			ipcSuffix := ""
+			if probe.ProtocolVersion > 0 {
+				ipcSuffix = fmt.Sprintf(", IPC v%d", probe.ProtocolVersion)
+			}
 			if probe.Version != "" {
-				base.Summary = fmt.Sprintf("Connected (PID %d, v%s)", probe.PID, probe.Version)
+				base.Summary = fmt.Sprintf("Connected (PID %d, v%s%s)", probe.PID, probe.Version, ipcSuffix)
 			} else {
-				base.Summary = fmt.Sprintf("Connected (PID %d)", probe.PID)
+				base.Summary = fmt.Sprintf("Connected (PID %d%s)", probe.PID, ipcSuffix)
 			}
 			base.Detail = probe.Endpoint
+			switch {
+			case probe.ProtocolVersion > 0 && probe.ProtocolVersion < daemon.MinProtocolVersion:
+				base.Status = "err"
+				base.Summary = fmt.Sprintf("IPC v%d below floor (min v%d)", probe.ProtocolVersion, daemon.MinProtocolVersion)
+				base.Detail = fmt.Sprintf("dev0d v%s at %s speaks IPC v%d (< min v%d); restart or upgrade dev0d.", probe.Version, probe.Endpoint, probe.ProtocolVersion, daemon.MinProtocolVersion)
+			case probe.ProtocolVersion > 0 && probe.ProtocolVersion < daemon.ProtocolVersion:
+				base.Status = "warn"
+				base.Summary = fmt.Sprintf("Connected (PID %d, IPC v%d; v%d available)", probe.PID, probe.ProtocolVersion, daemon.ProtocolVersion)
+			default:
+				base.Status = "ok"
+			}
 			return base
 		}
 		base.Status = "warn"

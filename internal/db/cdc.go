@@ -54,19 +54,22 @@ type CDCEvent struct {
 
 // CDCStatus reports the current state and counters for a CDC feed.
 type CDCStatus struct {
-	SessionID    string `json:"sessionId"`
-	Running      bool   `json:"running"`
-	Engine       string `json:"engine"`
-	Table        string `json:"table"`
-	Source       string `json:"source"`
-	LastVersion  int64  `json:"lastVersion"`
-	LastCursor   string `json:"lastCursor,omitempty"`
-	EventCount   uint64 `json:"eventCount"`
-	Buffered     int    `json:"buffered"`
-	DroppedCount uint64 `json:"droppedCount"`
-	Truncated    bool   `json:"truncated,omitempty"`
-	LastPollAtMs int64  `json:"lastPollAtMs,omitempty"`
-	LastError    string `json:"lastError,omitempty"`
+	SessionID      string `json:"sessionId"`
+	Running        bool   `json:"running"`
+	Engine         string `json:"engine"`
+	Table          string `json:"table"`
+	Source         string `json:"source"`
+	Mode           string `json:"mode,omitempty"`
+	FallbackReason string `json:"fallbackReason,omitempty"`
+	ViaDaemon      bool   `json:"viaDaemon,omitempty"`
+	LastVersion    int64  `json:"lastVersion"`
+	LastCursor     string `json:"lastCursor,omitempty"`
+	EventCount     uint64 `json:"eventCount"`
+	Buffered       int    `json:"buffered"`
+	DroppedCount   uint64 `json:"droppedCount"`
+	Truncated      bool   `json:"truncated,omitempty"`
+	LastPollAtMs   int64  `json:"lastPollAtMs,omitempty"`
+	LastError      string `json:"lastError,omitempty"`
 }
 
 // CDCRedisHook lets redisx stream or keyspace adapters plug into CDCFeed without circular package imports.
@@ -255,6 +258,7 @@ func (f *CDCFeed) Status() CDCStatus {
 		Engine:       f.spec.Engine,
 		Table:        f.spec.Table,
 		Source:       f.sourceName(),
+		Mode:         string(CDCModePoll),
 		LastVersion:  f.lastDataVer,
 		LastCursor:   f.lastCursor,
 		EventCount:   f.seq,
