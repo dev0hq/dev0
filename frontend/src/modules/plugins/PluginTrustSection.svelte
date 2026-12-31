@@ -41,7 +41,7 @@
 
   <div class="pts-row">
     <span class="pts-label">Protocol</span>
-    <span class="badge {(p.protocolVersion ?? 0) >= 7 ? 'ok' : 'off'} mono">v{p.protocolVersion ?? 0}</span>
+    <span class="badge {(p.protocolVersion ?? 0) >= 8 ? 'ok' : 'off'} mono">v{p.protocolVersion ?? 0}</span>
     {#if p.features?.length}
       <div class="pts-chips">
         {#each p.features as feat (feat)}

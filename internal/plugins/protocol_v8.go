@@ -12,11 +12,11 @@ const (
 )
 
 // ErrPluginProtocolV5Retired is returned when a plugin only speaks retired Protocol v5 (or lower).
-var ErrPluginProtocolV5Retired = errors.New("plugin protocol v5 was retired in v10.0.0; minimum supported protocolVersion is 7")
+var ErrPluginProtocolV5Retired = errors.New("plugin protocol v5 was retired in v10.0.0; minimum supported protocolVersion is 8")
 
-// NegotiateProtocolV8 delegates to NegotiateProtocolV9 (supports v9/v8/v7, rejects <= v6).
+// NegotiateProtocolV8 delegates to NegotiateProtocolV10 (supports v10/v9/v8, rejects <= v7).
 func (s *Supervisor) NegotiateProtocolV8(ctx context.Context, id string) (int, []string, error) {
-	return s.NegotiateProtocolV9(ctx, id)
+	return s.NegotiateProtocolV10(ctx, id)
 }
 
 // StreamDBQueryViaPluginV8 invokes `db.query.stream` using incremental notification frames,

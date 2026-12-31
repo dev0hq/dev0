@@ -31,10 +31,10 @@ const (
 )
 
 // ErrPluginProtocolV4Retired is returned when a plugin only speaks retired Protocol v4 (or lower).
-var ErrPluginProtocolV4Retired = errors.New("plugin protocol v4 was retired in v9.0.0; minimum supported protocolVersion is 6")
+var ErrPluginProtocolV4Retired = errors.New("plugin protocol v4 was retired in v9.0.0; minimum supported protocolVersion is 8")
 
 // ErrPluginProtocolV3Retired is returned when a plugin only speaks retired Protocol v3 (or lower).
-var ErrPluginProtocolV3Retired = errors.New("plugin protocol v3 was retired; minimum supported protocolVersion is 6")
+var ErrPluginProtocolV3Retired = errors.New("plugin protocol v3 was retired; minimum supported protocolVersion is 8")
 
 // DBQueryStreamCancelParams requests immediate cancellation of an active DB query stream.
 type DBQueryStreamCancelParams struct {
@@ -408,7 +408,7 @@ func (s *Supervisor) StreamDBQueryViaPluginV7(
 			}
 			if !gotAnyChunk && isLegacyStreamChunksPayload(out.raw) {
 				sendCancel("legacy payload rejected")
-				return 0, errors.New("plugin returned legacy single-shot db.query.stream chunks payload; Plugin Protocol v8 requires incremental db.query.stream.chunk/end notifications")
+				return 0, errors.New("plugin returned legacy single-shot db.query.stream chunks payload; Plugin Protocol v8+ requires incremental db.query.stream.chunk/end notifications")
 			}
 			sendInitialCredits()
 			rpcDone = nil

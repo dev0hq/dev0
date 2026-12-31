@@ -19,9 +19,9 @@ func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 		wantProxy string
 	}{
 		{
-			name:      "v6 preserves apache and defaults ownMCP/ownPTY/ownDataPlane false",
-			version:   7,
-			payload:   `{"schemaVersion":7,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"apache","httpPort":80,"httpsPort":443},"safety":{"safeModeDefault":false}}`,
+			name:      "v8 preserves apache and defaults ownMCP/ownPTY/ownDataPlane false",
+			version:   8,
+			payload:   `{"schemaVersion":8,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"apache","httpPort":80,"httpsPort":443},"safety":{"safeModeDefault":false}}`,
 			wantProxy: "apache",
 		},
 	}
@@ -46,8 +46,8 @@ func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 10 {
-				t.Fatalf("expected schemaVersion 10, got %d", cfg.SchemaVersion)
+			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 11 {
+				t.Fatalf("expected schemaVersion 11, got %d", cfg.SchemaVersion)
 			}
 			if cfg.Proxy.Engine != tc.wantProxy {
 				t.Fatalf("expected proxy.engine %q, got %q", tc.wantProxy, cfg.Proxy.Engine)
@@ -60,12 +60,6 @@ func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 			}
 			if !cfg.MCP.Policy.AllowNonProdSessionRules || cfg.MCP.Policy.MaxSessionRuleTTLMin != 60 || cfg.MCP.Policy.AuditExportMaxRows != 1000 {
 				t.Fatalf("unexpected v6 mcp.policy defaults: %+v", cfg.MCP.Policy)
-			}
-			if tc.version == 6 && cfg.SafeModeDefault {
-				t.Fatal("expected SafeModeDefault=false preserved from v6")
-			}
-			if tc.version == 5 && (cfg.ActiveOverlay != "staging" || cfg.WindowSync.Enabled) {
-				t.Fatalf("expected v5 activeOverlay/windowSync preserved, got overlay=%q ws=%+v", cfg.ActiveOverlay, cfg.WindowSync)
 			}
 			pattern := filepath.Join(p.BaseDir, "config.v"+string(rune('0'+tc.version))+".*.bak.json")
 			baks, err := filepath.Glob(pattern)
@@ -89,13 +83,13 @@ func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 			if err := json.Unmarshal(rawDisk, &doc); err != nil {
 				t.Fatal(err)
 			}
-			if doc["schemaVersion"] != float64(10) {
-				t.Fatalf("expected on-disk schemaVersion 10, got %v", doc["schemaVersion"])
+			if doc["schemaVersion"] != float64(11) {
+				t.Fatalf("expected on-disk schemaVersion 11, got %v", doc["schemaVersion"])
 			}
 		})
 	}
 
-	// Reject < v6 including v5, v4, v3, and v2 with clear upgrade-via-v10.x error.
+	// Reject < v8 including v7, v6, v5, v4, v3, and v2 with clear upgrade-via-v11.x error.
 	for _, legacy := range []string{
 		`{"theme":"dark"}`,
 		`{"schemaVersion":1,"theme":"dark"}`,
@@ -103,6 +97,8 @@ func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 		`{"schemaVersion":3,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1","webServer":"apache"}}`,
 		`{"schemaVersion":4,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native"}}`,
 		`{"schemaVersion":5,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy"}}`,
+		`{"schemaVersion":6,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy"}}`,
+		`{"schemaVersion":7,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy"}}`,
 	} {
 		p, err := ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
 		if err != nil {
@@ -114,11 +110,11 @@ func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 		if err := fsutil.WriteAtomicTemp(p.BaseDir, "legacy-*.tmp", p.ConfigFile, []byte(legacy), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v10.x") {
-			t.Fatalf("expected upgrade via v10.x error for %s, got %v", legacy, err)
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v11.x") {
+			t.Fatalf("expected upgrade via v11.x error for %s, got %v", legacy, err)
 		}
-		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v10.x") {
-			t.Fatalf("expected ValidateFile upgrade via v10.x error for %s, got rep=%+v err=%v", legacy, rep, err)
+		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v11.x") {
+			t.Fatalf("expected ValidateFile upgrade via v11.x error for %s, got rep=%+v err=%v", legacy, rep, err)
 		}
 	}
 }

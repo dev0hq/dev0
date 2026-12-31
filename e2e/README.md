@@ -90,7 +90,7 @@ npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 | `plan-drift.spec.mjs` | 5 | SQLite Plan Drift Diff workspace tab, Query/Diff round-trip, connection tree, narrow viewport, and landmark preservation. |
 | `file-analytics.spec.mjs` | 5 | Pure-Go File Analytics SQL tab under Database Query workspace, overflow guards at `1280x720` and `1024x680`, and tablist persistence. |
 | `grpc-streaming.spec.mjs` | 5 | Live gRPC streaming mode rendering, Reflect button presence, HTTP mode cycling (`gRPC`/`Traffic`/`Client`), and narrow viewport guards. |
-| `daemon-dataplane.spec.mjs` | 5 | `daemon.ownDataPlane` toggle, `IPC v10` protocol status copy, enable gating, AI & MCP Hub round-trip, and narrow viewport layout. |
+| `daemon-dataplane.spec.mjs` | 5 | `daemon.ownDataPlane` toggle, `IPC v11` protocol status copy, enable gating, AI & MCP Hub round-trip, and narrow viewport layout. |
 | `v10-readiness.spec.mjs` | 5 | Integrated `v10.0.0` readiness matrix sweep across studios, light/dark theme switching, landmarks at `1024x680`, and Settings upgrade prep. |
 | `workspaces-vault.spec.mjs` | 5 | Workspaces sidebar/listbox discovery, filter search, narrow `1024x680` layout guard, and shell landmarks across Workspaces/Sites switching. |
 | `remotes-matrix.spec.mjs` | 5 | Remotes empty/populated devbox matrix, single `main` landmark check, sidebar filtering, `Sync`/`New devbox` toolbar actions, and narrow `1024x680` guard. |

@@ -203,39 +203,28 @@ func ParseWorkspaceManifestV8(data []byte) (*WorkspaceManifestV8, bool, error) {
 	if version < WorkspaceSchemaVersionMin {
 		return nil, false, errWorkspaceLegacyUnsupported(version)
 	}
-	if version > WorkspaceSchemaVersionV9 {
-		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV9)
+	if version > WorkspaceSchemaVersionV11 {
+		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV11)
 	}
-	if version == WorkspaceSchemaVersionV9 {
-		v9, _, err := ParseWorkspaceManifestV9(data)
+	if version > WorkspaceSchemaVersionV8 {
+		v11, _, err := ParseWorkspaceManifestV11(data)
 		if err != nil {
 			return nil, false, err
 		}
-		return v9.ToV8(), false, nil
+		return v11.ToV10().ToV9().ToV8(), false, nil
 	}
-	if version == WorkspaceSchemaVersionV8 {
-		var m WorkspaceManifestV8
-		if err := json.Unmarshal(data, &m); err != nil {
-			return nil, false, fmt.Errorf("parse workspace manifest v8: %w", err)
-		}
-		if err := m.Validate(); err != nil {
-			return nil, false, fmt.Errorf("validate workspace manifest v8: %w", err)
-		}
-		return &m, false, nil
+	var m WorkspaceManifestV8
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, false, fmt.Errorf("parse workspace manifest v8: %w", err)
 	}
-	v7, _, err := ParseWorkspaceManifestV7(data)
-	if err != nil {
-		return nil, true, err
+	if err := m.Validate(); err != nil {
+		return nil, false, fmt.Errorf("validate workspace manifest v8: %w", err)
 	}
-	adapted := AdaptWorkspaceManifestV7(*v7)
-	if err := adapted.Validate(); err != nil {
-		return nil, true, fmt.Errorf("validate adapted workspace manifest v8: %w", err)
-	}
-	return adapted, true, nil
+	return &m, false, nil
 }
 
 // LoadWorkspaceManifestV8 loads <projectDir>/.dev0.json as WorkspaceManifestV8,
-// auto-adapting v5/v6/v7 manifests losslessly. Missing files return (nil, false, nil).
+// projecting v9/v10/v11 manifests losslessly. Missing files return (nil, false, nil).
 func LoadWorkspaceManifestV8(projectDir string) (*WorkspaceManifestV8, bool, error) {
 	data, err := readWorkspaceManifestBytes(projectDir)
 	if err != nil {
@@ -257,9 +246,9 @@ func LoadWorkspaceManifest(projectDir string) (*WorkspaceManifestV8, bool, error
 	return LoadWorkspaceManifestV8(projectDir)
 }
 
-// MigrateWorkspaceFile delegates to MigrateWorkspaceFileV9.
+// MigrateWorkspaceFile delegates to MigrateWorkspaceFileV11.
 func MigrateWorkspaceFile(projectDir string) error {
-	return MigrateWorkspaceFileV9(projectDir)
+	return MigrateWorkspaceFileV11(projectDir)
 }
 
 // MigrateWorkspaceFileV8 upgrades a v5/v6/v7 <projectDir>/.dev0.json to canonical v8 JSON

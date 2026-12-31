@@ -363,7 +363,7 @@ func (a *App) StopMCPLoopbackServer() error {
 	h.sessionRules = nil
 	for id, sub := range h.notifySubs {
 		delete(h.notifySubs, id)
-		sub.close()
+		sub.Close()
 	}
 	sessions := h.sessions
 	h.sessions = nil
@@ -388,7 +388,7 @@ func (a *App) StopMCPLoopbackServer() error {
 	stAfterStop := h.statusLocked(a.hasMCPApproverLocked(h))
 	h.mu.Unlock()
 	if sessions != nil {
-		sessions.clear()
+		sessions.Clear()
 	}
 	if replay != nil {
 		replay.Clear()
@@ -595,21 +595,21 @@ func (a *App) broadcastMCPNotification(method string, params json.RawMessage) in
 	if h := a.existingMCPHub(); h != nil {
 		if raw, err := json.Marshal(note); err == nil {
 			ev := h.ensureReplay().Append("message", raw)
-			note.seq = ev.Seq
-			note.eventID = ev.ID
-			note.raw = ev.Data
+			note.Seq = ev.Seq
+			note.EventID = ev.ID
+			note.Raw = ev.Data
 		}
 		uri := ""
-		if method == MCPNotifyResourcesUpdated && len(note.raw) > 0 {
-			uri = mcpcore.ExtractNotificationURI(note.raw)
+		if method == MCPNotifyResourcesUpdated && len(note.Raw) > 0 {
+			uri = mcpcore.ExtractNotificationURI(note.Raw)
 		}
 		resSubs := h.ensureResSubs()
 		h.mu.Lock()
 		for _, sub := range h.notifySubs {
-			if method == MCPNotifyResourcesUpdated && !resSubs.ShouldDeliver(sub.sessionID, uri) {
+			if method == MCPNotifyResourcesUpdated && !resSubs.ShouldDeliver(sub.SessionID, uri) {
 				continue
 			}
-			if sub.send(note) {
+			if sub.Send(note) {
 				delivered++
 			}
 		}

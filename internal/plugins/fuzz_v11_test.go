@@ -90,16 +90,20 @@ func FuzzPluginProtocolV8(f *testing.F) {
 		<-done
 
 		switch protoVer {
-		case ProtocolVersionV9, ProtocolVersionV8, ProtocolVersionV7:
+		case ProtocolVersionV10, ProtocolVersionV9, ProtocolVersionV8:
 			if err != nil {
-				t.Fatalf("NegotiateProtocolV9 rejected supported version %d: %v", protoVer, err)
+				t.Fatalf("NegotiateProtocolV10 rejected supported version %d: %v", protoVer, err)
 			}
 			if gotVer != protoVer {
-				t.Fatalf("NegotiateProtocolV9 returned %d, want %d", gotVer, protoVer)
+				t.Fatalf("NegotiateProtocolV10 returned %d, want %d", gotVer, protoVer)
+			}
+		case ProtocolVersionV7:
+			if !errors.Is(err, ErrPluginProtocolV7Retired) {
+				t.Fatalf("NegotiateProtocolV10(%d) err = %v, want ErrPluginProtocolV7Retired", protoVer, err)
 			}
 		case ProtocolVersionV6:
 			if !errors.Is(err, ErrPluginProtocolV6Retired) {
-				t.Fatalf("NegotiateProtocolV9(%d) err = %v, want ErrPluginProtocolV6Retired", protoVer, err)
+				t.Fatalf("NegotiateProtocolV10(%d) err = %v, want ErrPluginProtocolV6Retired", protoVer, err)
 			}
 		case ProtocolVersionV5:
 			if !errors.Is(err, ErrPluginProtocolV5Retired) {

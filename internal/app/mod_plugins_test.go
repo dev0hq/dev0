@@ -77,7 +77,7 @@ func main() {
 		}
 		var result any = map[string]any{"ok": true, "method": req.Method}
 		if req.Method == "plugin.hello" {
-			result = map[string]any{"protocolVersion": 7, "features": []string{}}
+			result = map[string]any{"protocolVersion": 8, "features": []string{}}
 		}
 		resp := map[string]any{
 			"jsonrpc": "2.0",
@@ -306,7 +306,7 @@ func main() {
 		}
 		var result any = map[string]any{"ok": true}
 		if req.Method == "plugin.hello" {
-			result = map[string]any{"protocolVersion": 7, "features": []string{}}
+			result = map[string]any{"protocolVersion": 8, "features": []string{}}
 		} else if req.Method == "ui.panel" {
 			result = map[string]any{
 				"title": "Fixture Panel",

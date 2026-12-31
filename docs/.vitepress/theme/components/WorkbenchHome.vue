@@ -199,10 +199,10 @@ async function copySnippet() {
 }
 
 const metrics = [
-  { label: 'dev0.exe (v11.0.0)', value: '47.22 MiB', note: 'stripped · budget ≤ 48 MiB' },
-  { label: 'dev0d.exe (v11.0.0)', value: '24.28 MiB', note: 'stripped · IPC v10 · budget ≤ 25 MiB' },
-  { label: 'Eager index.js', value: '24.18 kB gz', note: '73.39 kB raw · 0 Svelte warnings · budget ≤ 80 kB / ≤ 26 kB gz' },
-  { label: 'Fuzz targets & E2E', value: '84 / 30', note: '6×14 shard fuzz · 318 unit tests (51 files) · 125 E2E tests' },
+  { label: 'dev0.exe (v12.0.0)', value: '45.15 MiB', note: 'stripped · budget ≤ 48 MiB' },
+  { label: 'dev0d.exe (v12.0.0)', value: '24.33 MiB', note: 'stripped · IPC v11 · budget ≤ 25 MiB' },
+  { label: 'Eager index.js', value: '24.19 kB gz', note: '73.39 kB raw · 0 Svelte warnings · budget ≤ 80 kB / ≤ 26 kB gz' },
+  { label: 'Fuzz targets & E2E', value: '84 / 30', note: '6×14 shard fuzz · 322 unit tests (52 files) · 129 E2E tests' },
   { label: 'Idle PrivWS (v1.x ref)', value: '109.5 MB', note: 'Incl. 6 WebView2 procs (vs 6.6 MB Laragon Win32)' },
 ];
 </script>
@@ -239,14 +239,14 @@ const metrics = [
               GitHub &rarr;
             </a>
           </div>
-          <dl class="d0-hero-specs" aria-label="v11.0.0 engineering targets">
+          <dl class="d0-hero-specs" aria-label="v12.0.0 engineering targets">
             <div>
               <dt>IPC / Schema</dt>
-              <dd>v10 / v10</dd>
+              <dd>v11 / v11</dd>
             </div>
             <div>
               <dt>Plugin Proto</dt>
-              <dd>v9 stream</dd>
+              <dd>v10 stream</dd>
             </div>
             <div>
               <dt>Eager JS</dt>

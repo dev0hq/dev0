@@ -258,7 +258,7 @@ func TestTerminalModulePersistentPTYMuxAndOverlayEnv(t *testing.T) {
 	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	wsDir := t.TempDir()
-	manifest := `{"schemaVersion":7,"name":"demo","overlays":{"staging":{"env":"staging","safeMode":true}}}`
+	manifest := `{"schemaVersion":8,"name":"demo","overlays":{"staging":{"env":"staging","safeMode":true}}}`
 	if err := os.WriteFile(filepath.Join(wsDir, ".dev0.json"), []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}

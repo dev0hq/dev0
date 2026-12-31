@@ -280,7 +280,7 @@ func TestStopMCPLoopbackServerRaceWithSubscribeCancel(t *testing.T) {
 
 	h := a.mcpHub()
 	for range 50 {
-		sessID, err := h.ensureSessions().create(MCPProtocolVersionV4)
+		sessID, err := h.ensureSessions().Create(MCPProtocolVersionV4)
 		if err != nil {
 			t.Fatal(err)
 		}

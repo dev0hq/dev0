@@ -189,17 +189,36 @@ func (m *DBModule) CLICommands() []CLICommand {
 }
 
 func (m *DBModule) Init(deps Deps) error {
-	broker := daemon.NewDBPoolBroker()
-	broker.SetOnEvict(func(poolID string) {
-		db.EvictPool(poolID)
-	})
 	m.mu.Lock()
 	m.deps = deps
 	m.sqlMgr = db.NewManager(deps.DialSSH)
-	m.poolBroker = broker
+	m.poolBroker = nil
 	m.poolCounts = make(map[string]uint64)
 	m.mu.Unlock()
 	return nil
+}
+
+func (m *DBModule) ensureLocalPoolBroker() *daemon.DBPoolBroker {
+	m.mu.RLock()
+	broker := m.poolBroker
+	m.mu.RUnlock()
+	if broker != nil {
+		return broker
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.poolBroker != nil {
+		return m.poolBroker
+	}
+	if m.sqlMgr == nil {
+		return nil
+	}
+	broker = daemon.NewDBPoolBroker()
+	broker.SetOnEvict(func(poolID string) {
+		db.EvictPool(poolID)
+	})
+	m.poolBroker = broker
+	return broker
 }
 
 // Start syncs ownership awareness with dev0d's SchedulerOwner.

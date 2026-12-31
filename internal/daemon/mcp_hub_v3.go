@@ -70,15 +70,6 @@ type MCPHubV3Config struct {
 	ApprovalTimeout time.Duration
 }
 
-type mcpHubNotification struct {
-	JSONRPC string          `json:"jsonrpc"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-	seq     uint64
-	eventID string
-	raw     []byte
-}
-
 // MCPHubV3 is a Wails-free loopback-only Streamable HTTP + SSE MCP v3 server for dev0d.
 type MCPHubV3 struct {
 	mu       sync.Mutex
@@ -95,9 +86,9 @@ type MCPHubV3 struct {
 	relay    *MCPApprovalRelay
 	redactFn func(string) string
 	timeout  time.Duration
-	subs     map[uint64]*mcpSessionSub
+	subs     map[uint64]*mcpcore.NotifySub
 	subSeq   uint64
-	sessions *mcpSessionStore
+	sessions *mcpcore.SessionStore
 	replay   *mcpcore.SSEReplayRing
 	resSubs  *mcpcore.ResourceSubTracker
 }
@@ -113,8 +104,8 @@ func NewMCPHubV3(cfg MCPHubV3Config) *MCPHubV3 {
 		timeout = defaultMCPApprovalTimeout
 	}
 	resSubs := mcpcore.NewResourceSubTracker()
-	sessions := newMCPSessionStore(defaultSessionTTL)
-	sessions.setOnDelete(resSubs.DeleteSession)
+	sessions := mcpcore.NewSessionStore(defaultSessionTTL, maxMCPSessions)
+	sessions.SetOnDelete(resSubs.DeleteSession)
 	return &MCPHubV3{
 		owned:    cfg.Owned,
 		mode:     mode,
@@ -123,7 +114,7 @@ func NewMCPHubV3(cfg MCPHubV3Config) *MCPHubV3 {
 		relay:    NewMCPApprovalRelay(cfg.IPCServer, cfg.Redact),
 		redactFn: cfg.Redact,
 		timeout:  timeout,
-		subs:     make(map[uint64]*mcpSessionSub),
+		subs:     make(map[uint64]*mcpcore.NotifySub),
 		sessions: sessions,
 		replay:   mcpcore.NewSSEReplayRing(mcpcore.DefaultReplayRingSize),
 		resSubs:  resSubs,
@@ -233,7 +224,7 @@ func (m *MCPHubV3) Notify(method string, params json.RawMessage) (int, error) {
 			params = json.RawMessage(redacted)
 		}
 	}
-	note := mcpHubNotification{
+	note := mcpcore.Notification{
 		JSONRPC: "2.0",
 		Method:  clean,
 		Params:  params,
@@ -243,9 +234,9 @@ func (m *MCPHubV3) Notify(method string, params json.RawMessage) (int, error) {
 		return 0, err
 	}
 	ev := m.ensureReplay().Append("message", raw)
-	note.seq = ev.Seq
-	note.eventID = ev.ID
-	note.raw = ev.Data
+	note.Seq = ev.Seq
+	note.EventID = ev.ID
+	note.Raw = ev.Data
 	uri := ""
 	if clean == MCPNotifyResourcesUpdated {
 		uri = mcpcore.ExtractNotificationURI(ev.Data)
@@ -254,10 +245,10 @@ func (m *MCPHubV3) Notify(method string, params json.RawMessage) (int, error) {
 	delivered := 0
 	m.mu.Lock()
 	for _, sub := range m.subs {
-		if clean == MCPNotifyResourcesUpdated && !resSubs.ShouldDeliver(sub.sessionID, uri) {
+		if clean == MCPNotifyResourcesUpdated && !resSubs.ShouldDeliver(sub.SessionID, uri) {
 			continue
 		}
-		if sub.send(note) {
+		if sub.Send(note) {
 			delivered++
 		}
 	}
@@ -370,14 +361,14 @@ func (m *MCPHubV3) Stop() error {
 	m.token = ""
 	for id, sub := range m.subs {
 		delete(m.subs, id)
-		sub.close()
+		sub.Close()
 	}
 	sessions := m.sessions
 	replay := m.replay
 	resSubs := m.resSubs
 	m.mu.Unlock()
 	if sessions != nil {
-		sessions.clear()
+		sessions.Clear()
 	}
 	if replay != nil {
 		replay.Clear()

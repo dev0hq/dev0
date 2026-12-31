@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/dev0hq/dev0/internal/mcpcore"
 )
 
 func FuzzMCPv4Streamable(f *testing.F) {
@@ -21,17 +23,17 @@ func FuzzMCPv4Streamable(f *testing.F) {
 		if ver != MCPProtocolVersionV5 && ver != MCPProtocolVersionV4 && ver != MCPProtocolVersionLegacy {
 			t.Fatalf("unexpected negotiated MCP protocol version: %q", ver)
 		}
-		store := newMCPHTTPSessionStore(defaultMCPSessionTTL)
-		id, err := store.create(ver)
+		store := mcpcore.NewSessionStore(defaultMCPSessionTTL, maxInProcessMCPSessions)
+		id, err := store.Create(ver)
 		if err != nil {
 			t.Fatalf("create session: %v", err)
 		}
-		if !store.touch(id) {
+		if !store.Touch(id) {
 			t.Fatalf("expected newly created session %q to touch", id)
 		}
-		_ = store.touch(sessionID)
-		_ = store.delete(sessionID)
-		store.clear()
+		_ = store.Touch(sessionID)
+		_ = store.Delete(sessionID)
+		store.Clear()
 	})
 }
 

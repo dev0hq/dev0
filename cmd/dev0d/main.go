@@ -27,7 +27,7 @@ import (
 )
 
 // version is stamped at release time via -ldflags "-X main.version=...".
-var version = "11.0.0-dev"
+var version = "12.0.0-dev"
 
 type daemonRuntimeHost struct {
 	mgr          *services.Manager
@@ -590,6 +590,14 @@ func main() {
 		MCP:       mcpWiring.Handler,
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v10 handlers: %v", err)
+	}
+	if err := daemon.RegisterIPCv11Handlers(srv, daemon.IPCv11Deps{
+		Hub:       winHub,
+		Broker:    broker,
+		DataPlane: dataPlane,
+		MCP:       mcpWiring.Handler,
+	}); err != nil {
+		log.Fatalf("dev0d: register ipc v11 handlers: %v", err)
 	}
 	var cdcResolver CDCHandleResolver
 	if dpExec != nil && host != nil && host.sqlMgr != nil {

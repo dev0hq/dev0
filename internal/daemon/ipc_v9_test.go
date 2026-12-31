@@ -12,21 +12,21 @@ import (
 )
 
 func TestIPCv9NegotiationMandatoryCreditsAndUnifiedMCP(t *testing.T) {
-	if ProtocolVersion != 10 || MinProtocolVersion != 9 {
-		t.Fatalf("unexpected IPC v10 constants: ProtocolVersion=%d MinProtocolVersion=%d", ProtocolVersion, MinProtocolVersion)
+	if ProtocolVersion != 11 || MinProtocolVersion != 10 {
+		t.Fatalf("unexpected IPC v11 constants: ProtocolVersion=%d MinProtocolVersion=%d", ProtocolVersion, MinProtocolVersion)
 	}
 
-	// Retired versions (v8 and older) fail with upgrade-via-v10.x hint.
-	for _, old := range []int{8, 7, 6, 5, 4, 0 - 1} {
+	// Retired versions (v9 and older) fail with upgrade-via-v11.x hint.
+	for _, old := range []int{9, 8, 7, 6, 5, 4, 0 - 1} {
 		_, err := NegotiateProtocolVersion(old)
 		if err == nil {
 			t.Fatalf("expected version %d rejected", old)
 		}
-		if old > 0 && !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v10.x") {
-			t.Fatalf("expected upgrade-via-v10.x hint for v%d, got %v", old, err)
+		if old > 0 && !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v11.x") {
+			t.Fatalf("expected upgrade-via-v11.x hint for v%d, got %v", old, err)
 		}
 	}
-	for _, okVer := range []int{9, 10} {
+	for _, okVer := range []int{10, 11} {
 		got, err := NegotiateProtocolVersion(okVer)
 		if err != nil || got != okVer {
 			t.Fatalf("expected v%d accepted, got=%d err=%v", okVer, got, err)
@@ -38,7 +38,7 @@ func TestIPCv9NegotiationMandatoryCreditsAndUnifiedMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(ServerConfig{Version: "10.0.0-test", Endpoint: ep})
+	srv := NewServer(ServerConfig{Version: "12.0.0-test", Endpoint: ep})
 	backend := &stubMCPBackend{}
 	hub := NewMCPHubV3(MCPHubV3Config{
 		Owned:   true,
@@ -77,7 +77,7 @@ func TestIPCv9NegotiationMandatoryCreditsAndUnifiedMCP(t *testing.T) {
 	if err := client.Call(ctx, "ipc.v9.status", nil, &st); err != nil {
 		t.Fatalf("ipc.v9.status: %v", err)
 	}
-	if st.ProtocolVersion != 10 || st.MinProtocolVersion != 9 || !st.MandatoryStreamCredits || !st.LegacyMCPEventsRetired {
+	if st.ProtocolVersion != 11 || st.MinProtocolVersion != 10 || !st.MandatoryStreamCredits || !st.LegacyMCPEventsRetired {
 		t.Fatalf("unexpected ipc.v9.status: %+v", st)
 	}
 

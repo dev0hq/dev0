@@ -76,7 +76,7 @@ func decodeConfigV9(data []byte, p Paths) (Config, error) {
 // and migrated v8 configs preserve their existing daemon.ownMCP / daemon.ownDataPlane settings.
 // Versions below 6 are rejected with an explicit upgrade-via-v9.x error.
 func migrateConfigToV9(data []byte, version int, p Paths) (Config, error) {
-	if version < 6 {
+	if version < 8 {
 		return Config{}, errConfigLegacyUnsupported(version)
 	}
 	def := Defaults(p)
@@ -91,21 +91,6 @@ func migrateConfigToV9(data []byte, version int, p Paths) (Config, error) {
 			return Config{}, err
 		}
 		preserveOmittedDaemonFlags(data, &cfg, "ownMCP", "ownDataPlane")
-	case 7:
-		cfg, err = decodeConfigV7(data, p)
-		if err != nil {
-			return Config{}, err
-		}
-		preserveOmittedDaemonFlags(data, &cfg, "ownMCP")
-		cfg.Daemon.OwnDataPlane = false
-	case 6:
-		cfg, err = decodeConfigV6(data, p)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.Daemon.OwnMCP = false
-		cfg.Daemon.OwnPTY = false
-		cfg.Daemon.OwnDataPlane = false
 	default:
 		return Config{}, fmt.Errorf("unsupported migration source schemaVersion %d", version)
 	}

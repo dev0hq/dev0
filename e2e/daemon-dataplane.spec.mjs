@@ -39,13 +39,13 @@ test.describe('Daemon Data Plane Settings E2E', () => {
     await assertNoHorizontalOverflow(page, 'daemon dataplane 1280x720');
   });
 
-  test('surfaces IPC v10 protocol status copy inside Daemon settings', async ({ page }) => {
+  test('surfaces IPC v11 protocol status copy inside Daemon settings', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await installDaemonDataPlaneRuntime(page);
     await waitForAppBoot(page);
 
     await railButtonLocator(page, 'Settings').click();
-    await expect(page.getByText(/IPC v10/).first()).toBeVisible();
+    await expect(page.getByText(/IPC v11/).first()).toBeVisible();
   });
 
   test('keeps daemon ownership toggles enabled when daemon is checked', async ({ page }) => {

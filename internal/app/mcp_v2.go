@@ -407,7 +407,7 @@ func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) ht
 	return mcpcore.StreamableHTTPHandler(mcpcore.StreamableHTTPConfig{
 		Token:              token,
 		MaxBodyBytes:       maxMCPHTTPBodyBytes,
-		Sessions:           h.ensureSessions().core,
+		Sessions:           h.ensureSessions(),
 		Replay:             h.ensureReplay(),
 		ResSubs:            h.ensureResSubs(),
 		ClearWriteDeadline: true,

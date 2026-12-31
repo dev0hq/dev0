@@ -103,7 +103,7 @@ func (a *App) runCLIV6SchemaValidate(args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		m, needsMig, err := config.ParseWorkspaceManifestV10(raw)
+		m, needsMig, err := config.ParseWorkspaceManifestV11(raw)
 		if err != nil {
 			return nil, err
 		}

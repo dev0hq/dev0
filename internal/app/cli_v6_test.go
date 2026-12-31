@@ -35,7 +35,7 @@ func TestCLIV6ProtocolFloorAndHelpers(t *testing.T) {
 		t.Fatalf("unexpected CLI v6 envelope: %s (err=%v)", string(stdout), err)
 	}
 	floor, ok := res.(CLIV6ProtocolFloor)
-	if !ok || floor.IPCProtocolVersion != 10 || floor.IPCMinProtocolVersion != 9 || floor.PluginProtocolVersion != 9 || floor.ConfigSchemaVersion != 10 {
+	if !ok || floor.IPCProtocolVersion != 11 || floor.IPCMinProtocolVersion != 10 || floor.PluginProtocolVersion != 10 || floor.PluginMinProtocol != 8 || floor.ConfigSchemaVersion != 11 || floor.WorkspaceSchemaMin != 8 {
 		t.Fatalf("unexpected protocol floor: %+v", res)
 	}
 

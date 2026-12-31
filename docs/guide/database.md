@@ -32,8 +32,9 @@ Starting in **`v5.0.0`** (and expanded through **`v11.0.0`**), the **Databases**
 | **Backups** | View, restore, delete, prune, and restore **AES-256-GCM encrypted `.sql.gz.enc`** backups (`v6.0.0`; passphrases cleared immediately after each RPC). |
 | **Server** | Server Admin console (`Processes`, `Variables`, `Status`, `Users`) with live summary metrics (`Uptime`, `Conns`, `User`, `Host`), optional auto-refresh, case-insensitive filter, and process kill action. |
 
-## Database Pro Additions (`v6.0.0` – `v11.0.0`)
+## Database Pro Additions (`v6.0.0` – `v12.0.0`)
 
+- **CDC over `dev0d` & Zero-Copy `dev0_file_vtab` (`v12.0.0`):** Routes live CDC events (`db.cdc.event`) through `dev0d` when `daemon.ownDataPlane` is enabled (graceful `--in-process` fallback) and raises streaming zero-copy `dev0_file_vtab` CSV/JSONL/Parquet analytics up to `1 GiB` with live scan telemetry badges (`EngineMode`, `ZeroCopy`, `Spilled`, `RowsScanned`, `BytesRead`).
 - **AST SQL Policy Engine, Parquet v2 Codecs & SQLite vtab (`v11.0.0`):** Adds an AST-based SQL policy engine, Parquet v2 codecs with disk spill, pure-Go CDC stream enhancements, and SQLite virtual table support.
 - **Streaming Parquet/NDJSON Local File SQL Analytics (`v10.0.0`):** Chunked constant-RAM reader with `context` + `sqlite3_interrupt` cancellation, native file picker, and `.parquet`/NDJSON/CSV/JSON export (with bounds-checked Thrift/Parquet decoding, `CGO_ENABLED=0`, strict UNC/traversal/symlink refusal).
 - **Pure-Go Local CDC (`v10.0.0`):** Opt-in pure-Go change-data-capture readers (`pglogrepl`, MySQL binlog, SQLite WAL/`data_version`, Redis streams) feeding the lazy **Live Changes** pane (`DbLiveChangesPane.svelte`).

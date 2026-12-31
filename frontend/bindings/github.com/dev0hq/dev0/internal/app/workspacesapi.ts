@@ -151,7 +151,7 @@ export function LockWorkspaceVault(projectDir: string): $CancellablePromise<$mod
 }
 
 /**
- * MigrateWorkspaceManifest atomically upgrades a v4/v5/v6 .dev0.json to schemaVersion 7 with backup.
+ * MigrateWorkspaceManifest atomically upgrades a v8/v9/v10 .dev0.json to schemaVersion 11 with backup.
  */
 export function MigrateWorkspaceManifest(projectDir: string): $CancellablePromise<void> {
     return $Call.ByID(978132813, projectDir);

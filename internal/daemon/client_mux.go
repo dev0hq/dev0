@@ -116,7 +116,7 @@ func (c *Client) DialMux(ctx context.Context) (*MuxConn, error) {
 // FrameVersion returns the wire protocol version used for outbound frames on m.
 func (m *MuxConn) FrameVersion() int {
 	v := int(m.frameVersion.Load())
-	if !ValidateIPCv10Version(v) {
+	if !ValidateIPCv11Version(v) {
 		return ProtocolVersion
 	}
 	return v
@@ -124,8 +124,8 @@ func (m *MuxConn) FrameVersion() int {
 
 // SetFrameVersion overrides the outbound wire protocol version if v is supported.
 func (m *MuxConn) SetFrameVersion(v int) error {
-	if !ValidateIPCv10Version(v) {
-		return fmt.Errorf("%w: unsupported protocol version %d (supported: %d..%d); upgrade via dev0 v10.x", ErrInvalidFrame, v, MinProtocolVersion, ProtocolVersion)
+	if !ValidateIPCv11Version(v) {
+		return fmt.Errorf("%w: unsupported protocol version %d (supported: %d..%d); upgrade via dev0 v11.x", ErrInvalidFrame, v, MinProtocolVersion, ProtocolVersion)
 	}
 	m.frameVersion.Store(int64(v))
 	return nil
@@ -259,7 +259,7 @@ func (m *MuxConn) readLoop() {
 			m.errMu.Unlock()
 			return
 		}
-		if ValidateIPCv10Version(f.Version) && int64(f.Version) < m.frameVersion.Load() {
+		if ValidateIPCv11Version(f.Version) && int64(f.Version) < m.frameVersion.Load() {
 			m.frameVersion.Store(int64(f.Version))
 		}
 		switch f.Type {

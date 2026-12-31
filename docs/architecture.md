@@ -4,12 +4,12 @@
 
 ```mermaid
 flowchart TD
-    Main["main.go (bootstrap, --cli v5, --mcp, --sync-hosts, --in-process)"]
-    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v9, live DBPoolBroker v3, unified mcpcore Hub, WindowSyncHub v3)"]
+    Main["main.go (bootstrap, --cli v6, --mcp, --sync-hosts, --in-process)"]
+    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v11, live DBPoolBroker v3, unified mcpcore Hub, WindowSyncHub v3)"]
     Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, EventBus, capability interfaces)"]
     Mods["Backend Modules (services, sites, logs, ssh, db, redis, http, reviews, terminal, settings, workspaces, plugins, remotes)"]
-    Core["Core & Foundation (config v9, bundle, store, registry, fsutil, winproc)"]
-    Sub["Subsystems (daemon, mcpcore, remote, proxy, services, vhosts, workspace, plugins v8, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
+    Core["Core & Foundation (config v11, bundle, store, registry, fsutil, winproc)"]
+    Sub["Subsystems (daemon, mcpcore, remote, proxy, services, vhosts, workspace, plugins v10, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
     FE["frontend/src (App.svelte thin shell + lazy overlays + auto-discovered modules/* + views/*)"]
     Bind["frontend/bindings (wails3 generated TS RPC & models) + HandleStream"]
 
@@ -50,6 +50,12 @@ flowchart TD
    - High-throughput live feeds use `HandleStream`: `pty:local`, `pty:ssh`, `logs:live`, `redis:pubsub`, `http:ws`, and `http:sse`.
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.
+
+## What Changed in `v12.0.0`
+
+- **IPC v11, Schema v11 & Plugin v10:** `MinProtocolVersion = 10` (retires `v9`, exposes `ipc.v11.status` and `ipc.v11.capabilities`); lossless `v8/v9/v10 → v11` `config.json` & `.dev0.json` auto-migration with `0600` backups (retires direct `v7`, rejects `< v8`, publishes `config.v11`, `dev0.v11`, and `plugin.v10` JSON schemas); Plugin Protocol v10 (`MinPluginProtocolVersion = 8`, retires `v7`).
+- **Consolidated Runtime & Headroom:** Pruned duplicate MCP SSE/session wrappers (`mcp_sse.go`) in favor of `internal/mcpcore` types directly; made local `DBPoolBroker` lazy when `dev0d` owns the data plane; packed `frontend/dist` into `embed.tar.gz` and decoupled `internal/runtimescan` from `internal/downloader`.
+- **Waves 1–4 Delivered in `v12.0.0`:** End-to-end CDC streaming over `dev0d`, zero-copy `dev0_file_vtab` analytics up to `1 GiB`, CLI v6 `doctor --fail-on-err/--strict`, live POSIX Unix-socket FastCGI + TLS/H2 tests, kernel-enforced Linux `RLIMIT` / `setpriv --no-new-privs` sandbox tests, native `.rpm` packaging, field-level `.dev0.bundle` / `.dev0.vault` conflict resolution UI, and Plugin trust audit UI.
 
 ## What Changed in `v10.0.0`
 

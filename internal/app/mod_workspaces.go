@@ -305,7 +305,7 @@ func (api *WorkspacesAPI) GenerateWorkspaceLock(projectDir string) (workspace.Lo
 	return api.generateWorkspaceLockWithOptions(projectDir, workspace.LockfileOptions{})
 }
 
-// MigrateWorkspaceManifest atomically upgrades a v4/v5/v6 .dev0.json to schemaVersion 7 with backup.
+// MigrateWorkspaceManifest atomically upgrades a v8/v9/v10 .dev0.json to schemaVersion 11 with backup.
 func (api *WorkspacesAPI) MigrateWorkspaceManifest(projectDir string) error {
 	if _, err := api.m.state(); err != nil {
 		return err
@@ -314,7 +314,7 @@ func (api *WorkspacesAPI) MigrateWorkspaceManifest(projectDir string) error {
 	if err != nil {
 		return err
 	}
-	return config.MigrateWorkspaceFileV8(clean)
+	return config.MigrateWorkspaceFile(clean)
 }
 
 // WorkspaceStatus returns fail-closed trust status for projectDir.
